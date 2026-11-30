@@ -896,6 +896,10 @@ See the [MCP icon specification and security guidance](https://github.com/modelc
 `MCP HTTP begin` at ingress and exactly one `MCP HTTP end` when the response finishes or its
 connection/request closes. A begin record is observable while a subscription remains open.
 This observes the official SDK response; it neither reads/wraps its body nor changes when it closes.
+Ingress here is after Express JSON parsing, or when its body-error path reports failure. The
+measured duration includes authentication, SDK handling and stream waiting from that point; it
+excludes earlier upload/body parsing, platform scheduling and network time. An aborted upload can
+therefore be recorded retrospectively as the body parser reports the failure.
 
 With the default platform keys (`HeaderRegistry.configure(companyKeys, true)`), both structured
 logging backends emit the browser-safe `McpHttpLogInfo` value under `jsonPayload.mcp`:
