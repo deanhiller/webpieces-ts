@@ -33,6 +33,7 @@ import { McpProtocol } from './McpProtocol';
 import { AuthorizedMcpTools, RegisteredMcpTool } from './McpToolRegistry';
 import { McpToolRequest, McpToolset } from './McpToolset';
 import { WpMcpErrorTranslator } from './WpMcpErrorTranslator';
+import { McpHttpLifecycle } from './McpHttpLifecycle';
 
 const log = LogManager.getLogger('WpMcpServer');
 
@@ -89,6 +90,7 @@ export class WpMcpServer {
     private nodeHandler?: NodeMcpRequestHandler;
     private streamingNodeHandler?: NodeMcpRequestHandler;
     private icons?: readonly Icon[];
+    private readonly activeHttp = new Set<McpHttpLifecycle>();
 
     constructor(
         private readonly config: WpMcpServerConfig,
@@ -155,9 +157,11 @@ export class WpMcpServer {
         // leg is the SDK's STATELESS fallback, which answers the 2025 session GET/DELETE with the
         // same 405. So every other method is a method error — and a discovery probe gets that
         // instead of Express' bare 404.
-        app.all(options.endpointPath, (_req: Request, res: Response): void => {
-            res.setHeader('Allow', 'POST');
-            res.status(405).json(new McpMethodNotAllowedBody());
+        app.all(options.endpointPath, async (req: Request, res: Response): Promise<void> => {
+            await this.ingress(req, res, 'method', new McpPostState(), async () => {
+                res.setHeader('Allow', 'POST');
+                res.status(405).json(new McpMethodNotAllowedBody());
+            });
         });
     }
 
@@ -180,6 +184,7 @@ export class WpMcpServer {
 
     /** Gracefully closes active listen/request streams; clients must reconnect and refresh lists. */
     async close(): Promise<void> {
+        for (const lifecycle of this.activeHttp) lifecycle.markShutdown();
         await Promise.all([this.handler?.close(), this.streamingHandler?.close()]);
     }
 
@@ -229,14 +234,24 @@ export class WpMcpServer {
         work: () => Promise<void>,
     ): Promise<void> {
         await RequestContext.run(async () => {
+            let lifecycle: McpHttpLifecycle | undefined;
             // eslint-disable-next-line @webpieces/no-unmanaged-exceptions -- HTTP response-owning ingress boundary, including request publication and correlation failures
             try {
                 new RequestContextHeaders().fillFromRequest(this.toHttpRequest(req));
+                // A configured endpoint, never query parameters or an attacker-supplied URL.
+                const endpoint = new URL(this.config.resource).pathname;
+                RequestContext.putUntrusted(WebpiecesCoreHeaders.REQUEST_PATH, endpoint);
                 McpCorrelation.stamp(this.correlationOf(req));
+                lifecycle = new McpHttpLifecycle(req, res, endpoint, this.toolset.registry, () => {
+                    if (lifecycle) this.activeHttp.delete(lifecycle);
+                });
+                this.activeHttp.add(lifecycle);
+                lifecycle.start();
                 await this.toolset.logEdge(step, work);
                 // webpieces-disable catch-must-propagate -- the response-owning ingress hands the error WHOLE to the translator, which writes it as this POST's reply; LogApiCall already logged it
             } catch (err: unknown) {
                 const error = toError(err);
+                lifecycle?.markBoundaryRejected();
                 this.writeBoundaryError(res, error, post);
             }
         });

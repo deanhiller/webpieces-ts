@@ -1,6 +1,7 @@
 import { ContextKey, AnyContextKey } from '../ContextKey';
 import { ApiCallInfo } from './ApiCallInfo';
 import { Surface } from './Surface';
+import { McpHttpLogInfo } from './McpHttpLogInfo';
 
 /**
  * Core framework context keys — the minimum the WebPieces framework needs to correlate one
@@ -198,6 +199,14 @@ export class WebpiecesCoreHeaders {
         /*isLogged*/ true,
     );
 
+    /** Sanitized MCP HTTP lifecycle facts; context-only, logged, never a wire header or tool body. */
+    static readonly MCP_HTTP_INFO = ContextKey.untrusted<McpHttpLogInfo>(
+        'mcp',
+        undefined,
+        false,
+        true,
+    );
+
     /**
      * The inbound request's HTTP method and path, stamped ONCE from the {@link HttpRequest} by
      * `RequestContextHeaders.fillFromRequest` (the atomic inbound choke point every transport funnels
@@ -358,6 +367,7 @@ export class WebpiecesCoreHeaders {
         WebpiecesCoreHeaders.SURFACE,
         WebpiecesCoreHeaders.RECORDING,
         WebpiecesCoreHeaders.API_CALL_INFO,
+        WebpiecesCoreHeaders.MCP_HTTP_INFO,
         WebpiecesCoreHeaders.HTTP_METHOD,
         WebpiecesCoreHeaders.REQUEST_PATH,
         WebpiecesCoreHeaders.CONTROLLER,

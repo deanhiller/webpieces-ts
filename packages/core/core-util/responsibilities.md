@@ -25,6 +25,9 @@ Lowest-level, zero-dependency utilities shared across webpieces (browser and Nod
 - `RetryStrategy` — THE stock retry for every client (browser, node, React Native, Cloud Tasks enqueue): transient failures only (`ApiConnectionError`, `ApiCallTimeoutError`, …), never a `WRITE`. There is deliberately no second "retry-safe operations" strategy (#1293).
 - `MCP_INVOCATION_CONTEXT`, `McpInvocationContext` and `McpProgressReporter` — trusted context-only invocation metadata. The MCP dispatcher stamps the existing RequestContext; lower shared readers need no MCP server or SDK dependency. No HTTP header, serialization or second storage scope.
 - Small, dependency-free helpers usable in both browser and Node.
+- `McpHttpLogInfo` and the context-only `WebpiecesCoreHeaders.MCP_HTTP_INFO` declaration: sanitized
+  structured MCP HTTP lifecycle data, registered with the default platform log keys. No SDK, Node,
+  server, timers or transport behavior in the declaration; the MCP server owns observation.
 
 ## Out of Scope
 

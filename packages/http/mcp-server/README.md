@@ -889,3 +889,62 @@ The SDK renders icons in legacy `initialize.result.serverInfo.icons` and current
 does not guarantee every MCP client renders them or invalidate a provider's branding cache.
 See the [MCP icon specification and security guidance](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2026-07-28/basic/index.mdx#icons).
 
+
+## MCP HTTP lifecycle diagnostics
+
+`WpMcpServer.bind` emits two `info` records from logger `McpHttpLifecycle`:
+`MCP HTTP begin` at ingress and exactly one `MCP HTTP end` when the response finishes or its
+connection/request closes. A begin record is observable while a subscription remains open.
+This observes the official SDK response; it neither reads/wraps its body nor changes when it closes.
+
+With the default platform keys (`HeaderRegistry.configure(companyKeys, true)`), both structured
+logging backends emit the browser-safe `McpHttpLogInfo` value under `jsonPayload.mcp`:
+
+- `phase`, configured `endpoint`, `httpMethod`, observed `rpcMethod`, bounded `rpcId`, and a registered
+  `toolName` only for `tools/call`;
+- `requestedProtocol` when a header, legacy initialize parameter or modern envelope contains a date
+  revision. This is a caller observation, not proof of the SDK's negotiated/accepted revision;
+- `untrustedUserAgentFamily`: `claude-user`, `openai-mcp`, `openai-mcp-codex`, `codex-mcp-client`,
+  `node`, `browser`, `other` or `missing`. These are header classifications, NOT authenticated provider
+  identities. In particular `openai-mcp` does not establish ChatGPT as the product;
+- end only: `status` when HTTP headers were sent, monotonic `durationMs`, `outcome`, and
+  `boundaryRejected` (an ingress/body/auth error was handed to the existing translator before headers).
+
+`outcome` is `response_finished`, `request_aborted`, `connection_closed`, or `server_shutdown`.
+The last means server shutdown was requested before the observed finish/close; it does not assert
+that a remote peer received the final frame. A process killed without a JavaScript close event can
+leave only a begin record. Query the platform request log to establish its final lifetime.
+These info records report no error message/stack: the existing `LogApiCall`/tool boundary remains
+its sole error owner. No new periodic timer or heartbeat record is created.
+
+Only known protocol method identifiers are copied; unknown methods become `unclassified`, and
+arrays become `batch` without logging elements. String JSON-RPC IDs must be 1–64 ASCII letters,
+digits, `_` or `-`; unsafe/oversized IDs are omitted. Arbitrary user-agent strings, full URLs,
+query parameters, headers, credentials, resource URIs, tool arguments and result bodies are never
+copied. The request path on these MCP request scopes is the configured endpoint without a query.
+The private rendering `McpCorrelation` object remains unlogged.
+
+Cloud Logging examples (add the appropriate project/service/time window):
+
+```text
+jsonPayload.mcp.phase="begin"
+jsonPayload.mcp.rpcMethod="subscriptions/listen"
+```
+
+```text
+jsonPayload.mcp.phase="end"
+jsonPayload.mcp.durationMs>=1500000
+```
+
+```text
+jsonPayload.mcp.untrustedUserAgentFamily="claude-user"
+jsonPayload.mcp.rpcMethod="tools/call"
+```
+
+Join begin/end records using the existing `jsonPayload.requestId`; use that same ID for ordinary
+API execution records under `jsonPayload.api`. `mcp.durationMs` measures HTTP lifetime, NOT model
+latency, tool execution duration or time to first result. A persistent `subscriptions/listen` is a
+notification channel; a `tools/call` can also stream progress but should finish with its terminal
+result. Compare user-agent families using ALL requests and their method/protocol distribution,
+including failures, rather than treating a newest-first slow-request sample as an incidence rate.
+No provider behavior or subscription policy is changed by enabling these diagnostics.
