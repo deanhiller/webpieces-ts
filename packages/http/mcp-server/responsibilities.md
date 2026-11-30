@@ -32,6 +32,10 @@ normal endpoint filter chain, DTO validation, and safe error boundary.
 - Invoke local APIs through the ordinary proxy/filter chain with a target-bound, request-scoped `InvocationAuthentication` proof of verified ingress.
 - Invoke remote APIs through generated Node clients using OIDC plus trusted delegated user context.
 - Coordinate bounded list caches, request-scoped subscriptions, shutdown, and a pluggable event bus.
+- Observe the actual MCP HTTP exchange at bind/ingress with bounded begin/end lifecycle records:
+  protocol method, requested revision, coarse untrusted user-agent family and HTTP close outcome.
+  Preserve request correlation across response callbacks; never inspect/serialize tool argument or
+  result bodies for these records. HTTP lifetime remains separate from API execution timing.
 - Publish every tool's `outputSchema` OPEN at every depth (`RegisteredMcpTool.publishedOutputSchema`, #1441) on tools/list and `projectCallToolResult`, while `inputSchema` stays closed and the server still validates its own result strictly — adding a response field is additive and safe for a client that cached the old schema.
 - Validate input/output DTO shapes and map every failure through the one `WpMcpErrorTranslator`,
   which has one method per boundary — `toBearerBoundaryResponse`, `toListError`, `toToolCallResult`

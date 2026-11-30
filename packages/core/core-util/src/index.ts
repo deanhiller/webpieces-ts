@@ -30,6 +30,7 @@ export type { LoggerFactory } from './logging/LoggerFactory';
 export { ConsoleLogger } from './logging/ConsoleLogger';
 export { ConsoleLoggerFactory } from './logging/ConsoleLoggerFactory';
 export { LogManager } from './logging/LogManager';
+export { McpHttpLogInfo } from './http/McpHttpLogInfo';
 export {
     LogChunker,
     LogChunkerImpl,
