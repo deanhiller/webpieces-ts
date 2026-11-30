@@ -462,6 +462,7 @@ export class McpToolset {
                                   resource.name,
                                   resource.csp,
                                   resource.domain,
+                                  resource.openExternalDomains,
                               ]),
                           ],
                 ),

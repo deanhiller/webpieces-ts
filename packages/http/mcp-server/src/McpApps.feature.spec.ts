@@ -77,6 +77,7 @@ describe('MCP Apps over the authenticated MCP server', () => {
                         new HtmlProvider(),
                         new McpAppCsp([], ['https://media.example.test']),
                         'https://widgets.example.test',
+                        ['https://visit.example.test'],
                     ),
                     new McpAppResource(
                         adminUri,
@@ -154,6 +155,7 @@ describe('MCP Apps over the authenticated MCP server', () => {
                 expect.objectContaining({
                     text: '<html>user-7</html>',
                     _meta: {
+                        'openai/widgetCSP': { redirect_domains: ['https://visit.example.test'] },
                         ui: {
                             csp: {
                                 connectDomains: [],

@@ -50,17 +50,22 @@ export interface McpAppResourceProvider {
 
 /** One application-owned HTML resource, authorized through its associated tools. */
 export class McpAppResource {
+    readonly openExternalDomains?: readonly string[];
+
     constructor(
         readonly uri: string,
         readonly name: string,
         readonly provider: McpAppResourceProvider,
         readonly csp: McpAppCsp,
         readonly domain?: string,
+        openExternalDomains?: readonly string[],
     ) {
         if (!uri.startsWith('ui://') || !name.trim())
             throw new Error('MCP App resources require a ui:// URI and name.');
         if (domain !== undefined && new URL(domain).protocol !== 'https:')
             throw new Error('MCP App domain must use https.');
+        this.openExternalDomains =
+            openExternalDomains === undefined ? undefined : Object.freeze([...openExternalDomains]);
         Object.freeze(this);
     }
 }
@@ -124,6 +129,13 @@ export class McpApps {
                     mimeType: 'text/html;profile=mcp-app',
                     text,
                     _meta: {
+                        ...(resource.openExternalDomains === undefined
+                            ? {}
+                            : {
+                                  'openai/widgetCSP': {
+                                      redirect_domains: [...resource.openExternalDomains],
+                                  },
+                              }),
                         ui: {
                             csp: {
                                 connectDomains: [...resource.csp.connectDomains],

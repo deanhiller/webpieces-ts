@@ -25,6 +25,7 @@ toolset.setApps(new McpApps(
         htmlProvider, // McpAppResourceProvider.read(): Promise<string>
         new McpAppCsp([], ['https://media.example.com']),
         'https://widgets.example.com', // optional host sandbox domain
+        ['https://visit.example.com'], // optional ChatGPT openExternal allowlist
     )],
 ));
 ```
@@ -48,6 +49,11 @@ capability is advertised. App descriptors are copied/frozen, duplicate or dangli
 and resource/tool UI metadata participates in the registry revision. Attach once before starting; do
 not mutate a live toolset. Use the MCP Apps client bridge to call app tools through the host's existing
 authenticated connection instead of exposing OAuth bearers to the iframe.
+
+For ChatGPT external links, the optional resource `openExternalDomains` list publishes
+`_meta['openai/widgetCSP'].redirect_domains`. This host extension is separate from standard CSP:
+`ui.csp` has no redirect field. Omit the option when unnecessary; no wildcard is added for you. See
+[OpenAI's resource metadata reference](https://developers.openai.com/plugins/reference).
 
 ```ts
 interface FindOrderRequest {
