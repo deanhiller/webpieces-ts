@@ -10,6 +10,51 @@ MCP results.
 schema lookup, dispatch and receiving endpoint execution. The MCP adapter never accepts trusted
 context from tool arguments or unverified headers.
 
+## MCP Apps
+
+Attach deployment-specific UI wiring before serving requests. Reusable endpoint declarations and
+generated input/output catalogs keep their existing schema; UI availability belongs to a deployed
+toolset, which may serve the same contract without an HTML app elsewhere.
+
+```ts
+toolset.setApps(new McpApps(
+    [new McpAppTool('orders_find', 'ui://orders/view.html', ['model', 'app'])],
+    [new McpAppResource(
+        'ui://orders/view.html',
+        'Orders',
+        htmlProvider, // McpAppResourceProvider.read(): Promise<string>
+        new McpAppCsp([], ['https://media.example.com']),
+        'https://widgets.example.com', // optional host sandbox domain
+        ['https://visit.example.com'], // optional ChatGPT openExternal allowlist
+    )],
+));
+```
+
+The provider runs in the verified request's existing `RequestContext`. Return self-contained HTML;
+never embed credentials, tokens or account secrets. The host fetches `text/html;profile=mcp-app` with
+`resources/read` and renders it in its sandbox. `tools/list` publishes standard `_meta.ui.resourceUri`
+and `_meta.ui.visibility`; resource contents carry `_meta.ui.csp` and optional `domain`. HTML/bridge
+code and host compatibility are the consuming app's responsibility; this package adds no frontend SDK
+or alternate HTTP transport. Hosts without MCP Apps can still call the tools and read their text.
+
+Every resource requires an associated registered tool. Listing and reading are filtered by the current
+caller's existing tool authorization and selected profiles. An inaccessible URI and an absent URI have
+the same error. `['app']` hides a tool from model presentation in compliant hosts; it never authorizes a
+call or proves a caller is an iframe. Keep each tool's endpoint policy intact. Different per-account
+resource policy should be expressed by its associated tool's authorization.
+
+Both supported wire eras and `WpMcpInMemory` advertise and serve the resources using the same error
+boundary. With no `setApps`, tool metadata and registry revision remain unchanged and no resource
+capability is advertised. App descriptors are copied/frozen, duplicate or dangling names fail at setup,
+and resource/tool UI metadata participates in the registry revision. Attach once before starting; do
+not mutate a live toolset. Use the MCP Apps client bridge to call app tools through the host's existing
+authenticated connection instead of exposing OAuth bearers to the iframe.
+
+For ChatGPT external links, the optional resource `openExternalDomains` list publishes
+`_meta['openai/widgetCSP'].redirect_domains`. This host extension is separate from standard CSP:
+`ui.csp` has no redirect field. Omit the option when unnecessary; no wildcard is added for you. See
+[OpenAI's resource metadata reference](https://developers.openai.com/plugins/reference).
+
 ```ts
 interface FindOrderRequest {
     /** Order identifier */

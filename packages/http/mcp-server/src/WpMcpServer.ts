@@ -346,7 +346,10 @@ export class WpMcpServer {
                 ...(this.icons === undefined ? {} : { icons: [...this.icons] }),
             },
             {
-                capabilities: { tools: { listChanged: true } },
+                capabilities: {
+                    tools: { listChanged: true },
+                    ...(this.toolset.hasAppResources ? { resources: {} } : {}),
+                },
                 cacheHints: {
                     'tools/list': { ttlMs: options.deployment.ttlMs, cacheScope: 'private' },
                     'server/discover': { ttlMs: options.deployment.ttlMs, cacheScope: 'private' },

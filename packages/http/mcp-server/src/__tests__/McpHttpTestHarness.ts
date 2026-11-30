@@ -167,7 +167,9 @@ export class McpHttpTestHarness {
 
     private mirrorToolHeaders(params: unknown, headers: Record<string, string>): void {
         if (!params || typeof params !== 'object' || Array.isArray(params)) return;
-        const name = (params as Record<string, unknown>)['name'];
+        const name =
+            (params as Record<string, unknown>)['name'] ??
+            (params as Record<string, unknown>)['uri'];
         if (typeof name === 'string' && headers['mcp-name'] === undefined)
             headers['mcp-name'] = name;
         const args = (params as Record<string, unknown>)['arguments'];
