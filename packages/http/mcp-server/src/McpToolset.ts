@@ -4,6 +4,9 @@ import {
     CallToolResult,
     Implementation,
     ListToolsResult,
+    ListResourcesResult,
+    ReadResourceResult,
+    ReadResourceRequest,
     McpServer,
     ProgressToken,
     ProtocolError,
@@ -42,6 +45,7 @@ import { McpCorrelation } from './McpToolCallRendering';
 import { McpToolDeniedError } from './McpToolPolicy';
 import { AuthorizedMcpTools, McpToolRegistry, RegisteredMcpTool } from './McpToolRegistry';
 import { WpMcpErrorTranslator } from './WpMcpErrorTranslator';
+import { McpApps, McpAppResource } from './McpApps';
 
 const log = LogManager.getLogger('McpToolset');
 
@@ -145,7 +149,9 @@ export class McpToolset {
     readonly registry: McpToolRegistry;
     readonly profiles: readonly string[];
     /** A short hash of the served tool surface, appended to every server version and tool `_meta`. */
-    readonly revision: string;
+    private revisionValue: string;
+    private appsValue?: McpApps;
+    private sdkCreated = false;
     private readonly dispatcher = new McpApiDispatcher();
     /** Classifies a failure exactly as the translator will render it, so the two cannot disagree. */
     private readonly boundary = new ApiErrorBoundary();
@@ -176,7 +182,25 @@ export class McpToolset {
             throw new Error('McpToolset requires at least one API contract binding.');
         this.profiles = Mcp.profiles(profiles, 'McpToolset profiles');
         this.registry = new McpToolRegistry(bindings, catalogs, authorizationService);
-        this.revision = this.calculateRevision();
+        this.revisionValue = this.calculateRevision();
+    }
+
+    /** Attach deployment-specific MCP Apps before creating either transport. */
+    setApps(apps: McpApps): this {
+        if (this.sdkCreated || this.appsValue !== undefined)
+            throw new Error('McpToolset.setApps must be called once before serving requests.');
+        apps.validate(this.registry);
+        this.appsValue = apps;
+        this.revisionValue = this.calculateRevision();
+        return this;
+    }
+
+    get revision(): string {
+        return this.revisionValue;
+    }
+
+    get hasAppResources(): boolean {
+        return (this.appsValue?.resources.length ?? 0) > 0;
     }
 
     /** The tools the caller in the CURRENT RequestContext may see, sorted by name. */
@@ -195,6 +219,7 @@ export class McpToolset {
         request: () => Promise<McpToolRequest>,
         schemaView: (name: string) => RegisteredMcpTool | undefined,
     ): McpServer {
+        this.sdkCreated = true;
         const server = new WpSdkMcpServer(info, options, schemaView);
         server.server.removeRequestHandler('tools/list');
         server.server.removeRequestHandler('tools/call');
@@ -210,7 +235,29 @@ export class McpToolset {
             async (call: CallToolRequest, sdkContext: ServerContext): Promise<CallToolResult> =>
                 this.handleCallTool(server, call, request, sdkContext),
         );
+        this.registerAppResources(server, request);
         return server;
+    }
+
+    private registerAppResources(server: McpServer, request: () => Promise<McpToolRequest>): void {
+        const apps = this.appsValue;
+        if (apps === undefined || !this.hasAppResources) return;
+        server.server.setRequestHandler(
+            'resources/list',
+            async (): Promise<ListResourcesResult> =>
+                this.sdkBoundary(new McpSdkOperation('resources/list'), () =>
+                    this.logEdge('resources/list', async () => apps.list((await request()).tools)),
+                ) as Promise<ListResourcesResult>,
+        );
+        server.server.setRequestHandler(
+            'resources/read',
+            async (call: ReadResourceRequest): Promise<ReadResourceResult> =>
+                this.sdkBoundary(new McpSdkOperation('resources/read'), () =>
+                    this.logEdge('resources/read', async () =>
+                        apps.read(call.params.uri, (await request()).tools),
+                    ),
+                ) as Promise<ReadResourceResult>,
+        );
     }
 
     /** Run one un-filtered edge step under `LogApiCall`, so its failure gets exactly one log line. */
@@ -249,6 +296,7 @@ export class McpToolset {
     }
 
     private toolDefinition(tool: RegisteredMcpTool): Tool {
+        const app = this.appsValue?.tool(tool.name);
         return {
             name: tool.name,
             title: tool.title,
@@ -256,7 +304,12 @@ export class McpToolset {
             inputSchema: tool.inputSchema as Tool['inputSchema'],
             outputSchema: tool.publishedOutputSchema as Tool['outputSchema'],
             annotations: new McpPublishedToolAnnotations(tool),
-            _meta: { webpiecesRegistryRevision: this.revision },
+            _meta: {
+                webpiecesRegistryRevision: this.revision,
+                ...(app === undefined
+                    ? {}
+                    : { ui: { resourceUri: app.resourceUri, visibility: [...app.visibility] } }),
+            },
         };
     }
 
@@ -353,7 +406,8 @@ export class McpToolset {
         if (machine instanceof VerifiedMachineCaller) {
             // A machine (a service / AI agent with no user id, #1420) reports its roles: `[]` when it was
             // granted none, and none at all when no USER_ROLES reached this hop.
-            const granted = RequestContext.getTrusted(WebpiecesCoreHeaders.USER_ROLES) !== undefined;
+            const granted =
+                RequestContext.getTrusted(WebpiecesCoreHeaders.USER_ROLES) !== undefined;
             return new McpCallerFacts(machine.identity, granted ? CanonicalUserRoles.read() : []);
         }
         throw new ApiUnauthorizedError(
@@ -395,7 +449,23 @@ export class McpToolset {
             tool.profiles,
         ]);
         return createHash('sha256')
-            .update(JSON.stringify([this.profiles, surface]))
+            .update(
+                JSON.stringify(
+                    this.appsValue === undefined
+                        ? [this.profiles, surface]
+                        : [
+                              this.profiles,
+                              surface,
+                              this.appsValue.tools,
+                              this.appsValue.resources.map((resource: McpAppResource) => [
+                                  resource.uri,
+                                  resource.name,
+                                  resource.csp,
+                                  resource.domain,
+                              ]),
+                          ],
+                ),
+            )
             .digest('hex')
             .slice(0, 12);
     }

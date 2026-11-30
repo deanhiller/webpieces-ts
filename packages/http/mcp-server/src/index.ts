@@ -17,6 +17,8 @@ export type {
     McpHttpAuths,
 } from './McpAuth';
 export { McpToolset, McpToolRequest } from './McpToolset';
+export { McpApps, McpAppTool, McpAppResource, McpAppCsp } from './McpApps';
+export type { McpAppVisibility, McpAppResourceProvider } from './McpApps';
 export { WpMcpInMemory } from './WpMcpInMemory';
 export { WpMcpRemote, WpMcpRemoteOptions } from './WpMcpRemote';
 export { WpMcpClient } from './WpMcpClient';

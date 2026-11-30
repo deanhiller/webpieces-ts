@@ -117,7 +117,12 @@ export class WpMcpInMemory {
         const projection = new McpInMemoryProjection(toolset);
         const server = toolset.createSdkServer(
             { name: 'webpieces-mcp-toolset', version: toolset.revision },
-            { capabilities: { tools: { listChanged: true } } },
+            {
+                capabilities: {
+                    tools: { listChanged: true },
+                    ...(toolset.hasAppResources ? { resources: {} } : {}),
+                },
+            },
             async (): Promise<McpToolRequest> => {
                 if (!RequestContext.isActive()) {
                     throw new ApiImplementationError(

@@ -9,6 +9,11 @@ normal endpoint filter chain, DTO validation, and safe error boundary.
 - Resolve `@WpMcpTool` API metadata against the catalog of each bound contract (the `McpToolset` catalogs) into registered MCP tools, FAILING FAST at boot — naming every directory searched — when a bound contract has no catalog, a catalog's contract is not bound, a tool name is duplicated, a registered tool is absent from its catalog, its catalog method/profiles differ from the declaration, or a catalog contains an extra stale tool. The title is NOT compared: it is the method's `@summary` JSDoc tag, which the contract carries no runtime trace of, so the catalog is its one runtime source (#1296). Validate the complete catalogs before projecting each bound instance's fixed profile groups; discovery, schema lookup and calls share that restricted authorized view. The schemas, the description and the title are read from the catalog, never rebuilt here — see the README. `McpToolRegistry` also calls `assertApiTypeMatchesMcpTools`, so `@ApiType(..., MCP)` and `@WpMcpTool` presence cannot disagree at runtime.
 - Own the shared `McpToolset`: registry, per-caller `AuthorizedMcpTools` projection, schema validation,
   dispatch and error translation, reading the caller ONLY from the current `RequestContext`.
+- Attach optional deployment-owned MCP Apps through `McpToolset.setApps`: typed tool UI metadata,
+  HTML resource providers and sandbox CSP/domain descriptors. Resources/list and resources/read use
+  the same authenticated SDK boundary in both wire eras and the in-memory transport. A resource is
+  visible/readable only when an associated tool is in the caller's authorized profile projection.
+  App-only visibility is a host hint, never a new authorization grant. Product HTML stays app-owned.
 - Serve a toolset over two transports: `WpMcpInMemory.connect(toolset)` (an SDK `Client` over the linked
   in-memory pair, the caller read per request from the calling code's `RequestContext`) and `WpMcpServer`
   (HTTP, one path per toolset).
