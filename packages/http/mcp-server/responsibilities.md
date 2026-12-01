@@ -32,6 +32,8 @@ normal endpoint filter chain, DTO validation, and safe error boundary.
 - Invoke local APIs through the ordinary proxy/filter chain with a target-bound, request-scoped `InvocationAuthentication` proof of verified ingress.
 - Invoke remote APIs through generated Node clients using OIDC plus trusted delegated user context.
 - Coordinate bounded list caches, request-scoped subscriptions, shutdown, and a pluggable event bus.
+- Make list-change notifications an explicit ON/OFF bind choice, and answer a listen on an OFF server with an
+  empty acknowledgment plus immediate graceful completion.
 - Observe the actual MCP HTTP exchange at bind/ingress with bounded begin/end lifecycle records:
   protocol method, requested revision, coarse untrusted user-agent family and HTTP close outcome.
   Preserve request correlation across response callbacks; never inspect/serialize tool argument or

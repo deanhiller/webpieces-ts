@@ -21,6 +21,7 @@ import {
 import { McpApiBinding } from './McpApiBinding';
 import { McpHttpAuth, WpMcpServerConfig, McpAccessTokenFormat, mcpOAuth } from './McpAuth';
 import { McpBindOptions } from './McpBindOptions';
+import { McpListChangeNotificationsOff } from './McpListChangeNotifications';
 import { McpDeployment } from './McpDeployment';
 import { McpToolset } from './McpToolset';
 import { WpMcpServer } from './WpMcpServer';
@@ -95,7 +96,7 @@ describe('WpMcpServer HTTP door: setAuth([...]) classify-then-verify', () => {
         profile = 'user',
     ): void {
         const server = new WpMcpServer(config(path, auth), toolset(profile));
-        server.bind(app, new McpBindOptions(path, McpDeployment.singleProcess()));
+        server.bind(app, new McpBindOptions(path, McpDeployment.singleProcess(), new McpListChangeNotificationsOff()));
         servers.push(server);
     }
 
@@ -284,7 +285,7 @@ describe('WpMcpServer HTTP door: setAuth([...]) classify-then-verify', () => {
             new WpMcpServer(
                 config('/mcp/refused', auth).setCredentialVerifiers(verifiers),
                 toolset('user'),
-            ).bind(express(), new McpBindOptions('/mcp/refused', McpDeployment.singleProcess()));
+            ).bind(express(), new McpBindOptions('/mcp/refused', McpDeployment.singleProcess(), new McpListChangeNotificationsOff()));
         }
 
         it('refuses two modes that could claim one request', () => {

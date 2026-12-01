@@ -34,6 +34,7 @@ import {
     mcpOAuth,
 } from './McpAuth';
 import { McpBindOptions } from './McpBindOptions';
+import { McpListChangeNotificationsOff } from './McpListChangeNotifications';
 import { McpToolset } from './McpToolset';
 import { McpDeployment } from './McpDeployment';
 import { McpToolCatalog } from './McpToolCatalog';
@@ -203,7 +204,7 @@ describe('WpMcpServer error boundary (WpMcpErrorTranslator)', () => {
             toolset,
         );
         const app: Express = express();
-        bridge.bind(app, new McpBindOptions(ENDPOINT_PATH, McpDeployment.singleProcess()));
+        bridge.bind(app, new McpBindOptions(ENDPOINT_PATH, McpDeployment.singleProcess(), new McpListChangeNotificationsOff()));
         httpServer = await TestServers.listen(app);
         harness = new McpHttpTestHarness(TestServers.urlOf(httpServer), ENDPOINT_PATH);
     });

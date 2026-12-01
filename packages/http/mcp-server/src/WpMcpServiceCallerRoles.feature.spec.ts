@@ -46,6 +46,7 @@ import {
     mcpOAuth,
 } from './McpAuth';
 import { McpBindOptions } from './McpBindOptions';
+import { McpListChangeNotificationsOff } from './McpListChangeNotifications';
 import { McpDeployment } from './McpDeployment';
 import { McpToolCatalog } from './McpToolCatalog';
 import { McpToolset } from './McpToolset';
@@ -238,7 +239,7 @@ describe('MCP: a service / AI agent is a caller with roles and no user id (#1420
             new McpToolset([McpApiBinding.local(OrdersApi, router)], [ORDERS_CATALOG], router.authorizationService(), [Mcp.DEFAULT]),
         );
         const app = express();
-        bridge.bind(app, new McpBindOptions(ENDPOINT_PATH, McpDeployment.singleProcess()));
+        bridge.bind(app, new McpBindOptions(ENDPOINT_PATH, McpDeployment.singleProcess(), new McpListChangeNotificationsOff()));
         httpServer = await TestServers.listen(app);
         harness = new McpHttpTestHarness(TestServers.urlOf(httpServer), ENDPOINT_PATH);
     });

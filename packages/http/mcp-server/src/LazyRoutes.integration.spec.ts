@@ -20,6 +20,7 @@ import {
 import { McpApiBinding } from './McpApiBinding';
 import { WpMcpServerConfig, McpAccessTokenFormat, mcpOAuth } from './McpAuth';
 import { McpBindOptions } from './McpBindOptions';
+import { McpListChangeNotificationsOff } from './McpListChangeNotifications';
 import { McpToolset } from './McpToolset';
 import { McpDeployment } from './McpDeployment';
 import { WpMcpServer } from './WpMcpServer';
@@ -84,7 +85,7 @@ class LazyMcpApp {
             ),
         );
         const app = express();
-        this.bridge.bind(app, new McpBindOptions(ENDPOINT_PATH, McpDeployment.singleProcess()));
+        this.bridge.bind(app, new McpBindOptions(ENDPOINT_PATH, McpDeployment.singleProcess(), new McpListChangeNotificationsOff()));
         this.server = await TestServers.listen(app);
         this.harness = new McpHttpTestHarness(TestServers.urlOf(this.server), ENDPOINT_PATH);
     }

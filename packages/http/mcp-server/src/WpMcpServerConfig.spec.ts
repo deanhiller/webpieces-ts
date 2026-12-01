@@ -14,6 +14,7 @@ import {
     McpOAuthMode,
 } from './McpAuth';
 import { McpBindOptions } from './McpBindOptions';
+import { McpListChangeNotificationsOff } from './McpListChangeNotifications';
 import { McpToolset } from './McpToolset';
 import { McpDeployment } from './McpDeployment';
 import { WpMcpServer } from './WpMcpServer';
@@ -93,7 +94,7 @@ describe('WpMcpServerConfig fluent setters', () => {
                 router.authorizationService(),
                 [Mcp.DEFAULT],
             ),
-        ).bind(app, new McpBindOptions(ENDPOINT_PATH, McpDeployment.singleProcess()));
+        ).bind(app, new McpBindOptions(ENDPOINT_PATH, McpDeployment.singleProcess(), new McpListChangeNotificationsOff()));
     }
 
     it('chains every setter and exposes the values it was given', () => {

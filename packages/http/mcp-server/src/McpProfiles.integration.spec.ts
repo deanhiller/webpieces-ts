@@ -19,6 +19,7 @@ import {
     mcpOAuth,
 } from './McpAuth';
 import { McpBindOptions } from './McpBindOptions';
+import { McpListChangeNotificationsOff } from './McpListChangeNotifications';
 import { McpToolset } from './McpToolset';
 import { McpDeployment } from './McpDeployment';
 import { WpMcpServer } from './WpMcpServer';
@@ -103,7 +104,7 @@ describe('bound MCP profile and resource isolation', () => {
                 profiles,
             );
             mount.bridge = new WpMcpServer(config, toolset);
-            mount.bridge.bind(app, new McpBindOptions(mount.path, McpDeployment.singleProcess()));
+            mount.bridge.bind(app, new McpBindOptions(mount.path, McpDeployment.singleProcess(), new McpListChangeNotificationsOff()));
             // The toolset snapshots its profiles: mutating the caller's array changes nothing served.
             profiles.push('unselected');
         }
@@ -254,7 +255,7 @@ describe('bound MCP profile and resource isolation', () => {
                         router.authorizationService(),
                         [Mcp.DEFAULT],
                     ),
-                ).bind(express(), new McpBindOptions('/mcp', McpDeployment.singleProcess())),
+                ).bind(express(), new McpBindOptions('/mcp', McpDeployment.singleProcess(), new McpListChangeNotificationsOff())),
             ).toThrow(/catalog|rebuild/i);
         }
     });

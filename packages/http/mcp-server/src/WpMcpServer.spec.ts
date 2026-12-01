@@ -40,6 +40,7 @@ import {
     mcpOAuth,
 } from './McpAuth';
 import { McpBindOptions } from './McpBindOptions';
+import { McpListChangeNotificationsOn } from './McpListChangeNotifications';
 import { McpToolset } from './McpToolset';
 import { McpDeployment } from './McpDeployment';
 import { McpToolCatalog } from './McpToolCatalog';
@@ -78,12 +79,14 @@ class SharedTestEventBus implements ServerEventBus {
 
 interface BoundTestBridge {
     bridge: WpMcpServer;
+    notifications: McpListChangeNotificationsOn;
     server: Server;
     url: string;
 }
 
 describe('WpMcpServer HTTP bridge', () => {
     let bridge: WpMcpServer;
+    const notifications = new McpListChangeNotificationsOn();
     let controller: SearchController;
     let authority: TestTokenAuthority;
     let jwtHook: TestJwtHook;
@@ -120,9 +123,12 @@ describe('WpMcpServer HTTP bridge', () => {
         const app: Express = express();
         bridge.bind(
             app,
-            new McpBindOptions(ENDPOINT_PATH, McpDeployment.singleProcess(1_234), [
-                'https://trusted.example.test',
-            ]),
+            new McpBindOptions(
+                ENDPOINT_PATH,
+                McpDeployment.singleProcess(1_234),
+                notifications,
+                ['https://trusted.example.test'],
+            ),
         );
         httpServer = createServer(app);
         await new Promise<void>((resolve: () => void, reject: (error: Error) => void) => {
@@ -176,7 +182,8 @@ describe('WpMcpServer HTTP bridge', () => {
             new McpToolset(bindings, catalogs, router.authorizationService(), [Mcp.DEFAULT]),
         );
         const app: Express = express();
-        instance.bind(app, new McpBindOptions(ENDPOINT_PATH, deployment));
+        const instanceNotifications = new McpListChangeNotificationsOn();
+        instance.bind(app, new McpBindOptions(ENDPOINT_PATH, deployment, instanceNotifications));
         const server = createServer(app);
         await new Promise<void>((resolve: () => void, reject: (error: Error) => void) => {
             server.once('error', reject);
@@ -185,7 +192,12 @@ describe('WpMcpServer HTTP bridge', () => {
         const address = server.address();
         if (!address || typeof address === 'string')
             throw new Error('distributed test server has no port');
-        return { bridge: instance, server, url: `http://127.0.0.1:${address.port}` };
+        return {
+            bridge: instance,
+            notifications: instanceNotifications,
+            server,
+            url: `http://127.0.0.1:${address.port}`,
+        };
     }
 
     async function closeTestServer(server: Server): Promise<void> {
@@ -304,7 +316,7 @@ describe('WpMcpServer HTTP bridge', () => {
         expect(new TextDecoder().decode(first.value)).toContain(
             'notifications/subscriptions/acknowledged',
         );
-        bridge.toolsChanged();
+        notifications.toolsChanged();
         const second = await reader.read();
         expect(new TextDecoder().decode(second.value)).toContain(
             'notifications/tools/list_changed',
@@ -337,7 +349,7 @@ describe('WpMcpServer HTTP bridge', () => {
         expect(new TextDecoder().decode(acknowledged.value)).toContain(
             'notifications/subscriptions/acknowledged',
         );
-        second.bridge.toolsChanged();
+        second.notifications.toolsChanged();
         const changed = await reader.read();
         expect(new TextDecoder().decode(changed.value)).toContain(
             'notifications/tools/list_changed',
@@ -630,7 +642,7 @@ describe('WpMcpServer HTTP bridge', () => {
             authorization_servers: ['https://login.example.test'],
             scopes_supported: ['tools'],
         });
-        expect(() => bridge.toolsChanged()).not.toThrow();
+        expect(() => notifications.toolsChanged()).not.toThrow();
         jwtHook.failWith = new Error('JWT authority must not be called by MCP');
         expect(structuredOf(await callTool('account_search', { query: 'mine' }))).toEqual({
             userId: 'user-7',
@@ -669,7 +681,11 @@ describe('WpMcpServer HTTP bridge', () => {
         expect(() =>
             mismatched.bind(
                 express(),
-                new McpBindOptions('/some-other-path', McpDeployment.singleProcess()),
+                new McpBindOptions(
+                    '/some-other-path',
+                    McpDeployment.singleProcess(),
+                    new McpListChangeNotificationsOn(),
+                ),
             ),
         ).toThrow(/resource path '\/app-owned\/mcp' must equal endpointPath '\/some-other-path'/);
     });
@@ -679,7 +695,11 @@ describe('WpMcpServer HTTP bridge', () => {
         expect(() =>
             bound.bridge.bind(
                 express(),
-                new McpBindOptions(ENDPOINT_PATH, McpDeployment.singleProcess()),
+                new McpBindOptions(
+                    ENDPOINT_PATH,
+                    McpDeployment.singleProcess(),
+                    new McpListChangeNotificationsOn(),
+                ),
             ),
         ).toThrow(/exactly one canonical URI/);
         await bound.bridge.close();

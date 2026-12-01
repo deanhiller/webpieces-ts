@@ -9,6 +9,7 @@ import { JWT_HOOK, OIDC_HOOK, WebpiecesRouterFactory } from '@webpieces/http-rou
 import { McpApiBinding } from './McpApiBinding';
 import { WpMcpServerConfig } from './McpAuth';
 import { McpBindOptions } from './McpBindOptions';
+import { McpListChangeNotificationsOff } from './McpListChangeNotifications';
 import { McpDeployment } from './McpDeployment';
 import { McpToolset } from './McpToolset';
 import { McpApprovalHooks } from './McpApproval';
@@ -81,7 +82,7 @@ describe('WpMcpRemote over an oidcSameProject() MCP door, end to end', () => {
             ),
         );
         const app = express();
-        callee.bind(app, new McpBindOptions('/mcp/user', McpDeployment.singleProcess()));
+        callee.bind(app, new McpBindOptions('/mcp/user', McpDeployment.singleProcess(), new McpListChangeNotificationsOff()));
         http = await TestServers.listen(app);
         url = `${TestServers.urlOf(http)}/mcp/user`;
         minter = new RecordingMinter();
