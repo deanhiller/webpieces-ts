@@ -26,6 +26,7 @@ import {
 } from './McpApproval';
 import { WpMcpServerConfig } from './McpAuth';
 import { McpBindOptions } from './McpBindOptions';
+import { McpListChangeNotificationsOff } from './McpListChangeNotifications';
 import { McpDeployment } from './McpDeployment';
 import { McpToolset } from './McpToolset';
 import { WpMcpClient } from './WpMcpClient';
@@ -117,7 +118,7 @@ describe('WpMcpRemote approval hook, end to end', () => {
             if (method !== undefined && !method.startsWith('notifications/')) received.push(method);
             next();
         });
-        callee.bind(app, new McpBindOptions('/mcp', McpDeployment.singleProcess()));
+        callee.bind(app, new McpBindOptions('/mcp', McpDeployment.singleProcess(), new McpListChangeNotificationsOff()));
         http = await TestServers.listen(app);
         url = `${TestServers.urlOf(http)}/mcp`;
     });

@@ -23,6 +23,7 @@ import { McpToolset } from './McpToolset';
 import { WpMcpServer } from './WpMcpServer';
 import { WpMcpInMemory } from './WpMcpInMemory';
 import { McpBindOptions } from './McpBindOptions';
+import { McpListChangeNotificationsOff } from './McpListChangeNotifications';
 import { McpDeployment } from './McpDeployment';
 import {
     mcpOAuth,
@@ -150,7 +151,7 @@ describe('one API method with isolated MCP product identities', () => {
             surface.bridge = new WpMcpServer(config, surface.tools);
             surface.bridge.bind(
                 app,
-                new McpBindOptions(surface.mount, McpDeployment.singleProcess()),
+                new McpBindOptions(surface.mount, McpDeployment.singleProcess(), new McpListChangeNotificationsOff()),
             );
             surface.memory = await WpMcpInMemory.connect(surface.tools);
         }

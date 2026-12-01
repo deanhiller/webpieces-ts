@@ -27,6 +27,7 @@ import { JWT_HOOK, WebpiecesRouterFactory } from '@webpieces/http-routing';
 import { McpApiBinding } from './McpApiBinding';
 import { WpMcpServerConfig, McpAccessTokenFormat, mcpOAuth } from './McpAuth';
 import { McpBindOptions } from './McpBindOptions';
+import { McpListChangeNotificationsOff } from './McpListChangeNotifications';
 import { McpToolset } from './McpToolset';
 import { McpDeployment } from './McpDeployment';
 import { McpToolCatalog } from './McpToolCatalog';
@@ -166,7 +167,7 @@ describe('the descriptions an MCP client is served from a GENERATED catalog (#12
                 [Mcp.DEFAULT],
             ),
         );
-        bridge.bind(app, new McpBindOptions(mountPath, McpDeployment.singleProcess()));
+        bridge.bind(app, new McpBindOptions(mountPath, McpDeployment.singleProcess(), new McpListChangeNotificationsOff()));
         http = await TestServers.listen(app);
         client = new McpHttpTestHarness(TestServers.urlOf(http), mountPath);
     });

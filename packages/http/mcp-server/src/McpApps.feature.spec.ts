@@ -11,6 +11,7 @@ import { McpApps, McpAppCsp, McpAppResource, McpAppResourceProvider, McpAppTool 
 import { McpApiBinding } from './McpApiBinding';
 import { McpAccessTokenFormat, mcpOAuth, WpMcpServerConfig } from './McpAuth';
 import { McpBindOptions } from './McpBindOptions';
+import { McpListChangeNotificationsOff } from './McpListChangeNotifications';
 import { McpDeployment } from './McpDeployment';
 import { McpToolset } from './McpToolset';
 import { WpMcpServer } from './WpMcpServer';
@@ -106,7 +107,7 @@ describe('MCP Apps over the authenticated MCP server', () => {
             ]);
         bridge = new WpMcpServer(config, toolset);
         const app = express();
-        bridge.bind(app, new McpBindOptions('/mcp', McpDeployment.singleProcess()));
+        bridge.bind(app, new McpBindOptions('/mcp', McpDeployment.singleProcess(), new McpListChangeNotificationsOff()));
         http = await TestServers.listen(app);
         modern = new McpHttpTestHarness(TestServers.urlOf(http), '/mcp');
         legacy = new LegacyMcpHttpTestHarness(TestServers.urlOf(http), '/mcp');

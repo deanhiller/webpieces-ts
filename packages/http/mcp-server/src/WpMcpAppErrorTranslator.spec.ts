@@ -35,6 +35,7 @@ import {
     mcpOAuth,
 } from './McpAuth';
 import { McpBindOptions } from './McpBindOptions';
+import { McpListChangeNotificationsOff } from './McpListChangeNotifications';
 import { McpToolset } from './McpToolset';
 import { McpDeployment } from './McpDeployment';
 import { McpToolCatalog } from './McpToolCatalog';
@@ -201,7 +202,7 @@ describe('application-owned tools/call error translation', () => {
         // IpcRegistry, not a member of WpMcpServerConfig.
         McpRegistry.setErrorTranslator(translators);
         const app: Express = express();
-        bridge.bind(app, new McpBindOptions(ENDPOINT_PATH, McpDeployment.singleProcess()));
+        bridge.bind(app, new McpBindOptions(ENDPOINT_PATH, McpDeployment.singleProcess(), new McpListChangeNotificationsOff()));
         httpServer = await TestServers.listen(app);
         harness = new McpHttpTestHarness(TestServers.urlOf(httpServer), ENDPOINT_PATH);
     });
@@ -360,7 +361,7 @@ describe('no application translator registered', () => {
             ),
         );
         const app: Express = express();
-        bridge.bind(app, new McpBindOptions(ENDPOINT_PATH, McpDeployment.singleProcess()));
+        bridge.bind(app, new McpBindOptions(ENDPOINT_PATH, McpDeployment.singleProcess(), new McpListChangeNotificationsOff()));
         httpServer = await TestServers.listen(app);
         harness = new McpHttpTestHarness(TestServers.urlOf(httpServer), ENDPOINT_PATH);
     });

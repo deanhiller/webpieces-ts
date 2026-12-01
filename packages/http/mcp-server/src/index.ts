@@ -43,6 +43,11 @@ export { AuthorizedMcpTools, McpToolRegistry, RegisteredMcpTool } from './McpToo
 export { McpApiBinding } from './McpApiBinding';
 export type { McpBindingTopology } from './McpApiBinding';
 export { McpBindOptions } from './McpBindOptions';
+export {
+    McpListChangeNotificationsOff,
+    McpListChangeNotificationsOn,
+} from './McpListChangeNotifications';
+export type { McpListChangeNotifications } from './McpListChangeNotifications';
 export { McpToolCatalog } from './McpToolCatalog';
 export { McpDeployment } from './McpDeployment';
 export type { McpDeploymentMode } from './McpDeployment';

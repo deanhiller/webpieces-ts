@@ -5,6 +5,8 @@ import {
     McpRequestContext,
     McpServer,
     Icon,
+    Implementation,
+    ServerCapabilities,
 } from '@modelcontextprotocol/server';
 import { NodeMcpRequestHandler, toNodeHandler } from '@modelcontextprotocol/node';
 import { Express, json, NextFunction, Request, Response } from 'express';
@@ -27,6 +29,7 @@ import {
     McpOAuthMode,
 } from './McpAuth';
 import { McpBindOptions } from './McpBindOptions';
+import { McpDisabledListenAnswer } from './McpDisabledListenAnswer';
 import { McpDoorAuthenticator, McpDoorPass, McpDoorRequest } from './McpDoorAuth';
 import { McpCorrelation } from './McpToolCallRendering';
 import { McpProtocol } from './McpProtocol';
@@ -77,8 +80,9 @@ class McpPostAuthentication {
  * Error boundaries: HTTP ingress owns pre-SDK replies; the toolset's one SDK callback wrapper owns
  * protocol/list/name-resolution errors and authorized tool-result errors. The SDK writes callback
  * replies, so it cannot safely delegate those failures back to HTTP ingress. `subscriptions/listen` is
- * served entirely by the SDK's listen router. The credential is verified exactly once per POST, at the
- * HTTP boundary, before the SDK is involved.
+ * served by the SDK's listen router — with `McpListChangeNotificationsOff` it is answered at once with an
+ * empty acknowledgment plus graceful completion instead of a parked stream (issue #1472). The credential
+ * is verified exactly once per POST, at the HTTP boundary, before the SDK is involved.
  */
 export class WpMcpServer {
     private readonly callerContext = new AuthenticatedCallerContext();
@@ -136,10 +140,11 @@ export class WpMcpServer {
         this.icons = this.config.icons;
         this.handler = this.createHandler(options, 'auto');
         this.streamingHandler = this.createHandler(options, 'sse');
-        this.nodeHandler = toNodeHandler(this.handler, {
+        if (options.notifications.enabled) options.notifications.publishesOn(options.deployment.bus);
+        this.nodeHandler = toNodeHandler(this.fetchFace(options, this.handler), {
             onerror: (error: Error) => log.error('MCP Node transport failed', error),
         });
-        this.streamingNodeHandler = toNodeHandler(this.streamingHandler, {
+        this.streamingNodeHandler = toNodeHandler(this.fetchFace(options, this.streamingHandler), {
             onerror: (error: Error) => log.error('MCP streaming Node transport failed', error),
         });
         app.post(
@@ -188,11 +193,6 @@ export class WpMcpServer {
         await Promise.all([this.handler?.close(), this.streamingHandler?.close()]);
     }
 
-    /** Level-triggered invalidation; the authoritative list is always fetched again by clients. */
-    toolsChanged(): void {
-        this.handler?.notify.toolsChanged();
-    }
-
     get registryRevision(): string | undefined {
         return this.handler ? this.toolset.revision : undefined;
     }
@@ -206,11 +206,22 @@ export class WpMcpServer {
                 legacy: 'stateless',
                 responseMode,
                 bus: options.deployment.bus,
-                maxSubscriptions: options.maxSubscriptions,
+                ...(options.notifications.enabled
+                    ? { maxSubscriptions: options.notifications.maxSubscriptions }
+                    : {}),
                 keepAliveMs: options.keepAliveMs,
                 onerror: (error: Error) => log.warn('MCP protocol request rejected', error),
             },
         );
+    }
+
+    /** Notifications OFF swaps the SDK's parked listen stream for an immediate graceful completion. */
+    private fetchFace(
+        options: McpBindOptions,
+        handler: McpHttpHandler,
+    ): McpHttpHandler | McpDisabledListenAnswer {
+        if (options.notifications.enabled) return handler;
+        return new McpDisabledListenAnswer(handler, () => this.serverInfo());
     }
 
     /** Each HTTP entry uses the same full-request scope and ingress translation seam. */
@@ -352,18 +363,17 @@ export class WpMcpServer {
         }
         const view: AuthorizedMcpTools = authentication.request.tools;
         return this.toolset.createSdkServer(
-            {
-                name: this.config.name,
-                title: this.config.title,
-                description: this.config.description,
-                websiteUrl: this.config.websiteUrl,
-                version: `${this.config.version}+${this.toolset.revision}`,
-                ...(this.icons === undefined ? {} : { icons: [...this.icons] }),
-            },
+            this.serverInfo(),
             {
                 capabilities: {
-                    tools: { listChanged: true },
-                    ...(this.toolset.hasAppResources ? { resources: {} } : {}),
+                    // OFF advertises `listChanged: false` in `server/discover` and `initialize`
+                    // alike, so the SDK client's list-change watcher (configured ∩ advertised) asks
+                    // for nothing. It must be an explicit `false`: the SDK's McpServer turns an
+                    // ABSENT bit into `true` the moment a tool or resource is registered.
+                    tools: { listChanged: options.notifications.enabled },
+                    ...(this.toolset.hasAppResources
+                        ? { resources: this.resourceCapability(options) }
+                        : {}),
                 },
                 cacheHints: {
                     'tools/list': { ttlMs: options.deployment.ttlMs, cacheScope: 'private' },
@@ -373,6 +383,22 @@ export class WpMcpServer {
             async (): Promise<McpToolRequest> => authentication.request,
             (name: string): RegisteredMcpTool | undefined => view.find(name),
         );
+    }
+
+    /** ON keeps the SDK's own `resources.listChanged`; neither mode offers `resources.subscribe`. */
+    private resourceCapability(options: McpBindOptions): ServerCapabilities['resources'] {
+        return options.notifications.enabled ? {} : { listChanged: false };
+    }
+
+    private serverInfo(): Implementation {
+        return {
+            name: this.config.name,
+            title: this.config.title,
+            description: this.config.description,
+            websiteUrl: this.config.websiteUrl,
+            version: `${this.config.version}+${this.toolset.revision}`,
+            ...(this.icons === undefined ? {} : { icons: [...this.icons] }),
+        };
     }
 
     private authInfo(authentication: McpPostAuthentication): AuthInfo {

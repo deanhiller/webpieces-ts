@@ -29,6 +29,7 @@ import { JWT_HOOK, WebpiecesRouterFactory } from '@webpieces/http-routing';
 import { McpApiBinding } from './McpApiBinding';
 import { WpMcpServerConfig, McpAccessTokenFormat, mcpOAuth } from './McpAuth';
 import { McpBindOptions } from './McpBindOptions';
+import { McpListChangeNotificationsOff } from './McpListChangeNotifications';
 import { McpToolset } from './McpToolset';
 import { McpDeployment } from './McpDeployment';
 import { McpToolCatalog } from './McpToolCatalog';
@@ -188,7 +189,7 @@ describe('a NULLABLE string enum in an MCP tool output (#1197)', () => {
                     [Mcp.DEFAULT],
                 ),
             );
-            mount.bridge.bind(app, new McpBindOptions(mount.path, McpDeployment.singleProcess()));
+            mount.bridge.bind(app, new McpBindOptions(mount.path, McpDeployment.singleProcess(), new McpListChangeNotificationsOff()));
         }
         http = await TestServers.listen(app);
         for (const mount of [fixed, preFix]) {

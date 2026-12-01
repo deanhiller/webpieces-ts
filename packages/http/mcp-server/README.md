@@ -472,7 +472,14 @@ const toolset = new McpToolset(
     [Mcp.DEFAULT],
 );
 const mcp = new WpMcpServer(config, toolset);
-mcp.bind(expressApp, new McpBindOptions(connectorConfig.endpointPath, McpDeployment.singleProcess()));
+mcp.bind(
+    expressApp,
+    new McpBindOptions(
+        connectorConfig.endpointPath,
+        McpDeployment.singleProcess(),
+        new McpListChangeNotificationsOff(), // a static catalogue; see "List-change notifications"
+    ),
+);
 ```
 
 `bind(...)` registers POST at that path plus a 405 (`Allow: POST`) for every other method there —
@@ -484,6 +491,66 @@ fixed for the process lifetime and never derived from the request `Host` (a host
 make the boundary's own audience check circular — a confused deputy), and its path must equal
 `endpointPath`, which `bind(...)` verifies. A second hostname is a second deployment, not a second
 audience.
+
+### List-change notifications: ON or OFF, never defaulted (#1472)
+
+The third `McpBindOptions` argument is REQUIRED and is one of two classes:
+
+| | `new McpListChangeNotificationsOff()` | `new McpListChangeNotificationsOn(maxSubscriptions = 1024)` |
+|---|---|---|
+| `server/discover` and legacy `initialize` | `tools: { listChanged: false }` (and `resources: { listChanged: false }` with MCP Apps); never `resources.subscribe` | `tools: { listChanged: true }` |
+| `subscriptions/listen` | answered at once: `notifications/subscriptions/acknowledged` with an EMPTY filter `{}`, then the spec's graceful-completion result `{"resultType":"complete","_meta":{"io.modelcontextprotocol/subscriptionId":<id>,…}}`, then the stream closes. No subscription is held | a long-lived SSE stream with the honored filter, kept alive by `keepAliveMs` pings |
+| publishing a change | impossible — the class has no `toolsChanged()` | `notifications.toolsChanged()` on the instance you bound with |
+| `tools/list`, `tools/call`, MCP App resources, auth, lifecycle logs | unchanged | unchanged |
+
+**Choose OFF unless the application calls `toolsChanged()`.** A static catalogue that advertises
+`listChanged: true` invites every client to park a `subscriptions/listen` stream for the deployment's
+whole request lifetime, waiting for a notification that never comes — production saw ~30-minute
+listen streams by the hundred. The SDK client's automatic list-change watcher opens a stream only for
+the intersection of what it wants and what the server advertises, so OFF ends them at the source.
+
+OFF is the protocol's own shape, not a reverse-proxy trick: the acknowledgment's filter is "the subset
+the server agreed to honor" with unsupported types omitted, and the completion result is exactly the
+frame the SDK itself writes when it ends a subscription on shutdown. Everything else about the listen
+request — the protocol revision check, the `Mcp-Method` header check, `-32602` for a missing or invalid
+filter, and the bearer credential (an anonymous listen is still a `401`) — is still the SDK's or the
+`bind(...)` boundary's, unchanged.
+
+ON is for a catalogue that really changes at runtime. Keep the instance and publish through it:
+
+```ts
+const notifications = new McpListChangeNotificationsOn();
+mcp.bind(expressApp, new McpBindOptions(path, McpDeployment.distributed(sharedBus), notifications));
+// later, after the catalogue changed:
+notifications.toolsChanged(); // notifications/tools/list_changed on every stream that opted in
+```
+
+`toolsChanged()` publishes on the bus of every server bound with that instance (a no-op before `bind`
+and when no stream is open). There is no `WpMcpServer.toolsChanged()` any more, and there is nothing
+to call on an OFF server: a change on a server that told clients it never changes does not compile.
+
+**Rollout notes.**
+
+- Discovery is cached by clients for up to the deployment's `ttlMs` (the `server/discover` and
+  `tools/list` cache hint), so the new advertisement takes effect as clients refresh discovery or
+  reconnect — not instantly. Nothing here can promise that a third-party client discards a cached
+  `listChanged: true`, or that it will not retry a listen; it can only promise that every retry is
+  answered and closed at once instead of being held.
+- Streams already open when a new release rolls out end the normal way: `WpMcpServer.close()` during
+  shutdown sends each the graceful-completion result before closing it. Reconnecting clients then meet
+  the new advertisement.
+- To verify a rollout, read `server/discover` (expect `listChanged: false`) and compare
+  `subscriptions/listen` lifetimes in the [HTTP lifecycle diagnostics](#mcp-http-lifecycle-diagnostics)
+  before and after: with OFF they should be milliseconds, not the request timeout.
+- OFF needs no shared bus. ON on more than one instance needs `McpDeployment.distributed(sharedBus)`,
+  or a change published on one instance never reaches streams held by the others.
+
+**Migration (breaking).** `new McpBindOptions(path, deployment, allowedOrigins?, maxSubscriptions?,
+keepAliveMs?)` is now `new McpBindOptions(path, deployment, notifications, allowedOrigins?,
+keepAliveMs?)`. Every call site must state a mode: a server that never called `toolsChanged()` passes
+`new McpListChangeNotificationsOff()`; one that did passes `new McpListChangeNotificationsOn(maxSubscriptions)`
+(the old fifth argument) and replaces `mcp.toolsChanged()` with that instance's `toolsChanged()`.
+`McpBindOptions.maxSubscriptions` moved to `McpListChangeNotificationsOn.maxSubscriptions`.
 
 ## Protocol revisions: negotiated, never pinned
 
@@ -524,8 +591,8 @@ becomes a downstream credential.
 
 `McpDeployment.singleProcess()` uses an in-memory invalidation bus and makes that limit explicit.
 Distributed deployments must use `McpDeployment.distributed(sharedBus)`. List responses have a bounded
-TTL, registry metadata contains a surface-derived revision, `toolsChanged()` publishes a
-level-triggered invalidation, and `close()` drains active response streams. A reconnecting client must
+TTL, registry metadata contains a surface-derived revision, `McpListChangeNotificationsOn.toolsChanged()`
+publishes a level-triggered invalidation, and `close()` drains active response streams. A reconnecting client must
 re-listen and refresh its authoritative lists; notifications are not a durable or replayable event log.
 
 With `mcpOAuth(...)`, the authority verifies issuer, signature/token state, expiry, scopes, the exact
@@ -608,7 +675,9 @@ MCP output-schema violation needs it most: it is raised after the controller ret
 `LogApiCall` line for that call reads `resp-SUCCESS`. Caller-kind failures (bad-request, end-user,
 dependency, ...) get no such line.
 
-`subscriptions/listen` is served entirely by the SDK's listen router, so Webpieces has no handler there.
+`subscriptions/listen` is served by the SDK's listen router, so Webpieces has no handler there; with
+`McpListChangeNotificationsOff` Webpieces only reshapes the SDK's empty-acknowledgment stream into an
+immediate graceful completion.
 
 `requestId` comes from `RequestContext` and the JSON-RPC id and tool name from the request scope,
 so none of the three methods takes a correlation parameter — the deleted `McpFailureScope` was a copy

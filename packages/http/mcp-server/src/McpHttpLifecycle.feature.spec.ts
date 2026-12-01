@@ -17,6 +17,7 @@ import { JWT_HOOK, WebpiecesRouterFactory } from '@webpieces/http-routing';
 import { McpApiBinding } from './McpApiBinding';
 import { McpAccessTokenFormat, mcpOAuth, WpMcpServerConfig } from './McpAuth';
 import { McpBindOptions } from './McpBindOptions';
+import { McpListChangeNotificationsOn } from './McpListChangeNotifications';
 import { McpDeployment } from './McpDeployment';
 import { McpToolset } from './McpToolset';
 import { WpMcpServer } from './WpMcpServer';
@@ -139,7 +140,7 @@ describe('MCP HTTP lifecycle evidence at the bound SDK boundary', () => {
             ),
         );
         const app = express();
-        bridge.bind(app, new McpBindOptions(ENDPOINT_PATH, McpDeployment.singleProcess()));
+        bridge.bind(app, new McpBindOptions(ENDPOINT_PATH, McpDeployment.singleProcess(), new McpListChangeNotificationsOn()));
         server = await TestServers.listen(app);
         url = TestServers.urlOf(server);
         client = new McpHttpTestHarness(url, ENDPOINT_PATH);

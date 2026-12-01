@@ -19,6 +19,7 @@ import {
     mcpOAuth,
 } from './McpAuth';
 import { McpBindOptions } from './McpBindOptions';
+import { McpListChangeNotificationsOff } from './McpListChangeNotifications';
 import { McpToolset } from './McpToolset';
 import { McpDeployment } from './McpDeployment';
 import { WpMcpServer } from './WpMcpServer';
@@ -104,7 +105,7 @@ describe.each([false, true])(
                 ),
             );
             const app: Express = express();
-            bridge.bind(app, new McpBindOptions(ENDPOINT_PATH, McpDeployment.singleProcess()));
+            bridge.bind(app, new McpBindOptions(ENDPOINT_PATH, McpDeployment.singleProcess(), new McpListChangeNotificationsOff()));
             // A later setter must not change the identity of the already-bound bridge.
             config.setIcons([new McpIcon('https://api.example.test/replacement.png')]);
             httpServer = createServer(app);

@@ -26,6 +26,7 @@ import {
     mcpOAuth,
 } from './McpAuth';
 import { McpBindOptions } from './McpBindOptions';
+import { McpListChangeNotificationsOff } from './McpListChangeNotifications';
 import { McpToolset } from './McpToolset';
 import { McpDeployment } from './McpDeployment';
 import { WpMcpServer } from './WpMcpServer';
@@ -114,7 +115,7 @@ describe('MCP principal authorization and one transport context', () => {
             ),
         );
         const app = express();
-        bridge.bind(app, new McpBindOptions(ENDPOINT_PATH, McpDeployment.singleProcess()));
+        bridge.bind(app, new McpBindOptions(ENDPOINT_PATH, McpDeployment.singleProcess(), new McpListChangeNotificationsOff()));
         httpServer = await TestServers.listen(app);
         baseUrl = TestServers.urlOf(httpServer);
         harness = new McpHttpTestHarness(baseUrl, ENDPOINT_PATH);

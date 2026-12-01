@@ -57,6 +57,7 @@ import {
     mcpOAuth,
 } from './McpAuth';
 import { McpBindOptions } from './McpBindOptions';
+import { McpListChangeNotificationsOff } from './McpListChangeNotifications';
 import { McpToolset } from './McpToolset';
 import { McpDeployment } from './McpDeployment';
 import { McpInvocationContext } from '@webpieces/core-util';
@@ -268,7 +269,7 @@ describe('McpApiBinding.remote generated Node client integration', () => {
             ),
         );
         const gatewayApp: Express = express();
-        gateway.bind(gatewayApp, new McpBindOptions(GATEWAY_PATH, McpDeployment.singleProcess()));
+        gateway.bind(gatewayApp, new McpBindOptions(GATEWAY_PATH, McpDeployment.singleProcess(), new McpListChangeNotificationsOff()));
         gatewayServer = await TestServers.listen(gatewayApp);
         gatewayUrl = TestServers.urlOf(gatewayServer);
     }
