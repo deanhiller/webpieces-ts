@@ -80,6 +80,20 @@ export const HOME_KEY_TURN_OFF_ALL_REVIEWERS = 'turnOffAllReviewers';
  * and every build path waits for one of this many slots; nothing refuses.
  */
 export const HOME_KEY_MAX_CONCURRENT_BUILDS = 'maxConcurrentBuilds';
+/**
+ * The build queue's MEMORY GUARD (#1477): a positive whole number of MB. EXPERIMENTAL, and OFF unless this
+ * machine writes it — absent is OFF, with no default threshold, per `.claude/rules/experiments.md`.
+ *
+ * PRESENT (and the queue on — it does nothing without `maxConcurrentBuilds`): a free slot is NOT taken
+ * while the machine is under memory pressure (WARN or CRITICAL), while swap in use has grown by
+ * `MEMORY_GUARD_SWAP_RISE_MB` or more since the last `MEM` row, or while available memory is below THIS
+ * many MB. The build stays at the head of the queue and re-checks on the next poll; its status line and a
+ * `HOLD` ledger row say why. With zero builds running it is always admitted, whatever the memory — a box
+ * that is simply low on RAM must still make progress.
+ *
+ * ABSENT: memory is still LOGGED (`MEM` rows, whenever the queue is on) and never decides anything.
+ */
+export const HOME_KEY_BUILD_QUEUE_MEMORY_GUARD = 'buildQueueMemoryGuard';
 
 /**
  * EVERY key's value when it is not named — including on the machine with no such file at all, which is
@@ -155,7 +169,9 @@ export const ALLOWED_TOP_LEVEL: readonly string[] = [HOME_EXPERIMENTAL_SECTION];
 export const ALLOWED_EXPERIMENTAL_BOOLEANS: readonly string[] = [
     HOME_KEY_WHOLE_REPO_BUILD_GUARD, HOME_KEY_ORPHAN_DIR_SWEEP, HOME_KEY_TURN_OFF_ALL_REVIEWERS,
 ];
-export const ALLOWED_EXPERIMENTAL_NUMBERS: readonly string[] = [HOME_KEY_MAX_CONCURRENT_BUILDS];
+export const ALLOWED_EXPERIMENTAL_NUMBERS: readonly string[] = [
+    HOME_KEY_MAX_CONCURRENT_BUILDS, HOME_KEY_BUILD_QUEUE_MEMORY_GUARD,
+];
 export const ALLOWED_EXPERIMENTAL: readonly string[] = [
     ...ALLOWED_EXPERIMENTAL_BOOLEANS, ...ALLOWED_EXPERIMENTAL_NUMBERS,
 ];

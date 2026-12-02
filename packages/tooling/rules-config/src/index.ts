@@ -139,6 +139,7 @@ export {
     HOME_KEY_ORPHAN_DIR_SWEEP,
     HOME_KEY_WHOLE_REPO_BUILD_GUARD,
     HOME_KEY_MAX_CONCURRENT_BUILDS,
+    HOME_KEY_BUILD_QUEUE_MEMORY_GUARD,
     HOME_KEY_TURN_OFF_ALL_REVIEWERS,
     DEFAULT_MAX_CONCURRENT_BUILDS,
     HOME_KEY_DOC,
@@ -157,6 +158,13 @@ export {
     BuildTermination,
     RunningBuild,
     QueuedPlacement,
+    MemoryReading,
+    MemoryRowDto,
+    BUILD_MEM,
+    BUILD_HOLD,
+    MEM_EVENT_START,
+    MEM_EVENT_DONE,
+    MEM_EVENT_TICK,
     BUILDS_LOG_FILE,
     BUILDS_LOCK_FILE,
     BUILD_QUEUED,
@@ -170,7 +178,7 @@ export {
 // The machine-wide build QUEUE (#1474), beside the ledger it reads and for the same machine-scoped
 // reason. ON only while `experimental.maxConcurrentBuilds` is set in `~/.webpieces/config.json`
 // (`HomeConfig.buildQueue`); a machine that never opted in never touches any of these files.
-export { BuildQueueFile, QueueEntry, QueueState, BUILD_QUEUE_FILE, BUILD_QUEUE_LOCK_FILE } from './build-queue-file';
+export { BuildQueueFile, QueueEntry, QueueState, BUILD_QUEUE_FILE, BUILD_QUEUE_LOCK_FILE, NO_SWAP_BASELINE } from './build-queue-file';
 export { BuildQueueView, BuildQueueSnapshot, ETA_SAMPLE_SIZE } from './build-queue-view';
 export {
     BuildQueue,
@@ -184,8 +192,13 @@ export {
     BUILD_DETAIL_KEEP,
     QUEUE_POLL_MS,
     QUEUE_STATUS_EVERY_MS,
+    MEM_SAMPLE_EVERY_MS,
+    HOLD_ROW_EVERY_MS,
 } from './build-queue';
 export type { QueuePlace } from './build-queue';
+// The queue's view of MEMORY (#1477): MEM rows at every transition and once a minute while full, and the
+// opt-in memory guard (`experimental.buildQueueMemoryGuard`) that holds a free slot while the box swaps.
+export { BuildQueueMemory, MEMORY_GUARD_SWAP_RISE_MB } from './build-queue-memory';
 // The orphan-directory sweep: the corpse an `nx g move` leaves on every clone, which git cannot remove
 // because an ignored dist/ or node_modules/ outlives every tracked file under it. See orphan-dir-scan.ts
 // for why the predicate is git's own `clean -Xdn` answer rather than a hand-rolled ignore walk.

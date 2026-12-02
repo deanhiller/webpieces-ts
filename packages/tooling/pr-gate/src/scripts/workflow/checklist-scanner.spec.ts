@@ -89,7 +89,7 @@ function newForkPoint(): ForkPoint {
 function homeConfigWith(turnOffAllReviewers: boolean): HomeConfigService {
     const service = new HomeConfigService();
     vi.spyOn(service, 'load').mockReturnValue(
-        new HomeConfig(false, false, DEFAULT_MAX_CONCURRENT_BUILDS, turnOffAllReviewers, false));
+        new HomeConfig(false, false, DEFAULT_MAX_CONCURRENT_BUILDS, turnOffAllReviewers, false, null));
     return service;
 }
 

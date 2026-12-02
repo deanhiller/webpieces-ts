@@ -1,0 +1,119 @@
+import { bindingScopeValues, injectable } from 'inversify';
+
+import {
+    MEMORY_PRESSURE_CRITICAL, MEMORY_PRESSURE_NORMAL, MEMORY_PRESSURE_UNKNOWN, MEMORY_PRESSURE_WARN,
+    MemoryPressure, MemoryProbeApi, MemorySampleDto,
+} from './memory-probe-api';
+import { NativeProcessApi } from './native-process-api';
+
+/** Linux PSI: `some avg10` at or past this percentage reads as WARN. */
+const PSI_SOME_WARN_PCT = 10;
+/** Linux PSI: `full avg10` at or past this percentage reads as CRITICAL. */
+const PSI_FULL_CRITICAL_PCT = 5;
+const BYTES_PER_MB = 1024 * 1024;
+
+/**
+ * The production {@link MemoryProbeApi}. It asks the OS through the PROCESS edge ({@link NativeProcessApi}),
+ * so even this implementation is exercised in a spec with scripted program answers rather than real ones.
+ *
+ *   • macOS — ONE `sysctl -n hw.memsize vm.swapusage kern.memorystatus_vm_pressure_level` (total RAM,
+ *     swap total/used, and the kernel's own pressure level 1/2/4 — the number `memory_pressure` prints,
+ *     without that tool's slow sampling), plus `vm_stat`, whose free + inactive + speculative pages are
+ *     what macOS can hand a new process without swapping.
+ *   • Linux — `cat /proc/meminfo /proc/pressure/memory`: MemTotal, MemAvailable, SwapTotal, SwapFree, and
+ *     the PSI averages when the kernel has them (an older kernel without PSI is pressure UNKNOWN).
+ *   • anything else, or any answer that does not parse — null. A broken probe never fails a build.
+ */
+@injectable(bindingScopeValues.Singleton)
+export class MemoryProbeClient extends MemoryProbeApi {
+    constructor(private readonly native: NativeProcessApi) {
+        super();
+    }
+
+    override sample(): Promise<MemorySampleDto | null> {
+        return this.sampleOn(process.platform);
+    }
+
+    /** The probe for one platform — `sample()` passes the running one. */
+    async sampleOn(platform: string): Promise<MemorySampleDto | null> {
+        if (platform === 'darwin') return this.darwin();
+        if (platform === 'linux') return this.linux();
+        return null;
+    }
+
+    private async darwin(): Promise<MemorySampleDto | null> {
+        const sysctl = await this.native.run(
+            'sysctl', ['-n', 'hw.memsize', 'vm.swapusage', 'kern.memorystatus_vm_pressure_level']);
+        const vmStat = await this.native.run('vm_stat', []);
+        if (!sysctl.ok || !vmStat.ok) return null;
+        const lines = sysctl.stdout.split('\n').map((l: string): string => l.trim()).filter((l: string): boolean => l !== '');
+        if (lines.length < 3) return null;
+        const totalBytes = Number.parseInt(lines[0], 10);
+        const swapTotal = this.swapField(lines[1], 'total');
+        const swapUsed = this.swapField(lines[1], 'used');
+        const available = this.vmStatAvailableBytes(vmStat.stdout);
+        if (!Number.isFinite(totalBytes) || swapTotal === null || swapUsed === null || available === null) return null;
+        return new MemorySampleDto(
+            Math.round(totalBytes / BYTES_PER_MB), Math.round(available / BYTES_PER_MB),
+            Math.round(swapUsed), Math.round(swapTotal), this.darwinPressure(lines[2]));
+    }
+
+    // `total = 15360.00M  used = 14166.56M  free = 1193.44M  (encrypted)` — the value in MB.
+    private swapField(line: string, name: string): number | null {
+        const match = new RegExp(`${name}\\s*=\\s*([\\d.]+)([KMG])`).exec(line);
+        if (match === null) return null;
+        const value = Number.parseFloat(match[1]);
+        if (match[2] === 'G') return value * 1024;
+        if (match[2] === 'K') return value / 1024;
+        return value;
+    }
+
+    private vmStatAvailableBytes(text: string): number | null {
+        const pageSize = /page size of (\d+) bytes/.exec(text);
+        if (pageSize === null) return null;
+        let pages = 0;
+        for (const name of ['free', 'inactive', 'speculative']) {
+            const match = new RegExp(`Pages ${name}:\\s*(\\d+)`).exec(text);
+            if (match === null) return null;
+            pages += Number.parseInt(match[1], 10);
+        }
+        return pages * Number.parseInt(pageSize[1], 10);
+    }
+
+    private darwinPressure(level: string): MemoryPressure {
+        if (level === '1') return MEMORY_PRESSURE_NORMAL;
+        if (level === '2') return MEMORY_PRESSURE_WARN;
+        if (level === '4') return MEMORY_PRESSURE_CRITICAL;
+        return MEMORY_PRESSURE_UNKNOWN;
+    }
+
+    private async linux(): Promise<MemorySampleDto | null> {
+        // `cat` exits non-zero when the PSI file is missing, yet still prints /proc/meminfo — so the exit
+        // code is not the test of a usable answer; the four meminfo fields are.
+        const result = await this.native.run('cat', ['/proc/meminfo', '/proc/pressure/memory']);
+        const text = result.stdout;
+        const total = this.meminfoKb(text, 'MemTotal');
+        const available = this.meminfoKb(text, 'MemAvailable');
+        const swapTotal = this.meminfoKb(text, 'SwapTotal');
+        const swapFree = this.meminfoKb(text, 'SwapFree');
+        if (total === null || available === null || swapTotal === null || swapFree === null) return null;
+        return new MemorySampleDto(
+            Math.round(total / 1024), Math.round(available / 1024),
+            Math.round((swapTotal - swapFree) / 1024), Math.round(swapTotal / 1024), this.linuxPressure(text));
+    }
+
+    private meminfoKb(text: string, name: string): number | null {
+        const match = new RegExp(`^${name}:\\s*(\\d+)\\s*kB`, 'm').exec(text);
+        return match === null ? null : Number.parseInt(match[1], 10);
+    }
+
+    // `some avg10=0.00 avg60=…` / `full avg10=0.00 …` — the 10-second averages.
+    private linuxPressure(text: string): MemoryPressure {
+        const some = /^some avg10=([\d.]+)/m.exec(text);
+        const full = /^full avg10=([\d.]+)/m.exec(text);
+        if (some === null || full === null) return MEMORY_PRESSURE_UNKNOWN;
+        if (Number.parseFloat(full[1]) >= PSI_FULL_CRITICAL_PCT) return MEMORY_PRESSURE_CRITICAL;
+        if (Number.parseFloat(some[1]) >= PSI_SOME_WARN_PCT) return MEMORY_PRESSURE_WARN;
+        return MEMORY_PRESSURE_NORMAL;
+    }
+}

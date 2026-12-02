@@ -34,6 +34,9 @@ const LOCK_ATTEMPTS = 400;
 /** A lock held longer than this is a corpse whatever its pid says — the critical section is milliseconds. */
 const STALE_LOCK_MS = 30_000;
 
+/** `QueueState.lastMemSwapUsedMb` before any MEM row: no baseline, so swap cannot read as "rising". */
+export const NO_SWAP_BASELINE = -1;
+
 /** One build in the queue file — running (holding a slot) or waiting for one. Data-only. */
 export class QueueEntry {
     id: string;
@@ -75,11 +78,23 @@ export class QueueState {
     max: number;
     running: QueueEntry[];
     waiting: QueueEntry[];
+    /**
+     * When the last periodic MEM row was CLAIMED (#1477), machine-wide. Whoever holds the lock and finds it
+     * `MEM_SAMPLE_EVERY_MS` old stamps it and samples — so N waiting builds still write ONE row a minute.
+     */
+    lastMemSampleMs: number;
+    /** Swap in use (MB) at the last MEM row, or -1 before any — the baseline "swap is rising" is measured from. */
+    lastMemSwapUsedMb: number;
 
-    constructor(max: number, running: QueueEntry[], waiting: QueueEntry[]) {
+    // eslint-disable-next-line @typescript-eslint/max-params
+    constructor(
+        max: number, running: QueueEntry[], waiting: QueueEntry[], lastMemSampleMs: number, lastMemSwapUsedMb: number,
+    ) {
         this.max = max;
         this.running = running;
         this.waiting = waiting;
+        this.lastMemSampleMs = lastMemSampleMs;
+        this.lastMemSwapUsedMb = lastMemSwapUsedMb;
     }
 }
 
@@ -107,7 +122,7 @@ export class BuildQueueFile {
     /** The queue as it is on disk; an absent or unparseable file is an EMPTY queue (it is overwritten next). */
     read(homeDir: string, max: number): QueueState {
         const text = this.readTextOrEmpty(this.queuePath(homeDir));
-        if (text === '') return new QueueState(max, [], []);
+        if (text === '') return new QueueState(max, [], [], 0, NO_SWAP_BASELINE);
         // webpieces-disable no-any-unknown -- the document is written by other processes and is unvalidated
         let raw: unknown;
         // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
@@ -117,11 +132,14 @@ export class BuildQueueFile {
         } catch (err: unknown) {
             const error = toError(err);
             void error;
-            return new QueueState(max, [], []);
+            return new QueueState(max, [], [], 0, NO_SWAP_BASELINE);
         }
         // webpieces-disable no-any-unknown -- narrowing the parsed document field by field below
         const doc = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
-        return new QueueState(max, this.entries(doc['running']), this.entries(doc['waiting']));
+        const baseline = doc['lastMemSwapUsedMb'];
+        return new QueueState(
+            max, this.entries(doc['running']), this.entries(doc['waiting']), this.num(doc['lastMemSampleMs']),
+            typeof baseline === 'number' && Number.isFinite(baseline) ? baseline : NO_SWAP_BASELINE);
     }
 
     write(homeDir: string, state: QueueState): void {

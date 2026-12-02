@@ -123,7 +123,9 @@ const emitted = (): Map<string, string> => {
     const running = new QueueEntry('r1', 1, 'review', '/repo', 'primary', 'dean/a', false, 0, 1_000, '');
     const waiting = new QueueEntry('w1', 2, 'build', '/repo', 'wt', 'dean/b', false, 2_000, 0, '');
     const snapshot = new BuildQueueSnapshot(60_000, 1, [running], [], [waiting]);
-    rendered.set('build-queue: waiting line', queueView.waitingLine(snapshot, waiting, '/status.md', '/no-such-home'));
+    rendered.set('build-queue: waiting line', queueView.waitingLine(snapshot, waiting, '/status.md', '/no-such-home', ''));
+    rendered.set('build-queue: waiting line held for memory', queueView.waitingLine(
+        snapshot, waiting, '/status.md', '/no-such-home', 'memory pressure WARN / swap used 6.2 GB rising (+512 MB since the last MEM row)'));
     rendered.set('build-queue: full view', queueView.render(snapshot, '/no-such-home'));
     return rendered;
 };
@@ -131,7 +133,7 @@ const emitted = (): Map<string, string> => {
 describe('no string the gate prints tells an AI to end its turn', () => {
     it('renders something for every case, so an empty map cannot pass this file', () => {
         const rendered = emitted();
-        expect(rendered.size).toBe(OUTCOMES.size * 2 + 15);
+        expect(rendered.size).toBe(OUTCOMES.size * 2 + 16);
         expect([...rendered.values()].filter((text: string): boolean => text.length > 0).length)
             .toBeGreaterThan(OUTCOMES.size);
     });

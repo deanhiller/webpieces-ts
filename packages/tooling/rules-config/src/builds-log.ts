@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { injectable, bindingScopeValues } from 'inversify';
 
-import { DotWebpieces, gitCheckout, MachineApi } from '@webpieces/tooling-common';
+import { DotWebpieces, gitCheckout, MachineApi, MemorySampleDto } from '@webpieces/tooling-common';
 import { HOME_CONFIG_DIR } from './home-config';
 import { toError } from '@webpieces/tooling-common/to-error';
 
@@ -48,6 +48,20 @@ export const BUILD_DONE_FAIL = 'DONE-FAIL';
  * START. One `grep id=<x>` then shows QUEUED → START (`waited=`) → DONE (`took=` build only, `total=`).
  */
 export const BUILD_QUEUED = 'QUEUED';
+
+/**
+ * Written only while the machine-wide build queue is ON (#1477): whole-machine memory at one moment — at
+ * every queued build's START and DONE (`event=`), and at most once per `MEM_SAMPLE_EVERY_MS` machine-wide
+ * while the pool is full or anything waits (`event=TICK`). `grep MEM` and group by `running=` is the table
+ * `maxConcurrentBuilds` is tuned with; `pnpm wp-build-queue` prints it.
+ */
+export const BUILD_MEM = 'MEM';
+/** Written only while the queue's memory guard is ON (#1477): a build left a free slot untaken, and why. */
+export const BUILD_HOLD = 'HOLD';
+/** The `event=` of a MEM row: a queued build took its slot, gave it back, or the periodic sampler ran. */
+export const MEM_EVENT_START = 'START';
+export const MEM_EVENT_DONE = 'DONE';
+export const MEM_EVENT_TICK = 'TICK';
 
 /** How many `ahead=` ids a QUEUED row spells out before it summarises the rest as `+N` (PIPE_BUF). */
 const MAX_AHEAD_IDS = 3;
@@ -109,6 +123,52 @@ export class QueuedPlacement {
         this.length = length;
         this.ahead = ahead;
         this.detailPath = detailPath;
+    }
+}
+
+/**
+ * One whole-machine memory reading with the queue's shape at that moment — what a MEM or HOLD row records.
+ * Data-only. `sample` is null when the OS gave no usable answer; the row then says `probe=unavailable`.
+ */
+export class MemoryReading {
+    nowMs: number;
+    /** `MEM_EVENT_START` | `MEM_EVENT_DONE` | `MEM_EVENT_TICK`; a HOLD row ignores it. */
+    event: string;
+    /** The build the row is about, or '' for a periodic TICK. */
+    buildId: string;
+    sample: MemorySampleDto | null;
+    /** The ids holding a slot — queue entries plus ledger-live builds outside the queue. */
+    runningIds: readonly string[];
+    queued: number;
+    max: number;
+
+    // eslint-disable-next-line @typescript-eslint/max-params
+    constructor(
+        nowMs: number, event: string, buildId: string, sample: MemorySampleDto | null,
+        runningIds: readonly string[], queued: number, max: number,
+    ) {
+        this.nowMs = nowMs;
+        this.event = event;
+        this.buildId = buildId;
+        this.sample = sample;
+        this.runningIds = runningIds;
+        this.queued = queued;
+        this.max = max;
+    }
+}
+
+/** One parsed MEM row with a usable reading — what the memory-by-concurrency summary groups. Data-only. */
+export class MemoryRowDto {
+    running: number;
+    availableMb: number;
+    swapUsedMb: number;
+    pressure: string;
+
+    constructor(running: number, availableMb: number, swapUsedMb: number, pressure: string) {
+        this.running = running;
+        this.availableMb = availableMb;
+        this.swapUsedMb = swapUsedMb;
+        this.pressure = pressure;
     }
 }
 
@@ -243,6 +303,34 @@ export class BuildsLog {
      */
     finish(ticket: BuildTicket, termination: BuildTermination, homeDir: string = this.machine.homeDir()): void {
         this.append(this.doneRow(ticket, termination), homeDir);
+    }
+
+    /** A MEM row (#1477) — written only by the build queue, so only while the queue is ON. */
+    memory(reading: MemoryReading, homeDir: string = this.machine.homeDir()): void {
+        this.append(this.memoryRow(BUILD_MEM, reading, ''), homeDir);
+    }
+
+    /** A HOLD row (#1477): `reading.buildId` left a free slot untaken for `reason`. Memory guard ON only. */
+    hold(reading: MemoryReading, reason: string, homeDir: string = this.machine.homeDir()): void {
+        this.append(this.memoryRow(BUILD_HOLD, reading, reason), homeDir);
+    }
+
+    /**
+     * Every MEM row with a usable reading, oldest first, from the previous generation (`builds.log.1`) and
+     * the current one — enough history for the memory-by-concurrency summary without reading all five.
+     */
+    memoryRows(homeDir: string = this.machine.homeDir()): MemoryRowDto[] {
+        const lines = [...this.readLines(this.rotatedPath(1, homeDir)), ...this.readLines(this.logPath(homeDir))];
+        const rows: MemoryRowDto[] = [];
+        for (const line of lines) {
+            if (!line.startsWith(`${BUILD_MEM}\t`)) continue;
+            const running = Number.parseInt(this.field(line, 'running'), 10);
+            const available = Number.parseInt(this.field(line, 'availMb'), 10);
+            const swap = Number.parseInt(this.field(line, 'swapUsedMb'), 10);
+            if (!Number.isInteger(running) || !Number.isInteger(available) || !Number.isInteger(swap)) continue;
+            rows.push(new MemoryRowDto(running, available, swap, this.field(line, 'pressure')));
+        }
+        return rows;
     }
 
     /**
@@ -386,6 +474,34 @@ export class BuildsLog {
         // A queued build's wall time from joining the queue to its end; `took=` above stays build-only.
         if (ticket.waitedMs !== null) fields.push(`total=${String(ticket.waitedMs + now - ticket.startedMs)}`);
         return fields.join('\t');
+    }
+
+    // MEM and HOLD share one shape: when, the queue's counts, the reading, and — last, so the PIPE_BUF
+    // backstop truncates them first — the reason and the running ids.
+    private memoryRow(kind: string, reading: MemoryReading, reason: string): string {
+        const sample = reading.sample;
+        const shown = reading.runningIds.slice(0, MAX_AHEAD_IDS);
+        const rest = reading.runningIds.length - shown.length;
+        return [
+            kind,
+            `t=${new Date(reading.nowMs).toISOString()}`,
+            `ms=${String(reading.nowMs)}`,
+            ...(kind === BUILD_MEM ? [`event=${reading.event}`] : []),
+            `id=${reading.buildId === '' ? '-' : reading.buildId}`,
+            `running=${String(reading.runningIds.length)}`,
+            `queued=${String(reading.queued)}`,
+            `max=${String(reading.max)}`,
+            ...(sample === null ? ['probe=unavailable'] : [
+                `totalMb=${String(sample.totalMb)}`,
+                `availMb=${String(sample.availableMb)}`,
+                `swapUsedMb=${String(sample.swapUsedMb)}`,
+                `swapTotalMb=${String(sample.swapTotalMb)}`,
+                `pressure=${sample.pressure}`,
+            ]),
+            `pid=${String(this.machine.pid())}`,
+            ...(reason === '' ? [] : [`reason=${this.clip(reason, 160)}`]),
+            `ids=${shown.join(',')}${rest > 0 ? `,+${String(rest)}` : ''}`,
+        ].join('\t');
     }
 
     /**

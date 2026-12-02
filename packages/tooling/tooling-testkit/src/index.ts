@@ -8,6 +8,7 @@ export { policyFixture, fixtureSchemas, fixtureTuning, fixtureMigrations, fixtur
 export { ProcessCallDto, ScriptedProcessTable } from './process/scripted-process-table';
 export { MockScheduledTask, MockTimerApi } from './process/mock-timer-api';
 export { MockMachineApi } from './process/mock-machine-api';
+export { MockMemoryProbeApi } from './process/mock-memory-probe-api';
 export { MockProcessExitApi, MockProcessExited } from './process/mock-process-exit-api';
 export type { ScriptedAnswer } from './process/scripted-process-table';
 export { MockGitProcessApi } from './process/mock-git-process-api';

@@ -2,10 +2,16 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { injectable, bindingScopeValues } from 'inversify';
 
-import { AtomicFile, DotWebpieces, gitCheckout, MachineApi, TaskDto, TimerApi } from '@webpieces/tooling-common';
+import {
+    AtomicFile, DotWebpieces, gitCheckout, MachineApi, MemorySampleDto, ScheduledTaskDto, TaskDto, TimerApi,
+} from '@webpieces/tooling-common';
 import { toError } from '@webpieces/tooling-common/to-error';
-import { BuildsLog, BuildTicket, QueuedPlacement, RunningBuild } from './builds-log';
+import {
+    BuildsLog, BuildTicket, MEM_EVENT_DONE, MEM_EVENT_START, MEM_EVENT_TICK, MemoryReading, QueuedPlacement,
+    RunningBuild,
+} from './builds-log';
 import { BuildQueueFile, QueueEntry, QueueState } from './build-queue-file';
+import { BuildQueueMemory } from './build-queue-memory';
 import { BuildQueueSnapshot, BuildQueueView } from './build-queue-view';
 import { HOME_CONFIG_DIR } from './home-config';
 
@@ -19,6 +25,21 @@ export const BUILD_DETAIL_KEEP = 200;
 export const QUEUE_POLL_MS = 2_000;
 /** How often a waiting build prints where it is (the issue's "every ~30s"). */
 export const QUEUE_STATUS_EVERY_MS = 30_000;
+
+/**
+ * The periodic MEM row's cadence (#1477): at most one row this often, MACHINE-wide, while every slot is busy
+ * or a build waits. One stamp in the queue file (`QueueState.lastMemSampleMs`) is what makes it one row and
+ * not one per waiter.
+ */
+export const MEM_SAMPLE_EVERY_MS = 60_000;
+/** A build held for memory writes its first HOLD row at once, then at most one this often while it stays held. */
+export const HOLD_ROW_EVERY_MS = 60_000;
+
+/** `poll`'s answers: keep waiting; started; or eligible for a free slot once the memory guard clears it. */
+const POLL_WAIT = 'WAIT';
+const POLL_STARTED = 'STARTED';
+const POLL_NEEDS_MEMORY = 'NEEDS_MEMORY';
+type PollKind = typeof POLL_WAIT | typeof POLL_STARTED | typeof POLL_NEEDS_MEMORY;
 
 /** Where in the queue a build goes — `BuildGateOptions.queuePlace`. */
 export const QUEUE_PLACE_FIFO = 'FIFO';
@@ -36,14 +57,23 @@ export class QueueRequest {
     max: number;
     /** The build's own output file (`build.log` …), which its detail file points at. */
     buildLogPath: string;
+    /**
+     * `HomeConfig.buildQueueMemoryGuardMb` (#1477): the minimum available MB for taking a free slot, or
+     * null — the memory guard is OFF and memory is only logged, never decides anything.
+     */
+    memoryGuardMb: number | null;
 
     // eslint-disable-next-line @typescript-eslint/max-params
-    constructor(ticket: BuildTicket, startDir: string, hotfix: boolean, max: number, buildLogPath: string) {
+    constructor(
+        ticket: BuildTicket, startDir: string, hotfix: boolean, max: number, buildLogPath: string,
+        memoryGuardMb: number | null,
+    ) {
         this.ticket = ticket;
         this.startDir = startDir;
         this.hotfix = hotfix;
         this.max = max;
         this.buildLogPath = buildLogPath;
+        this.memoryGuardMb = memoryGuardMb;
     }
 }
 
@@ -55,6 +85,34 @@ export class QueueSlot {
     constructor(waitedMs: number, summary: string) {
         this.waitedMs = waitedMs;
         this.summary = summary;
+    }
+}
+
+/** What joining the queue produced: the placement, and why a free slot was left untaken ('' if none). */
+class JoinResult {
+    constructor(readonly placement: QueuedPlacement, readonly holdReason: string) {}
+}
+
+/** One poll's answer, with the swap baseline the memory guard measures "rising" from. Data-only. */
+class PollOutcome {
+    constructor(readonly kind: PollKind, readonly swapBaselineMb: number) {}
+}
+
+/** The queue's shape at one moment, for a MEM or HOLD row. Data-only. */
+class QueueCounts {
+    constructor(readonly runningIds: readonly string[], readonly queued: number) {}
+}
+
+/** One waiting build's memory-guard bookkeeping across its polls. Mutable, process-local data. */
+class WaitProgress {
+    holdReason: string;
+    lastHoldRowMs: number;
+    lastStatusMs: number;
+
+    constructor(holdReason: string, lastHoldRowMs: number, lastStatusMs: number) {
+        this.holdReason = holdReason;
+        this.lastHoldRowMs = lastHoldRowMs;
+        this.lastStatusMs = lastStatusMs;
     }
 }
 
@@ -73,6 +131,17 @@ export class QueueSlot {
  *     signalled process never reaches it, and its dead pid is exactly what frees its place.
  *   • Running count = the queue's running entries PLUS any ledger-live build the queue does not hold
  *     (`--force`, an older release), because those burn CPU too.
+ *
+ * MEMORY (#1477), only while the queue is on:
+ *   • A MEM row at every queued build's START and DONE, and at most one per `MEM_SAMPLE_EVERY_MS`
+ *     machine-wide while the pool is full or anything waits. Waiters (every poll) and running builds (a
+ *     timer that never holds the process open) all OFFER to sample; the one that finds
+ *     `lastMemSampleMs` stale under the lock stamps it and is the only one that does.
+ *   • The memory guard (`request.memoryGuardMb`, opt-in): a build eligible for a free slot first reads
+ *     memory, OUTSIDE the lock, and leaves the slot untaken while `BuildQueueMemory.holdReason` says so —
+ *     staying at its place, writing a HOLD row, and naming the reason in its status line. NEVER STARVES:
+ *     with zero builds running it is admitted whatever the memory. A hotfix keeps its place at the head
+ *     and obeys the same hold.
  */
 @injectable(bindingScopeValues.Singleton)
 export class BuildQueue {
@@ -85,7 +154,11 @@ export class BuildQueue {
         private readonly timer: TimerApi,
         private readonly atomic: AtomicFile,
         private readonly dotDir: DotWebpieces,
+        private readonly memory: BuildQueueMemory,
     ) {}
+
+    /** The periodic sampler each running build of THIS process keeps, by ticket id; cancelled on release. */
+    private readonly samplers = new Map<string, ScheduledTaskDto>();
 
     statusPath(homeDir: string): string {
         return path.join(homeDir, HOME_CONFIG_DIR, BUILD_QUEUE_STATUS_FILE);
@@ -104,29 +177,44 @@ export class BuildQueue {
         const home = this.machine.homeDir();
         const me = this.entryFor(request, this.timer.now(), home);
         this.startDetailFile(me, request, home);
-        const placement = this.file.withLock(home, (): QueuedPlacement => this.join(me, request, home));
+        // Guard ON: one reading BEFORE the join, so even a light queue never takes a slot into swap.
+        const sample = request.memoryGuardMb === null ? null : await this.memory.sample();
+        const joined = this.file.withLock(home, (): JoinResult => this.join(me, request, home, sample));
+        const placement = joined.placement;
         this.buildsLog.queued(request.ticket, request.startDir, placement, home);
         if (placement.position === 0) {
             const summary = 'Build queue: slot acquired after 0m 00s — a slot was free, no wait.';
             this.appendDetail(me.detail, summary);
             say(`${summary}\n`);
+            await this.started(me, request.max, home);
             return new QueueSlot(0, summary);
         }
+        if (joined.holdReason !== '') this.recordHold(me, request.max, home, sample, joined.holdReason);
         const queuedLine = `Build queue: queued at position ${String(placement.position)} of ` +
-            `${String(placement.length)} (${String(request.max)} slots, all busy). Detail: ${me.detail}`;
+            `${String(placement.length)} (${String(request.max)} slots, ` +
+            `${joined.holdReason === '' ? 'all busy' : 'one free but held for memory'}). Detail: ${me.detail}`;
         this.appendDetail(me.detail, queuedLine);
-        say(`\n${queuedLine}\n${this.view.waitingLine(this.snapshot(home, request.max), me, this.statusPath(home), home)}\n`);
-        const waitedMs = await this.waitForSlot(me, request, say, home);
+        say(`\n${queuedLine}\n${this.view.waitingLine(
+            this.snapshot(home, request.max), me, this.statusPath(home), home, joined.holdReason)}\n`);
+        const progress = new WaitProgress(
+            joined.holdReason, joined.holdReason === '' ? Number.NEGATIVE_INFINITY : me.enqueuedMs, me.enqueuedMs);
+        const waitedMs = await this.waitForSlot(me, request, say, home, progress);
         const summary = `Build queue: queued at position ${String(placement.position)} of ` +
             `${String(placement.length)}; slot acquired after ${this.view.duration(waitedMs)}.`;
         this.appendDetail(me.detail, summary);
         say(`${summary}\n`);
+        await this.started(me, request.max, home);
         return new QueueSlot(waitedMs, summary);
     }
 
-    /** Give the slot back (or leave the queue). Called from the same `finally` as the ledger's DONE row. */
-    release(ticketId: string, max: number): void {
+    /**
+     * Give the slot back (or leave the queue), then write the DONE MEM row. Called from the same `finally`
+     * as the ledger's DONE row. Never throws on a memory failure — `BuildQueueMemory.sample` cannot.
+     */
+    async release(ticketId: string, max: number): Promise<void> {
         const home = this.machine.homeDir();
+        this.samplers.get(ticketId)?.cancel();
+        this.samplers.delete(ticketId);
         let detail = '';
         this.file.withLock(home, (): void => {
             const state = this.file.read(home, max);
@@ -137,6 +225,7 @@ export class BuildQueue {
             this.save(home, state);
         });
         if (detail !== '') this.appendDetail(detail, 'Build finished; slot released.');
+        await this.writeMemory(MEM_EVENT_DONE, ticketId, this.counts(home, max), home, max);
     }
 
     /**
@@ -157,40 +246,52 @@ export class BuildQueue {
 
     // ─── INSIDE THE LOCK ──────────────────────────────────────────────────────────────────────────────
 
-    // Join the queue: take a free slot at once when nobody should go first, else wait in start order.
-    private join(me: QueueEntry, request: QueueRequest, home: string): QueuedPlacement {
+    // Join the queue: take a free slot at once when nobody should go first and memory allows (or nothing
+    // runs — never starve), else wait in start order.
+    private join(me: QueueEntry, request: QueueRequest, home: string, sample: MemorySampleDto | null): JoinResult {
         const state = this.file.read(home, request.max);
         this.prune(state);
         const busy = this.busyIds(state, home);
+        let holdReason = '';
         if (this.waitersAhead(state, me.hotfix) === 0 && busy.length < request.max) {
-            me.startedMs = me.enqueuedMs;
-            state.running.push(me);
-            this.save(home, state);
-            return new QueuedPlacement(0, state.waiting.length, busy, me.detail);
+            holdReason = request.memoryGuardMb === null || busy.length === 0
+                ? '' : this.memory.holdReason(sample, state.lastMemSwapUsedMb, request.memoryGuardMb);
+            if (holdReason === '') {
+                me.startedMs = me.enqueuedMs;
+                state.running.push(me);
+                this.save(home, state);
+                return new JoinResult(new QueuedPlacement(0, state.waiting.length, busy, me.detail), '');
+            }
         }
         const index = this.insert(state, me);
         this.save(home, state);
         const ahead = [...busy, ...state.waiting.slice(0, index).map((e: QueueEntry): string => e.id)];
-        return new QueuedPlacement(index + 1, state.waiting.length, ahead, me.detail);
+        return new JoinResult(new QueuedPlacement(index + 1, state.waiting.length, ahead, me.detail), holdReason);
     }
 
-    // One poll: true when `me` may start now (and has been moved into `running`).
-    private poll(me: QueueEntry, request: QueueRequest, home: string): boolean {
+    // One poll: STARTED when `me` may start now (and has been moved into `running`); NEEDS_MEMORY when it
+    // could, but the memory guard must clear it first (`memoryCleared` says it already has); else WAIT.
+    private poll(me: QueueEntry, request: QueueRequest, home: string, memoryCleared: boolean): PollOutcome {
         const state = this.file.read(home, request.max);
         this.prune(state);
         let index = state.waiting.findIndex((e: QueueEntry): boolean => e.id === me.id);
         // Not in the file any more — a hand-edit, or a torn file that was rebuilt. Rejoin at our place.
         if (index === -1) index = this.insert(state, me);
-        const free = request.max - this.busyIds(state, home).length;
-        if (index >= free) {
+        const busy = this.busyIds(state, home).length;
+        if (index >= request.max - busy) {
             this.save(home, state);
-            return false;
+            return new PollOutcome(POLL_WAIT, state.lastMemSwapUsedMb);
+        }
+        // Never starve: with nothing running, memory decides nothing.
+        if (request.memoryGuardMb !== null && busy > 0 && !memoryCleared) {
+            this.save(home, state);
+            return new PollOutcome(POLL_NEEDS_MEMORY, state.lastMemSwapUsedMb);
         }
         state.waiting.splice(index, 1);
         me.startedMs = this.timer.now();
         state.running.push(me);
         this.save(home, state);
-        return true;
+        return new PollOutcome(POLL_STARTED, state.lastMemSwapUsedMb);
     }
 
     // Hotfixes wait ahead of everything else, FIFO among themselves; everything else is plain FIFO.
@@ -240,37 +341,138 @@ export class BuildQueue {
 
     // ─── WAITING ──────────────────────────────────────────────────────────────────────────────────────
 
-    private waitForSlot(me: QueueEntry, request: QueueRequest, say: (text: string) => void, home: string): Promise<number> {
+    // eslint-disable-next-line @typescript-eslint/max-params
+    private waitForSlot(
+        me: QueueEntry, request: QueueRequest, say: (text: string) => void, home: string, progress: WaitProgress,
+    ): Promise<number> {
         return new Promise<number>((resolve: (waited: number) => void, reject: (err: Error) => void): void => {
-            let lastStatusMs = me.enqueuedMs;
             const tick = (): void => {
-                // webpieces-disable no-unmanaged-exceptions -- a timer callback: a throw here would vanish, so it rejects the wait instead
-                // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
-                try {
-                    if (this.file.withLock(home, (): boolean => this.poll(me, request, home))) {
-                        resolve(me.startedMs - me.enqueuedMs);
-                        return;
-                    }
-                    const now = this.timer.now();
-                    if (now - lastStatusMs >= QUEUE_STATUS_EVERY_MS) {
-                        lastStatusMs = now;
-                        const line = this.view.waitingLine(this.snapshot(home, request.max), me, this.statusPath(home), home);
-                        this.appendDetail(me.detail, line);
-                        say(`${line}\n`);
-                    }
-                    this.schedule(tick);
-                } catch (err: unknown) {
-                    const error = toError(err);
-                    reject(error);
-                }
+                // A timer callback: a throw or rejection here would vanish, so it rejects the wait instead.
+                void this.step(me, request, say, home, progress).then(
+                    (started: boolean): void => {
+                        if (started) resolve(me.startedMs - me.enqueuedMs);
+                        else this.schedule(tick);
+                    },
+                    (err: Error): void => reject(toError(err)),
+                );
             };
             this.schedule(tick);
         });
     }
 
+    // One poll of a waiting build: try for a slot (reading memory first when the guard must clear it), offer
+    // to take the periodic MEM sample, and print the ~30s status line. True once the build has its slot.
+    // eslint-disable-next-line @typescript-eslint/max-params
+    private async step(
+        me: QueueEntry, request: QueueRequest, say: (text: string) => void, home: string, progress: WaitProgress,
+    ): Promise<boolean> {
+        let outcome = this.file.withLock(home, (): PollOutcome => this.poll(me, request, home, false));
+        progress.holdReason = '';
+        if (outcome.kind === POLL_NEEDS_MEMORY && request.memoryGuardMb !== null) {
+            const sample = await this.memory.sample();
+            const reason = this.memory.holdReason(sample, outcome.swapBaselineMb, request.memoryGuardMb);
+            if (reason === '') {
+                outcome = this.file.withLock(home, (): PollOutcome => this.poll(me, request, home, true));
+            } else {
+                progress.holdReason = reason;
+                if (this.timer.now() - progress.lastHoldRowMs >= HOLD_ROW_EVERY_MS) {
+                    progress.lastHoldRowMs = this.timer.now();
+                    this.recordHold(me, request.max, home, sample, reason);
+                }
+            }
+        }
+        if (outcome.kind === POLL_STARTED) return true;
+        await this.offerMemorySample(home, request.max);
+        const now = this.timer.now();
+        if (now - progress.lastStatusMs >= QUEUE_STATUS_EVERY_MS) {
+            progress.lastStatusMs = now;
+            const line = this.view.waitingLine(
+                this.snapshot(home, request.max), me, this.statusPath(home), home, progress.holdReason);
+            this.appendDetail(me.detail, line);
+            say(`${line}\n`);
+        }
+        return false;
+    }
+
     private schedule(tick: () => void): void {
         // HOLDING the process: while a build waits, this timer is the only thing keeping the command alive.
         this.timer.scheduleHoldingProcess(QUEUE_POLL_MS, new TaskDto('build-queue poll', tick));
+    }
+
+    // ─── MEMORY (#1477) ───────────────────────────────────────────────────────────────────────────────
+
+    // A build just took its slot: the START MEM row, then this process's periodic sampler for as long as
+    // the build runs — so a full pool with nobody waiting is still sampled once a minute.
+    private async started(me: QueueEntry, max: number, home: string): Promise<void> {
+        await this.writeMemory(MEM_EVENT_START, me.id, this.counts(home, max), home, max);
+        this.scheduleSampler(me.id, max, home);
+    }
+
+    private scheduleSampler(ticketId: string, max: number, home: string): void {
+        const tick = (): void => {
+            void this.offerMemorySample(home, max).then(
+                (): void => {
+                    if (this.samplers.has(ticketId)) this.scheduleSampler(ticketId, max, home);
+                },
+                // webpieces-disable catch-must-propagate -- a sampler that cannot write stops sampling; the build it rides on must never fail for it
+                (err: Error): void => {
+                    const error = toError(err);
+                    void error;
+                    this.samplers.delete(ticketId);
+                },
+            );
+        };
+        // NOT holding the process: this rides on a running build and must never keep a finished command alive.
+        this.samplers.set(ticketId, this.timer.schedule(MEM_SAMPLE_EVERY_MS, new TaskDto('build-queue memory sample', tick)));
+    }
+
+    // Offer to take the periodic MEM sample: only when the pool is full or a build waits, and only when
+    // nobody on the machine has claimed one within MEM_SAMPLE_EVERY_MS — the claim is the stamp, under the lock.
+    private async offerMemorySample(home: string, max: number): Promise<void> {
+        const claim = this.file.withLock(home, (): QueueCounts | null => {
+            const state = this.file.read(home, max);
+            this.prune(state);
+            const busy = this.busyIds(state, home);
+            const now = this.timer.now();
+            if (now - state.lastMemSampleMs < MEM_SAMPLE_EVERY_MS) return null;
+            if (busy.length < max && state.waiting.length === 0) return null;
+            state.lastMemSampleMs = now;
+            this.save(home, state);
+            return new QueueCounts(busy, state.waiting.length);
+        });
+        if (claim !== null) await this.writeMemory(MEM_EVENT_TICK, '', claim, home, max);
+    }
+
+    // One MEM row, and — when the reading is usable — the new swap baseline the guard measures "rising" from.
+    // eslint-disable-next-line @typescript-eslint/max-params
+    private async writeMemory(event: string, buildId: string, counts: QueueCounts, home: string, max: number): Promise<void> {
+        const sample = await this.memory.sample();
+        this.buildsLog.memory(
+            new MemoryReading(this.timer.now(), event, buildId, sample, counts.runningIds, counts.queued, max), home);
+        if (sample === null) return;
+        this.file.withLock(home, (): void => {
+            const state = this.file.read(home, max);
+            state.lastMemSwapUsedMb = sample.swapUsedMb;
+            this.save(home, state);
+        });
+    }
+
+    // A HOLD row and a detail-file line: this build left a free slot untaken, and why.
+    // eslint-disable-next-line @typescript-eslint/max-params
+    private recordHold(me: QueueEntry, max: number, home: string, sample: MemorySampleDto | null, reason: string): void {
+        const counts = this.counts(home, max);
+        this.buildsLog.hold(
+            new MemoryReading(this.timer.now(), '', me.id, sample, counts.runningIds, counts.queued, max), reason, home);
+        this.appendDetail(me.detail, `Slot free but holding for memory: ${reason}`);
+    }
+
+    // The queue's shape as a reader sees it — for a row that records it, never for a decision.
+    private counts(home: string, max: number): QueueCounts {
+        const snapshot = this.snapshot(home, max);
+        return new QueueCounts([
+            ...snapshot.running.map((e: QueueEntry): string => e.id),
+            ...snapshot.outside.map((b: RunningBuild): string => b.id),
+        ], snapshot.waiting.length);
     }
 
     // ─── THE PER-BUILD DETAIL FILE ────────────────────────────────────────────────────────────────────

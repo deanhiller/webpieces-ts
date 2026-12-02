@@ -9,6 +9,7 @@ import {
     HOME_EXPERIMENTAL_SECTION, HOME_KEY_WHOLE_REPO_BUILD_GUARD,
     HOME_KEY_ORPHAN_DIR_SWEEP,
     HOME_KEY_MAX_CONCURRENT_BUILDS,
+    HOME_KEY_BUILD_QUEUE_MEMORY_GUARD,
     HOME_KEY_TURN_OFF_ALL_REVIEWERS,
     ALLOWED_EXPERIMENTAL, ALLOWED_EXPERIMENTAL_NUMBERS, ALLOWED_TOP_LEVEL,
     HOME_KEY_DOC, HOME_KEY_AI_DOC, DOCUMENTATION_KEYS,
@@ -137,8 +138,8 @@ describe('ABSENT ~/.webpieces/config.json — the default state, and never an er
     });
 
     it('defaults every flag OFF on the bare data class too', () => {
-        expect(new HomeConfig(false, false, DEFAULT_MAX_CONCURRENT_BUILDS, false, false).wholeRepoBuildGuard).toBe(false);
-        expect(new HomeConfig(false, false, DEFAULT_MAX_CONCURRENT_BUILDS, false, false).orphanDirSweep).toBe(false);
+        expect(new HomeConfig(false, false, DEFAULT_MAX_CONCURRENT_BUILDS, false, false, null).wholeRepoBuildGuard).toBe(false);
+        expect(new HomeConfig(false, false, DEFAULT_MAX_CONCURRENT_BUILDS, false, false, null).orphanDirSweep).toBe(false);
     });
 
     /**
@@ -658,6 +659,37 @@ describe('experimental.maxConcurrentBuilds — the first NUMERIC key', () => {
             const message = loadError(home).message;
             expect(message).toContain(HOME_KEY_MAX_CONCURRENT_BUILDS);
             expect(message).toContain('POSITIVE WHOLE NUMBER');
+        });
+});
+
+/**
+ * `buildQueueMemoryGuard` (#1477) is an EXPERIMENT, so absent is OFF — and unlike `maxConcurrentBuilds`
+ * there is no default threshold standing in for an absent key: no file, an empty section and a section
+ * without the key all read as null. A present value is a minimum available MB, rejected exactly like the
+ * other numeric key when it is not a positive whole number.
+ */
+describe('experimental.buildQueueMemoryGuard — OFF unless written', () => {
+    it('is null (OFF) with no file, and with a file that does not name it', () => {
+        expect(new HomeConfigService().load(fakeHome()).buildQueueMemoryGuardMb).toBeNull();
+        const home = fakeHome();
+        writeConfig(home, JSON.stringify({ experimental: { [HOME_KEY_MAX_CONCURRENT_BUILDS]: 5 } }));
+        expect(new HomeConfigService().load(home).buildQueueMemoryGuardMb).toBeNull();
+    });
+
+    it('reads a positive whole number of MB through', () => {
+        const home = fakeHome();
+        writeConfig(home, JSON.stringify({ experimental: { [HOME_KEY_BUILD_QUEUE_MEMORY_GUARD]: 2048 } }));
+        expect(new HomeConfigService().load(home).buildQueueMemoryGuardMb).toBe(2048);
+    });
+
+    it.each([['"2048"'], ['true'], ['0'], ['-1'], ['1.5']])(
+        'REJECTS %s, and says deleting the key turns the guard OFF', (bad: string): void => {
+            const home = fakeHome();
+            writeConfig(home, `{"experimental":{"${HOME_KEY_BUILD_QUEUE_MEMORY_GUARD}":${bad}}}`);
+            const message = loadError(home).message;
+            expect(message).toContain(HOME_KEY_BUILD_QUEUE_MEMORY_GUARD);
+            expect(message).toContain('POSITIVE WHOLE NUMBER');
+            expect(message).toContain('delete the key to turn the memory guard OFF');
         });
 });
 
