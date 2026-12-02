@@ -156,8 +156,10 @@ export {
     BuildTicket,
     BuildTermination,
     RunningBuild,
+    QueuedPlacement,
     BUILDS_LOG_FILE,
     BUILDS_LOCK_FILE,
+    BUILD_QUEUED,
     BUILD_START,
     BUILD_DONE_SUCCESS,
     BUILD_DONE_FAIL,
@@ -165,6 +167,25 @@ export {
     BUILDS_LOG_GENERATIONS,
     MAX_ROW_BYTES,
 } from './builds-log';
+// The machine-wide build QUEUE (#1474), beside the ledger it reads and for the same machine-scoped
+// reason. ON only while `experimental.maxConcurrentBuilds` is set in `~/.webpieces/config.json`
+// (`HomeConfig.buildQueue`); a machine that never opted in never touches any of these files.
+export { BuildQueueFile, QueueEntry, QueueState, BUILD_QUEUE_FILE, BUILD_QUEUE_LOCK_FILE } from './build-queue-file';
+export { BuildQueueView, BuildQueueSnapshot, ETA_SAMPLE_SIZE } from './build-queue-view';
+export {
+    BuildQueue,
+    QueueRequest,
+    QueueSlot,
+    QUEUE_PLACE_FIFO,
+    QUEUE_PLACE_HOTFIX_FIRST,
+    QUEUE_PLACE_SKIP,
+    BUILD_QUEUE_STATUS_FILE,
+    BUILD_DETAIL_DIR,
+    BUILD_DETAIL_KEEP,
+    QUEUE_POLL_MS,
+    QUEUE_STATUS_EVERY_MS,
+} from './build-queue';
+export type { QueuePlace } from './build-queue';
 // The orphan-directory sweep: the corpse an `nx g move` leaves on every clone, which git cannot remove
 // because an ignored dist/ or node_modules/ outlives every tracked file under it. See orphan-dir-scan.ts
 // for why the predicate is git's own `clean -Xdn` answer rather than a hand-rolled ignore walk.

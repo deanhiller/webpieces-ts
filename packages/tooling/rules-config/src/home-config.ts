@@ -217,15 +217,29 @@ export class HomeConfig {
     orphanDirSweep: boolean;
 
     /**
-     * How many builds may be live on this MACHINE before `pnpm wp-build` refuses to start another. Live
-     * is counted from `~/.webpieces/builds.log` — see `builds-log.ts`, and
-     * `decisions/0006-the-build-ledger-is-machine-global.md` for why that file lives outside any repo.
+     * How many builds may be live on this MACHINE at once. Live is counted from `~/.webpieces/builds.log`
+     * — see `builds-log.ts`, and `decisions/0006-the-build-ledger-is-machine-global.md` for why that file
+     * lives outside any repo.
      *
-     * `DEFAULT_MAX_CONCURRENT_BUILDS` when absent. The gate stages (`wp-review-upsert-pr`,
-     * `wp-finish-upsert-pr`) are NEVER refused whatever this says — blocking the sanctioned path is how
-     * you wedge a PR — though their builds do count toward what refuses an ad-hoc `wp-build`.
+     * `DEFAULT_MAX_CONCURRENT_BUILDS` when absent, and then it means exactly what it meant before #1474:
+     * the limit at which an ad-hoc `pnpm wp-build` REFUSES, while the gate stages are never refused. When
+     * the key is PRESENT it is the slot count of the machine-wide build queue — see {@link buildQueue}.
      */
     maxConcurrentBuilds: number;
+
+    /**
+     * True ONLY when `experimental.maxConcurrentBuilds` is explicitly present in this file (#1474). It turns
+     * on the machine-wide build queue (`~/.webpieces/build-queue.json`, see `build-queue.ts`): every build
+     * path — `wp-build`, both PR-gate stages, the dev build and the hotfix build — WAITS for one of
+     * `maxConcurrentBuilds` slots instead of anything refusing, and the ledger gains its QUEUED rows.
+     *
+     * False — no file, or a file without the key — is byte-for-byte the behaviour before the queue
+     * existed: no queue file is read or written, no build waits, and `wp-build` keeps its refusal at
+     * `DEFAULT_MAX_CONCURRENT_BUILDS`. Opt-in by the key's presence was decided on #1474 ("Absent means no
+     * queue, exactly today's behaviour"); it is not derived from the number, because the default value and
+     * an explicit `3` must be distinguishable.
+     */
+    buildQueue: boolean;
 
     /**
      * EXPERIMENTAL, and OFF unless this machine opts IN with an explicit `true`. When true, the PR gate
@@ -246,21 +260,22 @@ export class HomeConfig {
      */
     turnOffAllReviewers: boolean;
 
-    // ALL FOUR required, no defaults. A defaulted parameter would leave `new HomeConfig(true)` compiling
+    // ALL FIVE required, no defaults. A defaulted parameter would leave `new HomeConfig(true)` compiling
     // after this class grew a second flag, silently meaning "guard off" — an old spelling that still
-    // typechecks with a changed meaning is exactly the shim this repo does not ship. The 3-arg arity this
-    // class had before `turnOffAllReviewers` is DELETED rather than overloaded, per
+    // typechecks with a changed meaning is exactly the shim this repo does not ship. The 4-arg arity this
+    // class had before `buildQueue` is DELETED rather than overloaded, per
     // `.claude/rules/no-backwards-compat.md`: the compile errors ARE the migration. The
     // absent-file state is constructed in exactly one place — load()'s absent-file branch.
     // eslint-disable-next-line @typescript-eslint/max-params
     constructor(
         wholeRepoBuildGuard: boolean, orphanDirSweep: boolean, maxConcurrentBuilds: number,
-        turnOffAllReviewers: boolean,
+        turnOffAllReviewers: boolean, buildQueue: boolean,
     ) {
         this.wholeRepoBuildGuard = wholeRepoBuildGuard;
         this.orphanDirSweep = orphanDirSweep;
         this.maxConcurrentBuilds = maxConcurrentBuilds;
         this.turnOffAllReviewers = turnOffAllReviewers;
+        this.buildQueue = buildQueue;
     }
 }
 
@@ -298,7 +313,7 @@ export class HomeConfigService {
         if (raw === null) {
             return new HomeConfig(
                 GUARD_OFF_WHEN_ABSENT, GUARD_OFF_WHEN_ABSENT, DEFAULT_MAX_CONCURRENT_BUILDS,
-                GUARD_OFF_WHEN_ABSENT);
+                GUARD_OFF_WHEN_ABSENT, GUARD_OFF_WHEN_ABSENT);
         }
         return this.validate(this.parse(raw, this.configPath(homeDir)), this.configPath(homeDir));
     }
@@ -393,6 +408,8 @@ export class HomeConfigService {
             this.readOptionalPositiveInteger(
                 experimental, HOME_KEY_MAX_CONCURRENT_BUILDS, file, DEFAULT_MAX_CONCURRENT_BUILDS),
             this.readOptionalBoolean(experimental, HOME_KEY_TURN_OFF_ALL_REVIEWERS, file, GUARD_OFF_WHEN_ABSENT),
+            // The queue's opt-in IS the key's presence (#1474). Its value is validated by the integer read above.
+            experimental[HOME_KEY_MAX_CONCURRENT_BUILDS] !== undefined,
         );
     }
 

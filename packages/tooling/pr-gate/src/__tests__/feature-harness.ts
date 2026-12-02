@@ -1,14 +1,16 @@
 import 'reflect-metadata';
 import { Container } from 'inversify';
-import { GitProcessApi, NativeProcessApi, TimerApi } from '@webpieces/tooling-common';
-import { MockGitProcessApi, MockNativeProcessApi, MockTimerApi } from '@webpieces/tooling-testkit';
+import { GitProcessApi, MachineApi, NativeProcessApi, TimerApi } from '@webpieces/tooling-common';
+import { MockGitProcessApi, MockMachineApi, MockNativeProcessApi, MockTimerApi, specTempDirs } from '@webpieces/tooling-testkit';
 
 import { PrGateContainer } from '../scripts/pr-gate-container';
 
 /**
  * A feature test's program: the SHIPPED container (`new PrGateContainer().create()`, the one every `wp-*` bin
  * resolves from) with only the edges rebound to mocks. Everything a test resolves from `container` is the
- * production DAG; `git`, `processes` and `timer` are what the outside world answers (and the clock).
+ * production DAG; `git`, `processes` and `timer` are what the outside world answers (and the clock), and
+ * `machine` is the computer itself — a throwaway HOME (so `~/.webpieces` is a temp dir) and a process table
+ * the test edits (#1474).
  *
  * A checkout's on-disk layout without git is `checkoutLayout` in `@webpieces/tooling-testkit`.
  */
@@ -18,6 +20,7 @@ export class PrGateFeature {
         readonly git: MockGitProcessApi,
         readonly processes: MockNativeProcessApi,
         readonly timer: MockTimerApi,
+        readonly machine: MockMachineApi,
     ) {}
 
     static async create(): Promise<PrGateFeature> {
@@ -25,10 +28,12 @@ export class PrGateFeature {
         const git = new MockGitProcessApi();
         const processes = new MockNativeProcessApi();
         const timer = new MockTimerApi();
+        const machine = new MockMachineApi(specTempDirs.makeReal('wp-machine-home-'));
         (await container.rebind(GitProcessApi)).toConstantValue(git);
         (await container.rebind(NativeProcessApi)).toConstantValue(processes);
         (await container.rebind(TimerApi)).toConstantValue(timer);
-        return new PrGateFeature(container, git, processes, timer);
+        (await container.rebind(MachineApi)).toConstantValue(machine);
+        return new PrGateFeature(container, git, processes, timer, machine);
     }
 }
 

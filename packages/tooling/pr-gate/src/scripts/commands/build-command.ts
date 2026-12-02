@@ -1,11 +1,15 @@
 import {
     BuildsLog,
+    HomeConfig,
     HomeConfigService,
     Option,
+    QUEUE_PLACE_FIFO,
+    QUEUE_PLACE_SKIP,
     RepoRootFinder,
     RuleFailError,
     RunningBuild,
 } from '@webpieces/rules-config';
+import { MachineApi } from '@webpieces/tooling-common';
 import { injectable, bindingScopeValues } from 'inversify';
 
 import { BuildAffected, BuildGateOptions } from '../workflow/build-affected';
@@ -17,7 +21,8 @@ export const TOO_MANY_CONCURRENT_BUILDS = 'too-many-concurrent-builds';
 /**
  * What `wp-build` was asked to do. Data-only (a class, per CLAUDE.md), with exactly one field so far.
  *
- * `force` SKIPS THE CONCURRENCY CHECK AND NOTHING ELSE. It does not touch the command, and it must never
+ * `force` SKIPS THE CONCURRENCY CHECK AND NOTHING ELSE — the refusal while the machine-wide build queue is
+ * off, the queue itself while it is on (#1474: "`--force` can stay as 'skip the queue'"). It does not touch the command, and it must never
  * grow a field that does: `wp-build` runs `commands.pr-gate.buildCommand` verbatim, and a flag that
  * changed the command would make it a different build from the one the PR gate runs — which is the exact
  * drift this bin exists to delete.
@@ -78,6 +83,7 @@ export class BuildCommand {
         private readonly repoRootFinder: RepoRootFinder,
         private readonly buildsLog: BuildsLog,
         private readonly homeConfig: HomeConfigService,
+        private readonly machine: MachineApi,
     ) {}
 
     run(opts: BuildOptions): Promise<void> {
@@ -91,7 +97,10 @@ export class BuildCommand {
 
     private runGate(opts: BuildOptions, stream: boolean): Promise<void> {
         const repoRoot = this.repoRootFinder.resolveRepoRoot(process.cwd());
-        if (!opts.force) this.assertMachineHasRoom();
+        const config = this.homeConfig.load(this.machine.homeDir());
+        // Queue OFF (no `experimental.maxConcurrentBuilds`): exactly the refusal this command always had.
+        // Queue ON: no refusal at all — the build WAITS for a slot inside runBuildGate (#1474).
+        if (!opts.force && !config.buildQueue) this.assertMachineHasRoom(config);
         // runBuildGate announces the resolved command, runs it, and throws CliExitError on failure so
         // runMain owns the exit — the same three things it does for stage ② and stage ③. It also writes
         // this build's START/DONE pair to the ledger the check above just read.
@@ -100,6 +109,7 @@ export class BuildCommand {
             'pnpm wp-build',
             'Build failed.',
             BUILD_STAGE,
+            opts.force ? QUEUE_PLACE_SKIP : QUEUE_PLACE_FIFO,
         );
         return stream
             ? this.buildAffected.runBuildGateStreaming(repoRoot, gateOptions)
@@ -107,7 +117,9 @@ export class BuildCommand {
     }
 
     /**
-     * Refuse when this MACHINE is already running `maxConcurrentBuilds` builds.
+     * Refuse when this MACHINE is already running `maxConcurrentBuilds` builds — ONLY while the
+     * machine-wide build queue is OFF. With `experimental.maxConcurrentBuilds` set, nothing refuses: every
+     * build path, the gate stages included, waits for a slot in `BuildQueue` (#1474).
      *
      * ─── WHY ONLY HERE, AND NEVER ON THE GATE STAGES ─────────────────────────────────────────────────
      * `wp-review-upsert-pr` and `wp-finish-upsert-pr` are the SANCTIONED path, and a refusal there wedges
@@ -119,9 +131,9 @@ export class BuildCommand {
      * `formatFixOptions`. They are never numbered by hand in the message — the framework owns
      * "Fix Option N:", and a hand-numbered list in a string literal is an automatic review reject.
      */
-    private assertMachineHasRoom(): void {
+    private assertMachineHasRoom(config: HomeConfig): void {
         const live = this.buildsLog.running();
-        const max = this.homeConfig.load().maxConcurrentBuilds;
+        const max = config.maxConcurrentBuilds;
         if (live.length < max) return;
         throw new RuleFailError(
             TOO_MANY_CONCURRENT_BUILDS,
@@ -146,7 +158,8 @@ export class BuildCommand {
                         '`pnpm exec vitest run <one spec file>`, or `pnpm nx run <project>:test`.',
                 ),
                 new Option(
-                    'Raise the limit for THIS machine, if it genuinely has the cores: put\n' +
+                    'Turn on the machine-wide build QUEUE for THIS machine, so every build waits its turn\n' +
+                        'for one of <n> slots instead of anything refusing: put\n' +
                         '`{"experimental": {"maxConcurrentBuilds": <n>}}` in `~/.webpieces/config.json`.',
                 ),
                 new Option(

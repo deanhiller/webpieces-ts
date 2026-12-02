@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
-import { BuildsLog, DEFAULT_MAX_CONCURRENT_BUILDS, HomeConfig, HomeConfigService, RepoRootFinder, RunningBuild, RuleFailError } from '@webpieces/rules-config';
+import { BuildsLog, DEFAULT_MAX_CONCURRENT_BUILDS, HomeConfig, HomeConfigService, QUEUE_PLACE_FIFO, QUEUE_PLACE_SKIP, RepoRootFinder, RunningBuild, RuleFailError } from '@webpieces/rules-config';
 import { toError } from '@webpieces/tooling-common/to-error';
+import { MockMachineApi } from '@webpieces/tooling-testkit';
 
 import { BuildCommand, BuildOptions, TOO_MANY_CONCURRENT_BUILDS } from './build-command';
 import { BuildAffected, BuildGateOptions } from '../workflow/build-affected';
@@ -43,7 +44,7 @@ function liveBuilds(count: number): RunningBuild[] {
     );
 }
 
-function harness(alreadyRunning = 0): Harness {
+function harness(alreadyRunning = 0, buildQueue = false): Harness {
     const calls: BuildGateOptions[] = [];
     // webpieces-disable no-any-unknown -- a test double standing in for the injected collaborator
     const gate = {
@@ -67,9 +68,9 @@ function harness(alreadyRunning = 0): Harness {
     } as unknown as BuildsLog;
     // webpieces-disable no-any-unknown -- ditto
     const homeConfig = {
-        load: (): HomeConfig => new HomeConfig(false, false, DEFAULT_MAX_CONCURRENT_BUILDS, false),
+        load: (): HomeConfig => new HomeConfig(false, false, DEFAULT_MAX_CONCURRENT_BUILDS, false, buildQueue),
     } as unknown as HomeConfigService;
-    return new Harness(new BuildCommand(gate, roots, buildsLog, homeConfig), gate, calls);
+    return new Harness(new BuildCommand(gate, roots, buildsLog, homeConfig, new MockMachineApi('/no-home')), gate, calls);
 }
 
 /**
@@ -195,14 +196,36 @@ describe('wp-build refuses to pile onto a machine that is already at its build l
     /**
      * `--force` skips the COUNT CHECK and nothing else — the BuildGateOptions handed to the gate are
      * byte-for-byte the ones an unforced run passes, because `wp-build` runs `buildCommand` verbatim and
-     * a flag that changed the command would stop it being the command the PR gate runs.
+     * a flag that changed the command would stop it being the command the PR gate runs. The one field that
+     * differs is the queue place (#1474): `--force` means "skip the queue", which is inert while it is off.
      */
-    it('--force builds anyway, with the identical gate options', async () => {
+    it('--force builds anyway, with the identical gate options apart from skipping the queue', async () => {
         const forced = harness(DEFAULT_MAX_CONCURRENT_BUILDS * 3);
         await forced.command.run(new BuildOptions(true));
         const normal = harness();
         await normal.command.run(unforced());
         expect(forced.calls.length).toBe(1);
-        expect(forced.calls[0]).toEqual(normal.calls[0]);
+        expect(forced.calls[0].queuePlace).toBe(QUEUE_PLACE_SKIP);
+        expect(normal.calls[0].queuePlace).toBe(QUEUE_PLACE_FIFO);
+        expect({ ...forced.calls[0], queuePlace: '' }).toEqual({ ...normal.calls[0], queuePlace: '' });
+    });
+});
+
+/**
+ * With `experimental.maxConcurrentBuilds` set, the machine-wide build queue is ON (#1474) and NOTHING
+ * refuses: the build goes to the gate, which waits there for a slot. `--force` then means "skip the queue".
+ */
+describe('wp-build with the machine-wide build queue ON waits instead of refusing', () => {
+    it('hands a full machine`s build to the gate to queue, rather than refusing it', async () => {
+        const h = harness(DEFAULT_MAX_CONCURRENT_BUILDS * 3, true);
+        await h.command.run(unforced());
+        expect(h.calls.length).toBe(1);
+        expect(h.calls[0].queuePlace).toBe(QUEUE_PLACE_FIFO);
+    });
+
+    it('--force skips the queue', async () => {
+        const h = harness(DEFAULT_MAX_CONCURRENT_BUILDS * 3, true);
+        await h.command.run(new BuildOptions(true));
+        expect(h.calls[0].queuePlace).toBe(QUEUE_PLACE_SKIP);
     });
 });

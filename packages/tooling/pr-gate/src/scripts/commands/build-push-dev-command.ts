@@ -1,6 +1,7 @@
 import {
     CliExitError,
     DevDeployConfig,
+    QUEUE_PLACE_FIFO,
     RepoRootFinder,
     WP_BUILD_PUSH_DEV,
     WP_FINISH_PUSH_DEV,
@@ -133,6 +134,7 @@ export class BuildPushDevCommand {
             WP_BUILD_PUSH_DEV,
             'Build against main failed — nothing was merged with dev, recorded or published.',
             PUSH_DEV_MAIN_BUILD_STAGE,
+            QUEUE_PLACE_FIFO,
         ));
     }
 

@@ -130,6 +130,23 @@ the process needs.
 invariant that makes `wp-build` worth trusting ("it runs `buildCommand` verbatim, no legs, no knobs")
 is untouched.
 
+### 8a. The opt-in QUEUE replaces the refusal (issue #1474)
+
+Measured on the owner's machine, 99% of builds were gate stages that § 8 never limits — and several
+agents plus two AI Developer installs building at once ran the box out of memory. So a machine that sets
+`experimental.maxConcurrentBuilds` in `~/.webpieces/config.json` gets a QUEUE instead of a refusal:
+`~/.webpieces/build-queue.json`, guarded by `build-queue.json.lock` (the same create-exclusive mechanism as
+`builds.log.lock`), through which EVERY build path in `BuildAffected` waits for one of
+`maxConcurrentBuilds` slots — FIFO, a hotfix at the head, dead pids dropped by the next lock holder.
+`--force` skips the queue. The ledger gains a QUEUED row and `waited=` / `total=`; a status file
+(`build-queue.status.md`) and `pnpm wp-build-queue` show the queue; per-build detail files live under
+`~/.webpieces/logs/builds/`.
+
+It passes the same four tests as the ledger: the fact (who holds a slot on THIS machine) is
+machine-scoped, it caches nothing a remote owns, its key never travels, and losing the file degrades to
+an empty queue rather than a wrong answer. With the key ABSENT nothing in this section exists — no file
+is read or written and § 8 holds exactly as written; that opt-in-by-presence was decided on the issue.
+
 ## 9. Rejected options
 
 - **A per-repo `builds.log`.** § 4 — it cannot see the sibling worktree it is contending with.

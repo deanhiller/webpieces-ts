@@ -48,6 +48,14 @@ export abstract class TimerApi {
     /** Run `task` once, after `delayMs`. */
     abstract schedule(delayMs: number, task: TaskDto): ScheduledTaskDto;
 
+    /**
+     * Run `task` once, after `delayMs` — and keep the process ALIVE until it has run. `schedule` is a
+     * deadline on other work and never holds a command open; this is for a command whose waiting IS its
+     * work (a build queued for a machine-wide slot, #1474), where an unheld timer would let node exit
+     * mid-wait with the build never started.
+     */
+    abstract scheduleHoldingProcess(delayMs: number, task: TaskDto): ScheduledTaskDto;
+
     /** Milliseconds since the epoch. */
     abstract now(): number;
 }

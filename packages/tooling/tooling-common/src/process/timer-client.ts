@@ -16,6 +16,11 @@ export class TimerClient extends TimerApi {
         return new ScheduledTaskDto(delayMs, task, (): void => clearTimeout(handle));
     }
 
+    override scheduleHoldingProcess(delayMs: number, task: TaskDto): ScheduledTaskDto {
+        const handle = setTimeout(task.action, delayMs);
+        return new ScheduledTaskDto(delayMs, task, (): void => clearTimeout(handle));
+    }
+
     override now(): number {
         return Date.now();
     }

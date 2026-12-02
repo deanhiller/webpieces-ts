@@ -5,7 +5,7 @@ import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { BuildsLog, BuildTermination, BuildTicket, CliExitError, RepoRootFinder } from '@webpieces/rules-config';
 import { MutationVerb } from '@webpieces/repo-workflow-core';
-import { DotWebpieces, GitResultDto, ProcessResultDto } from '@webpieces/tooling-common';
+import { DotWebpieces, GitResultDto, ProcessResultDto , MachineClient } from '@webpieces/tooling-common';
 import { toError } from '@webpieces/tooling-common/to-error';
 import { CapturedOutput, PrGateFeature } from '../../__tests__/feature-harness';
 import { RepoConfigFixture } from '../workflow/repo-config-testkit';
@@ -61,7 +61,7 @@ const dirs: string[] = [];
 /** The REAL ledger code, pointed at a throwaway HOME so no row lands in the developer's own one. */
 class TempHomeBuildsLog extends BuildsLog {
     constructor(private readonly home: string) {
-        super(new DotWebpieces());
+        super(new DotWebpieces(), new MachineClient());
     }
 
     override start(by: string, startDir: string): BuildTicket {

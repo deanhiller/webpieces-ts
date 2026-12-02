@@ -45,6 +45,11 @@ export class MockTimerApi extends TimerApi {
         return scheduled;
     }
 
+    /** Cached exactly like {@link schedule}: in a test nothing holds a process open, and the test runs it. */
+    override scheduleHoldingProcess(delayMs: number, task: TaskDto): ScheduledTaskDto {
+        return this.schedule(delayMs, task);
+    }
+
     override now(): number {
         return this.currentMs;
     }

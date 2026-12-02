@@ -456,7 +456,7 @@ describe('runBash end-to-end — a linked worktree is governed, and steering nam
         // than reading the developer's real preferences.
         // HomeConfig(wholeRepoBuildGuard, orphanDirSweep, maxConcurrentBuilds).
         vi.spyOn(HomeConfigService.prototype, 'load').mockReturnValue(
-            new HomeConfig(true, false, DEFAULT_MAX_CONCURRENT_BUILDS, false),
+            new HomeConfig(true, false, DEFAULT_MAX_CONCURRENT_BUILDS, false, false),
         );
         const result = runBash(
             `cd ${e2eAgentWorktree} && pnpm run build-all`,

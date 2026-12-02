@@ -111,7 +111,10 @@ the one spec file you are changing.
 — `wp-build` and both PR-gate stages — writes a row to one machine-wide ledger, and `wp-build` REFUSES
 when the box is already at its limit rather than making a fourth build everybody's problem. The gate
 stages are never refused. When you meet that refusal, take its first cure: run the gate you were going
-to run anyway, which runs the same `buildCommand`. **`.webpieces/instruct-ai/webpieces.buildlog.md` has
+to run anyway, which runs the same `buildCommand`. A machine that opts into the machine-wide build QUEUE
+(issue #1474) gets no refusal at all: every `wp-*` build, the gate stages included, waits its turn for a
+slot and then runs — a waiting build is not a hung one, so keep waiting on the same command.
+`ci:local` and a hand-typed `nx affected` bypass that queue entirely; they neither wait nor count. **`.webpieces/instruct-ai/webpieces.buildlog.md` has
 the ledger's location, its row format, the grep recipes, the limit's config key and the `--force`
 escape** — read it there, not here, for the reason in the corollary in
 `.claude/rules/no-backwards-compat.md`: a path copied into this hand-written file is exactly what goes

@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { BranchIdentity } from '@webpieces/repo-workflow-core';
-import { ChecklistInstructionsService, RequiredChecklist, ReviewerAgentPolicy, ReviewerBriefing, ReviewerInstructionsService, ReviewJsonService } from '@webpieces/rules-config';
+import { BuildQueueSnapshot, BuildQueueView, BuildsLog, ChecklistInstructionsService, QueueEntry, RequiredChecklist, ReviewerAgentPolicy, ReviewerBriefing, ReviewerInstructionsService, ReviewJsonService } from '@webpieces/rules-config';
+import { DotWebpieces } from '@webpieces/tooling-common';
+import { MockMachineApi } from '@webpieces/tooling-testkit';
 import { ChecklistNotice } from './checklist-notice';
 import { ReviewReport, ReviewReportInput } from './review-report';
 import { ReviewRoundText } from './review-round-text';
@@ -116,13 +118,20 @@ const emitted = (): Map<string, string> => {
     for (const stage of ['wp-start-upsert-pr', 'wp-review-upsert-pr', 'wp-finish-upsert-pr']) {
         rendered.set(`hotfix-redirect: ${stage}`, redirect.message(stage, 'dean/hotfix/fix-timeout'));
     }
+    // Issue #1474: what a build WAITING in the machine-wide queue prints every ~30s, and the full view.
+    const queueView = new BuildQueueView(new BuildsLog(new DotWebpieces(), new MockMachineApi('/no-such-home')));
+    const running = new QueueEntry('r1', 1, 'review', '/repo', 'primary', 'dean/a', false, 0, 1_000, '');
+    const waiting = new QueueEntry('w1', 2, 'build', '/repo', 'wt', 'dean/b', false, 2_000, 0, '');
+    const snapshot = new BuildQueueSnapshot(60_000, 1, [running], [], [waiting]);
+    rendered.set('build-queue: waiting line', queueView.waitingLine(snapshot, waiting, '/status.md', '/no-such-home'));
+    rendered.set('build-queue: full view', queueView.render(snapshot, '/no-such-home'));
     return rendered;
 };
 
 describe('no string the gate prints tells an AI to end its turn', () => {
     it('renders something for every case, so an empty map cannot pass this file', () => {
         const rendered = emitted();
-        expect(rendered.size).toBe(OUTCOMES.size * 2 + 13);
+        expect(rendered.size).toBe(OUTCOMES.size * 2 + 15);
         expect([...rendered.values()].filter((text: string): boolean => text.length > 0).length)
             .toBeGreaterThan(OUTCOMES.size);
     });

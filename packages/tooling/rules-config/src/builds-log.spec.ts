@@ -6,7 +6,7 @@ import {
     BuildsLog, BuildTicket, BuildTermination, BUILDS_LOG_GENERATIONS, BUILD_START,
     MAX_BUILDS_LOG_BYTES, MAX_ROW_BYTES,
 } from './builds-log';
-import { DotWebpieces } from '@webpieces/tooling-common';
+import { DotWebpieces , MachineClient } from '@webpieces/tooling-common';
 
 
 const dirs: string[] = [];
@@ -27,11 +27,11 @@ function fakeHome(): string {
 }
 
 function ledger(): BuildsLog {
-    return new BuildsLog(new DotWebpieces());
+    return new BuildsLog(new DotWebpieces(), new MachineClient());
 }
 
 function readLog(home: string): string[] {
-    const file = new BuildsLog(new DotWebpieces()).logPath(home);
+    const file = new BuildsLog(new DotWebpieces(), new MachineClient()).logPath(home);
     if (!fs.existsSync(file)) return [];
     return fs.readFileSync(file, 'utf8').split('\n').filter((line: string): boolean => line.trim() !== '');
 }
@@ -51,7 +51,7 @@ function deadPid(): number {
 
 /** Write a START row by hand for a pid we control. The renderer is exercised elsewhere. */
 function writeStartRow(home: string, id: string, pid: number): void {
-    const file = new BuildsLog(new DotWebpieces()).logPath(home);
+    const file = new BuildsLog(new DotWebpieces(), new MachineClient()).logPath(home);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.appendFileSync(file,
         `${BUILD_START}\tid=${id}\tt=${new Date().toISOString()}\tms=${String(Date.now())}\t`
