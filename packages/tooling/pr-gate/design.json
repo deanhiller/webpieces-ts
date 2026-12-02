@@ -46,7 +46,7 @@
                     "kind": "class",
                     "scope": "singleton",
                     "file": "packages/tooling/tooling-common/src/atomic-file.ts",
-                    "level": 6
+                    "level": 7
                 },
                 {
                     "id": "AuthorIdentityResolver",
@@ -161,12 +161,44 @@
                     "level": 1
                 },
                 {
+                    "id": "BuildQueue",
+                    "className": "BuildQueue",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/rules-config/src/build-queue.ts",
+                    "level": 5
+                },
+                {
+                    "id": "BuildQueueCommand",
+                    "className": "BuildQueueCommand",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/pr-gate/src/scripts/commands/build-queue-command.ts",
+                    "level": 1
+                },
+                {
+                    "id": "BuildQueueFile",
+                    "className": "BuildQueueFile",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/rules-config/src/build-queue-file.ts",
+                    "level": 6
+                },
+                {
+                    "id": "BuildQueueView",
+                    "className": "BuildQueueView",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/rules-config/src/build-queue-view.ts",
+                    "level": 6
+                },
+                {
                     "id": "BuildsLog",
                     "className": "BuildsLog",
                     "kind": "class",
                     "scope": "singleton",
                     "file": "packages/tooling/rules-config/src/builds-log.ts",
-                    "level": 5
+                    "level": 7
                 },
                 {
                     "id": "CheckPrCommand",
@@ -470,7 +502,7 @@
                     "kind": "class",
                     "scope": "singleton",
                     "file": "packages/tooling/rules-config/src/home-config.ts",
-                    "level": 3
+                    "level": 5
                 },
                 {
                     "id": "HomeDocKeys",
@@ -478,7 +510,7 @@
                     "kind": "class",
                     "scope": "singleton",
                     "file": "packages/tooling/rules-config/src/home-config-doc-keys.ts",
-                    "level": 4
+                    "level": 6
                 },
                 {
                     "id": "HotfixPrPublisher",
@@ -543,6 +575,14 @@
                     "scope": "singleton",
                     "file": "packages/tooling/pr-gate/src/scripts/workflow/landed-worktree-reaper.ts",
                     "level": 2
+                },
+                {
+                    "id": "MachineApi",
+                    "className": "MachineApi",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/tooling-common/src/process/machine-api.ts",
+                    "level": 8
                 },
                 {
                     "id": "MainCheckout",
@@ -1275,12 +1315,39 @@
                 },
                 {
                     "from": "BuildAffected",
+                    "to": "BuildQueue",
+                    "injection": "type",
+                    "token": "BuildQueue",
+                    "tokenKey": "class:packages/tooling/rules-config/src/build-queue.ts#BuildQueue",
+                    "paramName": "buildQueue",
+                    "paramType": "BuildQueue"
+                },
+                {
+                    "from": "BuildAffected",
                     "to": "BuildsLog",
                     "injection": "type",
                     "token": "BuildsLog",
                     "tokenKey": "class:packages/tooling/rules-config/src/builds-log.ts#BuildsLog",
                     "paramName": "buildsLog",
                     "paramType": "BuildsLog"
+                },
+                {
+                    "from": "BuildAffected",
+                    "to": "HomeConfigService",
+                    "injection": "type",
+                    "token": "HomeConfigService",
+                    "tokenKey": "class:packages/tooling/rules-config/src/home-config.ts#HomeConfigService",
+                    "paramName": "homeConfig",
+                    "paramType": "HomeConfigService"
+                },
+                {
+                    "from": "BuildAffected",
+                    "to": "MachineApi",
+                    "injection": "type",
+                    "token": "MachineApi",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/process/machine-api.ts#MachineApi",
+                    "paramName": "machine",
+                    "paramType": "MachineApi"
                 },
                 {
                     "from": "BuildAffected",
@@ -1344,6 +1411,15 @@
                     "tokenKey": "class:packages/tooling/rules-config/src/home-config.ts#HomeConfigService",
                     "paramName": "homeConfig",
                     "paramType": "HomeConfigService"
+                },
+                {
+                    "from": "BuildCommand",
+                    "to": "MachineApi",
+                    "injection": "type",
+                    "token": "MachineApi",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/process/machine-api.ts#MachineApi",
+                    "paramName": "machine",
+                    "paramType": "MachineApi"
                 },
                 {
                     "from": "BuildCommand",
@@ -1499,6 +1575,141 @@
                     "paramType": "VerifiedDevCopyStore"
                 },
                 {
+                    "from": "BuildQueue",
+                    "to": "AtomicFile",
+                    "injection": "type",
+                    "token": "AtomicFile",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/atomic-file.ts#AtomicFile",
+                    "paramName": "atomic",
+                    "paramType": "AtomicFile"
+                },
+                {
+                    "from": "BuildQueue",
+                    "to": "BuildQueueFile",
+                    "injection": "type",
+                    "token": "BuildQueueFile",
+                    "tokenKey": "class:packages/tooling/rules-config/src/build-queue-file.ts#BuildQueueFile",
+                    "paramName": "file",
+                    "paramType": "BuildQueueFile"
+                },
+                {
+                    "from": "BuildQueue",
+                    "to": "BuildQueueView",
+                    "injection": "type",
+                    "token": "BuildQueueView",
+                    "tokenKey": "class:packages/tooling/rules-config/src/build-queue-view.ts#BuildQueueView",
+                    "paramName": "view",
+                    "paramType": "BuildQueueView"
+                },
+                {
+                    "from": "BuildQueue",
+                    "to": "BuildsLog",
+                    "injection": "type",
+                    "token": "BuildsLog",
+                    "tokenKey": "class:packages/tooling/rules-config/src/builds-log.ts#BuildsLog",
+                    "paramName": "buildsLog",
+                    "paramType": "BuildsLog"
+                },
+                {
+                    "from": "BuildQueue",
+                    "to": "DotWebpieces",
+                    "injection": "type",
+                    "token": "DotWebpieces",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/state-dir.ts#DotWebpieces",
+                    "paramName": "dotDir",
+                    "paramType": "DotWebpieces"
+                },
+                {
+                    "from": "BuildQueue",
+                    "to": "MachineApi",
+                    "injection": "type",
+                    "token": "MachineApi",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/process/machine-api.ts#MachineApi",
+                    "paramName": "machine",
+                    "paramType": "MachineApi"
+                },
+                {
+                    "from": "BuildQueue",
+                    "to": "TimerApi",
+                    "injection": "type",
+                    "token": "TimerApi",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/process/timer-api.ts#TimerApi",
+                    "paramName": "timer",
+                    "paramType": "TimerApi"
+                },
+                {
+                    "from": "BuildQueueCommand",
+                    "to": "BuildQueue",
+                    "injection": "type",
+                    "token": "BuildQueue",
+                    "tokenKey": "class:packages/tooling/rules-config/src/build-queue.ts#BuildQueue",
+                    "paramName": "queue",
+                    "paramType": "BuildQueue"
+                },
+                {
+                    "from": "BuildQueueCommand",
+                    "to": "BuildsLog",
+                    "injection": "type",
+                    "token": "BuildsLog",
+                    "tokenKey": "class:packages/tooling/rules-config/src/builds-log.ts#BuildsLog",
+                    "paramName": "buildsLog",
+                    "paramType": "BuildsLog"
+                },
+                {
+                    "from": "BuildQueueCommand",
+                    "to": "HomeConfigService",
+                    "injection": "type",
+                    "token": "HomeConfigService",
+                    "tokenKey": "class:packages/tooling/rules-config/src/home-config.ts#HomeConfigService",
+                    "paramName": "homeConfig",
+                    "paramType": "HomeConfigService"
+                },
+                {
+                    "from": "BuildQueueCommand",
+                    "to": "MachineApi",
+                    "injection": "type",
+                    "token": "MachineApi",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/process/machine-api.ts#MachineApi",
+                    "paramName": "machine",
+                    "paramType": "MachineApi"
+                },
+                {
+                    "from": "BuildQueueCommand",
+                    "to": "TimerApi",
+                    "injection": "type",
+                    "token": "TimerApi",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/process/timer-api.ts#TimerApi",
+                    "paramName": "timer",
+                    "paramType": "TimerApi"
+                },
+                {
+                    "from": "BuildQueueFile",
+                    "to": "AtomicFile",
+                    "injection": "type",
+                    "token": "AtomicFile",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/atomic-file.ts#AtomicFile",
+                    "paramName": "atomic",
+                    "paramType": "AtomicFile"
+                },
+                {
+                    "from": "BuildQueueFile",
+                    "to": "MachineApi",
+                    "injection": "type",
+                    "token": "MachineApi",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/process/machine-api.ts#MachineApi",
+                    "paramName": "machine",
+                    "paramType": "MachineApi"
+                },
+                {
+                    "from": "BuildQueueView",
+                    "to": "BuildsLog",
+                    "injection": "type",
+                    "token": "BuildsLog",
+                    "tokenKey": "class:packages/tooling/rules-config/src/builds-log.ts#BuildsLog",
+                    "paramName": "buildsLog",
+                    "paramType": "BuildsLog"
+                },
+                {
                     "from": "BuildsLog",
                     "to": "DotWebpieces",
                     "injection": "type",
@@ -1506,6 +1717,15 @@
                     "tokenKey": "class:packages/tooling/tooling-common/src/state-dir.ts#DotWebpieces",
                     "paramName": "dotDir",
                     "paramType": "DotWebpieces"
+                },
+                {
+                    "from": "BuildsLog",
+                    "to": "MachineApi",
+                    "injection": "type",
+                    "token": "MachineApi",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/process/machine-api.ts#MachineApi",
+                    "paramName": "machine",
+                    "paramType": "MachineApi"
                 },
                 {
                     "from": "CheckPrCommand",
@@ -3189,6 +3409,15 @@
                     "tokenKey": "class:packages/tooling/pr-gate/src/scripts/commands/build-push-dev-command.ts#BuildPushDevCommand",
                     "paramName": "buildPushDevCommand",
                     "paramType": "BuildPushDevCommand"
+                },
+                {
+                    "from": "PrGateApp",
+                    "to": "BuildQueueCommand",
+                    "injection": "type",
+                    "token": "BuildQueueCommand",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/commands/build-queue-command.ts#BuildQueueCommand",
+                    "paramName": "buildQueueCommand",
+                    "paramType": "BuildQueueCommand"
                 },
                 {
                     "from": "PrGateApp",

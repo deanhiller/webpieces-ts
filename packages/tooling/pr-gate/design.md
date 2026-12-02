@@ -31,6 +31,10 @@ graph TD
     BuildCommand["BuildCommand"]
     BuildGateLog["BuildGateLog"]
     BuildPushDevCommand["BuildPushDevCommand"]
+    BuildQueue["BuildQueue"]
+    BuildQueueCommand["BuildQueueCommand"]
+    BuildQueueFile["BuildQueueFile"]
+    BuildQueueView["BuildQueueView"]
     BuildsLog["BuildsLog"]
     CheckPrCommand["CheckPrCommand"]
     ChecklistCommentRenderer["ChecklistCommentRenderer"]
@@ -79,6 +83,7 @@ graph TD
     LandedTicketResolver["LandedTicketResolver"]
     LandedTreeResolver["LandedTreeResolver"]
     LandedWorktreeReaper["LandedWorktreeReaper"]
+    MachineApi["MachineApi"]
     MainCheckout["MainCheckout"]
     MainFreshness["MainFreshness"]
     MainSyncFileStore["MainSyncFileStore"]
@@ -167,7 +172,10 @@ graph TD
     BranchReaper --> MergedBranchesService
     BuildAffected --> BranchIdentity
     BuildAffected --> BuildGateLog
+    BuildAffected --> BuildQueue
     BuildAffected --> BuildsLog
+    BuildAffected --> HomeConfigService
+    BuildAffected --> MachineApi
     BuildAffected --> StageOutputLog
     BuildArtifactGate --> BuildAffected
     BuildArtifactGate --> GeneratedArtifactRegistry
@@ -175,6 +183,7 @@ graph TD
     BuildCommand --> BuildAffected
     BuildCommand --> BuildsLog
     BuildCommand --> HomeConfigService
+    BuildCommand --> MachineApi
     BuildCommand --> RepoRootFinder
     BuildGateLog --> GateLogFile
     BuildGateLog --> GitProcessApi
@@ -192,7 +201,23 @@ graph TD
     BuildPushDevCommand --> PushDevStateStore
     BuildPushDevCommand --> RepoRootFinder
     BuildPushDevCommand --> VerifiedDevCopyStore
+    BuildQueue --> AtomicFile
+    BuildQueue --> BuildQueueFile
+    BuildQueue --> BuildQueueView
+    BuildQueue --> BuildsLog
+    BuildQueue --> DotWebpieces
+    BuildQueue --> MachineApi
+    BuildQueue --> TimerApi
+    BuildQueueCommand --> BuildQueue
+    BuildQueueCommand --> BuildsLog
+    BuildQueueCommand --> HomeConfigService
+    BuildQueueCommand --> MachineApi
+    BuildQueueCommand --> TimerApi
+    BuildQueueFile --> AtomicFile
+    BuildQueueFile --> MachineApi
+    BuildQueueView --> BuildsLog
     BuildsLog --> DotWebpieces
+    BuildsLog --> MachineApi
     CheckPrCommand --> GateTokenService
     CheckPrCommand --> NativeProcessApi
     CheckPrCommand --> RepoRootFinder
@@ -380,6 +405,7 @@ graph TD
     PrGateApp --> AwaitReviewsCommand
     PrGateApp --> BuildCommand
     PrGateApp --> BuildPushDevCommand
+    PrGateApp --> BuildQueueCommand
     PrGateApp --> CheckPrCommand
     PrGateApp --> CleanupCommand
     PrGateApp --> FinishPushDevCommand

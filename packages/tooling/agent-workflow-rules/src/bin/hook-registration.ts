@@ -86,8 +86,13 @@ export const LEGACY_GUARANTEE_ROOT_MARKER = '.claude/webpieces/guarantee-root.sh
  * and a test that fails once the date passes, instead of an intention.
  *
  * `legacy-marker-expiry.spec.ts` reads this and fails after it, which is the reminder.
+ *
+ * MOVED from 2026-12-01 (issue #1475): the first deadline passed with no one able to confirm that every
+ * consumer has left the release that wrote `guarantee-root.sh`, and an agent cannot see their machines.
+ * Deleting early is the severe, silent failure described above, so the date moved and #1475 holds the
+ * human decision.
  */
-export const LEGACY_MARKER_REMOVE_AFTER = '2026-12-01';
+export const LEGACY_MARKER_REMOVE_AFTER = '2027-03-01';
 
 /** One PreToolUse hook entry as webpieces registers it. Data-only → a class, per CLAUDE.md. */
 export class HookRegistrationEntry {
