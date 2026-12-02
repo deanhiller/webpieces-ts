@@ -99,12 +99,15 @@ QUEUED        id=<uuid>  t=<iso>  ms=<epoch>  by=…  repo=…  tree=…  branch
 START         id=<uuid>  t=<iso>  ms=<epoch>  by=<build|review|finish|…>  repo=…  tree=…  cwd=…  branch=…  pid=…  wp=<version>  waited=<ms>
 DONE-SUCCESS  id=<uuid>  …  took=<ms>  pid=…  total=<ms>
 DONE-FAIL     id=<uuid>  …  took=<ms>  exit=<n>  pid=…  total=<ms>
+MEM           t=<iso>  ms=<epoch>  event=<START|DONE|TICK>  id=<uuid|->  running=<n>  queued=<n>  max=<n>  totalMb=…  availMb=…  swapUsedMb=…  swapTotalMb=…  pressure=<NORMAL|WARN|CRITICAL|UNKNOWN>  pid=…  ids=<running ids>
+HOLD          t=<iso>  ms=<epoch>  id=<uuid>  running=<n>  queued=<n>  max=<n>  totalMb=…  availMb=…  swapUsedMb=…  swapTotalMb=…  pressure=…  pid=…  reason=<why>  ids=<running ids>
 ```
 
 Tab-separated, one line each, deliberately short. `id` is what pairs the rows of one build; `pid` is what
 says whether an unpaired START is a build still running or one that died without writing its DONE row.
-`QUEUED`, `waited=` and `total=` appear only while the build queue below is ON; `took=` is always the
-BUILD's time alone, never the wait.
+`QUEUED`, `MEM`, `waited=` and `total=` appear only while the build queue below is ON, and `HOLD` only
+while its memory guard is ON too; `took=` is always the BUILD's time alone, never the wait. A `MEM` row
+whose probe gave no answer carries `probe=unavailable` instead of the memory fields.
 
 ## Grep recipes
 
@@ -114,7 +117,13 @@ grep DONE-FAIL  ~/.webpieces/builds.log     # every RED build, with its exit cod
 grep <uuid>     ~/.webpieces/builds.log     # one build's whole life: QUEUED, START and DONE together
 grep 'by=build' ~/.webpieces/builds.log     # ad-hoc wp-build runs, vs by=review / by=finish
 grep QUEUED     ~/.webpieces/builds.log     # every build that joined the queue, with its position
+grep '^MEM'     ~/.webpieces/builds.log     # machine memory at every queued START/DONE, and once a minute while full
+grep '^MEM' ~/.webpieces/builds.log | grep -w 'running=4'   # memory and swap whenever exactly 4 builds ran
+grep '^HOLD'    ~/.webpieces/builds.log     # every free slot the memory guard left untaken, and why
 ```
+
+`pnpm wp-build-queue` prints the MEM rows already grouped by `running=` — median and worst available
+memory and swap in use at each concurrency — which is the table to pick `maxConcurrentBuilds` from.
 
 A `START` with no matching `DONE-` is a build that is **still running, or that died**. Rotation is 1 MB
 across five generations (`builds.log.1` … `.5`), so an older window is `grep … ~/.webpieces/builds.log.*`.
@@ -163,6 +172,23 @@ ls ~/.webpieces/logs/builds/                # one detail file per queued build: 
 
 The QUEUED row names that build's detail file (`detail=`): its position over time, who was ahead of it,
 and a pointer to its `build.log`. The newest 200 are kept.
+
+**Memory is logged while the queue is ON** (#1477): a `MEM` row at every queued build's START and DONE,
+and at most one a minute machine-wide while every slot is busy or a build waits (whichever queued build
+finds the last sample a minute old takes it; the others do not). Nothing else about the queue changes.
+
+**The memory guard is a SECOND opt-in, OFF unless written** — a minimum available MB:
+
+```json
+{ "experimental": { "maxConcurrentBuilds": 5, "buildQueueMemoryGuard": 2048 } }
+```
+
+With it, a build that could take a free slot first reads memory and, while the machine is under memory
+pressure (WARN or CRITICAL), while swap in use has risen 256 MB or more since the last `MEM` row, or while
+available memory is below that many MB, **leaves the slot untaken and keeps its place** — its status line
+reads `slot free but holding: <reason>`, and a `HOLD` row records it. A hotfix keeps its place at the head
+and obeys the same hold. **With no build running, a build always starts**, whatever the memory, so a box
+that is simply short of RAM still makes progress.
 
 `pnpm wp-build --force` skips the queue — and only the queue; the command it runs is byte-for-byte the
 same. It still shows in the ledger, so it still counts against the slots for everybody else.

@@ -34,6 +34,7 @@ graph TD
     BuildQueue["BuildQueue"]
     BuildQueueCommand["BuildQueueCommand"]
     BuildQueueFile["BuildQueueFile"]
+    BuildQueueMemory["BuildQueueMemory"]
     BuildQueueView["BuildQueueView"]
     BuildsLog["BuildsLog"]
     CheckPrCommand["CheckPrCommand"]
@@ -88,6 +89,7 @@ graph TD
     MainFreshness["MainFreshness"]
     MainSyncFileStore["MainSyncFileStore"]
     MainSyncStatusService["MainSyncStatusService"]
+    MemoryProbeApi["MemoryProbeApi"]
     MergeBodyTempFile["MergeBodyTempFile"]
     MergeEnd["MergeEnd"]
     MergeInfoIndex["MergeInfoIndex"]
@@ -203,18 +205,21 @@ graph TD
     BuildPushDevCommand --> VerifiedDevCopyStore
     BuildQueue --> AtomicFile
     BuildQueue --> BuildQueueFile
+    BuildQueue --> BuildQueueMemory
     BuildQueue --> BuildQueueView
     BuildQueue --> BuildsLog
     BuildQueue --> DotWebpieces
     BuildQueue --> MachineApi
     BuildQueue --> TimerApi
     BuildQueueCommand --> BuildQueue
+    BuildQueueCommand --> BuildQueueMemory
     BuildQueueCommand --> BuildsLog
     BuildQueueCommand --> HomeConfigService
     BuildQueueCommand --> MachineApi
     BuildQueueCommand --> TimerApi
     BuildQueueFile --> AtomicFile
     BuildQueueFile --> MachineApi
+    BuildQueueMemory --> MemoryProbeApi
     BuildQueueView --> BuildsLog
     BuildsLog --> DotWebpieces
     BuildsLog --> MachineApi

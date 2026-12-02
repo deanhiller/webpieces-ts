@@ -94,8 +94,13 @@ export class BuildQueueView {
     /**
      * The line a waiting build prints every ~30s, into the gate output and its own detail file: where it
      * is, who is ahead of it, the estimate, and the one instruction — keep waiting in this same call.
+     * `holdReason` is non-empty while the memory guard (#1477) is leaving a free slot untaken, and leads the
+     * line so the wait is never mistaken for a full pool.
      */
-    waitingLine(snapshot: BuildQueueSnapshot, me: QueueEntry, statusPath: string, homeDir: string): string {
+    // eslint-disable-next-line @typescript-eslint/max-params
+    waitingLine(
+        snapshot: BuildQueueSnapshot, me: QueueEntry, statusPath: string, homeDir: string, holdReason: string,
+    ): string {
         const index = snapshot.waiting.findIndex((e: QueueEntry): boolean => e.id === me.id);
         const position = index + 1;
         const eta = this.estimateMs(me, position, snapshot.max, homeDir);
@@ -106,6 +111,7 @@ export class BuildQueueView {
                 .map((e: QueueEntry): string => this.describeQueued(e, snapshot.nowMs)),
         ];
         return [
+            ...(holdReason === '' ? [] : [`⏳ Build queue: slot free but holding: ${holdReason}.`]),
             `⏳ Build queue: position ${String(position)} of ${String(snapshot.waiting.length)} waiting, ` +
                 `${String(snapshot.busy())} of ${String(snapshot.max)} slots busy — queued ` +
                 `${this.duration(snapshot.nowMs - me.enqueuedMs)}, estimated start ${this.eta(eta)}.`,

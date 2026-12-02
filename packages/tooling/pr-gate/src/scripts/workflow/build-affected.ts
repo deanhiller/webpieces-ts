@@ -136,7 +136,7 @@ export class BuildAffected {
             if (queued) {
                 const slot = await this.buildQueue.acquire(
                     new QueueRequest(ticket, repoRoot, opts.queuePlace === QUEUE_PLACE_HOTFIX_FIRST,
-                        config.maxConcurrentBuilds, logPath),
+                        config.maxConcurrentBuilds, logPath, config.buildQueueMemoryGuardMb),
                     (text: string): void => this.stageConsole.say(text));
                 this.buildsLog.startAfterWait(ticket, repoRoot, slot.waitedMs);
                 preamble = slot.summary;
@@ -146,7 +146,7 @@ export class BuildAffected {
                 : await this.buildLog.run(repoRoot, buildCommand, logPath, preamble);
         } finally {
             this.buildsLog.finish(ticket, termination);
-            if (queued) this.buildQueue.release(ticket.id, config.maxConcurrentBuilds);
+            if (queued) await this.buildQueue.release(ticket.id, config.maxConcurrentBuilds);
         }
         const buildCode =
             termination.code === null || termination.signal !== null ? 1 : termination.code;

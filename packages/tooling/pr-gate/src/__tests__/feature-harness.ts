@@ -1,7 +1,9 @@
 import 'reflect-metadata';
 import { Container } from 'inversify';
-import { GitProcessApi, MachineApi, NativeProcessApi, TimerApi } from '@webpieces/tooling-common';
-import { MockGitProcessApi, MockMachineApi, MockNativeProcessApi, MockTimerApi, specTempDirs } from '@webpieces/tooling-testkit';
+import { GitProcessApi, MachineApi, MemoryProbeApi, NativeProcessApi, TimerApi } from '@webpieces/tooling-common';
+import {
+    MockGitProcessApi, MockMachineApi, MockMemoryProbeApi, MockNativeProcessApi, MockTimerApi, specTempDirs,
+} from '@webpieces/tooling-testkit';
 
 import { PrGateContainer } from '../scripts/pr-gate-container';
 
@@ -10,7 +12,7 @@ import { PrGateContainer } from '../scripts/pr-gate-container';
  * resolves from) with only the edges rebound to mocks. Everything a test resolves from `container` is the
  * production DAG; `git`, `processes` and `timer` are what the outside world answers (and the clock), and
  * `machine` is the computer itself — a throwaway HOME (so `~/.webpieces` is a temp dir) and a process table
- * the test edits (#1474).
+ * the test edits (#1474) — and `memory` is what that computer's RAM, swap and pressure read as (#1477).
  *
  * A checkout's on-disk layout without git is `checkoutLayout` in `@webpieces/tooling-testkit`.
  */
@@ -21,6 +23,7 @@ export class PrGateFeature {
         readonly processes: MockNativeProcessApi,
         readonly timer: MockTimerApi,
         readonly machine: MockMachineApi,
+        readonly memory: MockMemoryProbeApi,
     ) {}
 
     static async create(): Promise<PrGateFeature> {
@@ -29,11 +32,13 @@ export class PrGateFeature {
         const processes = new MockNativeProcessApi();
         const timer = new MockTimerApi();
         const machine = new MockMachineApi(specTempDirs.makeReal('wp-machine-home-'));
+        const memory = new MockMemoryProbeApi();
         (await container.rebind(GitProcessApi)).toConstantValue(git);
         (await container.rebind(NativeProcessApi)).toConstantValue(processes);
         (await container.rebind(TimerApi)).toConstantValue(timer);
         (await container.rebind(MachineApi)).toConstantValue(machine);
-        return new PrGateFeature(container, git, processes, timer, machine);
+        (await container.rebind(MemoryProbeApi)).toConstantValue(memory);
+        return new PrGateFeature(container, git, processes, timer, machine, memory);
     }
 }
 

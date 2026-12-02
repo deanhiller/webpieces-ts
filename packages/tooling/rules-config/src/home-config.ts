@@ -11,8 +11,8 @@ import {
 } from './home-config-retired-keys';
 import {
     ALLOWED_EXPERIMENTAL, ALLOWED_TOP_LEVEL, DEFAULT_MAX_CONCURRENT_BUILDS, GUARD_OFF_WHEN_ABSENT,
-    HOME_CONFIG_DIR, HOME_CONFIG_FILE, HOME_EXPERIMENTAL_SECTION, HOME_KEY_MAX_CONCURRENT_BUILDS,
-    HOME_KEY_ORPHAN_DIR_SWEEP, HOME_KEY_TURN_OFF_ALL_REVIEWERS,
+    HOME_CONFIG_DIR, HOME_CONFIG_FILE, HOME_EXPERIMENTAL_SECTION, HOME_KEY_BUILD_QUEUE_MEMORY_GUARD,
+    HOME_KEY_MAX_CONCURRENT_BUILDS, HOME_KEY_ORPHAN_DIR_SWEEP, HOME_KEY_TURN_OFF_ALL_REVIEWERS,
     HOME_KEY_WHOLE_REPO_BUILD_GUARD,
 } from './home-config-keys';
 
@@ -151,7 +151,7 @@ export { RetiredHomeConfigKey, RETIRED_HOME_CONFIG_KEYS, EndedExperiment, ENDED_
 export {
     HOME_CONFIG_DIR, HOME_CONFIG_FILE, HOME_EXPERIMENTAL_SECTION,
     HOME_KEY_WHOLE_REPO_BUILD_GUARD, HOME_KEY_ORPHAN_DIR_SWEEP, HOME_KEY_TURN_OFF_ALL_REVIEWERS,
-    HOME_KEY_MAX_CONCURRENT_BUILDS, DEFAULT_MAX_CONCURRENT_BUILDS,
+    HOME_KEY_MAX_CONCURRENT_BUILDS, DEFAULT_MAX_CONCURRENT_BUILDS, HOME_KEY_BUILD_QUEUE_MEMORY_GUARD,
     ALLOWED_TOP_LEVEL, ALLOWED_EXPERIMENTAL_BOOLEANS, ALLOWED_EXPERIMENTAL_NUMBERS, ALLOWED_EXPERIMENTAL,
 } from './home-config-keys';
 
@@ -177,6 +177,11 @@ export {
  * valid documents to be non-empty across every release installed on the machine, neither omitting a key
  * nor adding one may be an error.
  */
+
+/** `HomeConfig.buildQueueMemoryGuardMb` for no file and for a file without the key: the guard is OFF. */
+const MEMORY_GUARD_OFF_WHEN_ABSENT = null;
+/** The value a rejection of `buildQueueMemoryGuard` shows as an EXAMPLE — never applied as a default. */
+const MEMORY_GUARD_EXAMPLE_MB = 2048;
 
 // Read errors that mean "the file is not there / not reachable" rather than "the file is wrong". Every
 // one of these resolves to the all-defaults config, silently. Widened deliberately past ENOENT: the
@@ -260,7 +265,15 @@ export class HomeConfig {
      */
     turnOffAllReviewers: boolean;
 
-    // ALL FIVE required, no defaults. A defaulted parameter would leave `new HomeConfig(true)` compiling
+    /**
+     * EXPERIMENTAL (#1477): the build queue's memory guard — the minimum available MB below which a free
+     * slot is held — or NULL, meaning OFF. Null for no file and for a file without
+     * `experimental.buildQueueMemoryGuard`; there is no default threshold. Full contract on
+     * {@link HOME_KEY_BUILD_QUEUE_MEMORY_GUARD}. Only meaningful while {@link buildQueue} is on.
+     */
+    buildQueueMemoryGuardMb: number | null;
+
+    // ALL SIX required, no defaults. A defaulted parameter would leave `new HomeConfig(true)` compiling
     // after this class grew a second flag, silently meaning "guard off" — an old spelling that still
     // typechecks with a changed meaning is exactly the shim this repo does not ship. The 4-arg arity this
     // class had before `buildQueue` is DELETED rather than overloaded, per
@@ -269,13 +282,14 @@ export class HomeConfig {
     // eslint-disable-next-line @typescript-eslint/max-params
     constructor(
         wholeRepoBuildGuard: boolean, orphanDirSweep: boolean, maxConcurrentBuilds: number,
-        turnOffAllReviewers: boolean, buildQueue: boolean,
+        turnOffAllReviewers: boolean, buildQueue: boolean, buildQueueMemoryGuardMb: number | null,
     ) {
         this.wholeRepoBuildGuard = wholeRepoBuildGuard;
         this.orphanDirSweep = orphanDirSweep;
         this.maxConcurrentBuilds = maxConcurrentBuilds;
         this.turnOffAllReviewers = turnOffAllReviewers;
         this.buildQueue = buildQueue;
+        this.buildQueueMemoryGuardMb = buildQueueMemoryGuardMb;
     }
 }
 
@@ -313,7 +327,7 @@ export class HomeConfigService {
         if (raw === null) {
             return new HomeConfig(
                 GUARD_OFF_WHEN_ABSENT, GUARD_OFF_WHEN_ABSENT, DEFAULT_MAX_CONCURRENT_BUILDS,
-                GUARD_OFF_WHEN_ABSENT, GUARD_OFF_WHEN_ABSENT);
+                GUARD_OFF_WHEN_ABSENT, GUARD_OFF_WHEN_ABSENT, MEMORY_GUARD_OFF_WHEN_ABSENT);
         }
         return this.validate(this.parse(raw, this.configPath(homeDir)), this.configPath(homeDir));
     }
@@ -410,6 +424,8 @@ export class HomeConfigService {
             this.readOptionalBoolean(experimental, HOME_KEY_TURN_OFF_ALL_REVIEWERS, file, GUARD_OFF_WHEN_ABSENT),
             // The queue's opt-in IS the key's presence (#1474). Its value is validated by the integer read above.
             experimental[HOME_KEY_MAX_CONCURRENT_BUILDS] !== undefined,
+            this.positiveIntegerOrAbsent(experimental, HOME_KEY_BUILD_QUEUE_MEMORY_GUARD, file,
+                'or delete the key to turn the memory guard OFF') ?? MEMORY_GUARD_OFF_WHEN_ABSENT,
         );
     }
 
@@ -433,16 +449,34 @@ export class HomeConfigService {
     private readOptionalPositiveInteger(
         experimental: Record<string, unknown>, key: string, file: string, whenAbsent: number,
     ): number {
+        return this.positiveIntegerOrAbsent(experimental, key, file,
+            `or delete the key to use the default of ${String(whenAbsent)}`) ?? whenAbsent;
+    }
+
+    /**
+     * The shared half of the numeric readers: the key's value when present and a positive whole number,
+     * null when ABSENT, and a REJECTION naming the value for anything else. `deleteMeans` finishes the
+     * rejection's fix — what deleting the key does — because that differs per key: a default for
+     * `maxConcurrentBuilds`, OFF for the memory guard (which has no default threshold).
+     */
+    // webpieces-disable no-any-unknown -- see parse()
+    // eslint-disable-next-line @typescript-eslint/max-params
+    private positiveIntegerOrAbsent(
+        experimental: Record<string, unknown>, key: string, file: string, deleteMeans: string,
+    ): number | null {
         const value = experimental[key];
-        if (value === undefined) return whenAbsent;
+        if (value === undefined) return null;
         if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
             throw new InformAiError(this.error(file,
                 `"${HOME_EXPERIMENTAL_SECTION}.${key}" must be a POSITIVE WHOLE NUMBER (1 or more), not ` +
                 `${JSON.stringify(value)}. Write it as a bare JSON number, e.g. ` +
-                `"${key}": ${String(whenAbsent)} — or delete the key to use the default of ` +
-                `${String(whenAbsent)}.`));
+                `"${key}": ${String(this.exampleFor(key))} — ${deleteMeans}.`));
         }
         return value;
+    }
+
+    private exampleFor(key: string): number {
+        return key === HOME_KEY_BUILD_QUEUE_MEMORY_GUARD ? MEMORY_GUARD_EXAMPLE_MB : DEFAULT_MAX_CONCURRENT_BUILDS;
     }
 
     /**

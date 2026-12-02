@@ -24,4 +24,7 @@ export * from './process/process-exit-client';
 // The machine edge (#1474): home dir, own pid, pid liveness — what the machine-wide build queue reads.
 export * from './process/machine-api';
 export * from './process/machine-client';
+// The memory edge (#1477): whole-machine RAM, swap and pressure — what the build queue logs and holds on.
+export * from './process/memory-probe-api';
+export * from './process/memory-probe-client';
 export * from './process/process-bindings';

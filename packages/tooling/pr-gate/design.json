@@ -185,6 +185,14 @@
                     "level": 6
                 },
                 {
+                    "id": "BuildQueueMemory",
+                    "className": "BuildQueueMemory",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/rules-config/src/build-queue-memory.ts",
+                    "level": 6
+                },
+                {
                     "id": "BuildQueueView",
                     "className": "BuildQueueView",
                     "kind": "class",
@@ -615,6 +623,14 @@
                     "scope": "singleton",
                     "file": "packages/tooling/repo-workflow-core/src/main-sync-status.ts",
                     "level": 4
+                },
+                {
+                    "id": "MemoryProbeApi",
+                    "className": "MemoryProbeApi",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/tooling-common/src/process/memory-probe-api.ts",
+                    "level": 7
                 },
                 {
                     "id": "MergeBodyTempFile",
@@ -1594,6 +1610,15 @@
                 },
                 {
                     "from": "BuildQueue",
+                    "to": "BuildQueueMemory",
+                    "injection": "type",
+                    "token": "BuildQueueMemory",
+                    "tokenKey": "class:packages/tooling/rules-config/src/build-queue-memory.ts#BuildQueueMemory",
+                    "paramName": "memory",
+                    "paramType": "BuildQueueMemory"
+                },
+                {
+                    "from": "BuildQueue",
                     "to": "BuildQueueView",
                     "injection": "type",
                     "token": "BuildQueueView",
@@ -1648,6 +1673,15 @@
                 },
                 {
                     "from": "BuildQueueCommand",
+                    "to": "BuildQueueMemory",
+                    "injection": "type",
+                    "token": "BuildQueueMemory",
+                    "tokenKey": "class:packages/tooling/rules-config/src/build-queue-memory.ts#BuildQueueMemory",
+                    "paramName": "memory",
+                    "paramType": "BuildQueueMemory"
+                },
+                {
+                    "from": "BuildQueueCommand",
                     "to": "BuildsLog",
                     "injection": "type",
                     "token": "BuildsLog",
@@ -1699,6 +1733,15 @@
                     "tokenKey": "class:packages/tooling/tooling-common/src/process/machine-api.ts#MachineApi",
                     "paramName": "machine",
                     "paramType": "MachineApi"
+                },
+                {
+                    "from": "BuildQueueMemory",
+                    "to": "MemoryProbeApi",
+                    "injection": "type",
+                    "token": "MemoryProbeApi",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/process/memory-probe-api.ts#MemoryProbeApi",
+                    "paramName": "probe",
+                    "paramType": "MemoryProbeApi"
                 },
                 {
                     "from": "BuildQueueView",

@@ -2,10 +2,14 @@ import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
-    BuildQueue, BUILD_QUEUE_FILE, BUILD_QUEUE_STATUS_FILE, BUILD_DETAIL_DIR, QUEUE_PLACE_FIFO,
-    QUEUE_PLACE_HOTFIX_FIRST, QUEUE_POLL_MS, QUEUE_STATUS_EVERY_MS, QueuePlace,
+    BuildQueue, BUILD_QUEUE_FILE, BUILD_QUEUE_STATUS_FILE, BUILD_DETAIL_DIR, HOLD_ROW_EVERY_MS,
+    MEM_SAMPLE_EVERY_MS, MEMORY_GUARD_SWAP_RISE_MB, QUEUE_PLACE_FIFO, QUEUE_PLACE_HOTFIX_FIRST, QUEUE_POLL_MS,
+    QUEUE_STATUS_EVERY_MS, QueuePlace,
 } from '@webpieces/rules-config';
-import { ShellTerminationDto } from '@webpieces/tooling-common';
+import {
+    MEMORY_PRESSURE_CRITICAL, MEMORY_PRESSURE_NORMAL, MEMORY_PRESSURE_WARN, MemoryPressure, MemorySampleDto,
+    ShellTerminationDto,
+} from '@webpieces/tooling-common';
 import { MockScheduledTask, ScriptedShellRun, specTempDirs } from '@webpieces/tooling-testkit';
 
 import { CapturedOutput, PrGateFeature } from '../../__tests__/feature-harness';
@@ -78,6 +82,18 @@ function dotWebpieces(...parts: string[]): string {
 function optIn(max: number): void {
     fs.mkdirSync(dotWebpieces(), { recursive: true });
     fs.writeFileSync(dotWebpieces('config.json'), JSON.stringify({ experimental: { maxConcurrentBuilds: max } }));
+}
+
+/** The queue AND its memory guard (#1477): hold a free slot below `minAvailableMb`, under pressure, or swapping. */
+function optInWithGuard(max: number, minAvailableMb: number): void {
+    fs.mkdirSync(dotWebpieces(), { recursive: true });
+    fs.writeFileSync(dotWebpieces('config.json'), JSON.stringify(
+        { experimental: { maxConcurrentBuilds: max, buildQueueMemoryGuard: minAvailableMb } }));
+}
+
+/** The machine's memory from now on: 16 GB total, 2 GB of swap. */
+function memoryReads(availableMb: number, swapUsedMb: number, pressure: MemoryPressure): void {
+    feature.memory.set(new MemorySampleDto(16_384, availableMb, swapUsedMb, 2_048, pressure));
 }
 
 /** A checkout whose `commands.pr-gate.buildCommand` is `build-<name>`, on branch `dean/<name>`. */
@@ -397,9 +413,9 @@ describe('what a waiting build shows people and agents', () => {
 });
 
 describe('pnpm wp-build-queue — read-only, from any session', () => {
-    function queueView(): string {
+    async function queueView(): Promise<string> {
         let text = '';
-        void feature.container.get(BuildQueueCommand).run((chunk: string): void => {
+        await feature.container.get(BuildQueueCommand).run((chunk: string): void => {
             text += chunk;
         });
         return text;
@@ -408,8 +424,9 @@ describe('pnpm wp-build-queue — read-only, from any session', () => {
     it('with the queue OFF, says so, lists the ledger, and creates no queue file', async () => {
         const a = build('a');
         await settle();
-        const text = queueView();
+        const text = await queueView();
         expect(text).toContain('build queue is OFF');
+        expect(text).not.toContain('## Memory');
         expect(text).toContain('branch=dean/a stage=review');
         await a.end();
         expect(fs.existsSync(dotWebpieces(BUILD_QUEUE_FILE))).toBe(false);
@@ -423,7 +440,7 @@ describe('pnpm wp-build-queue — read-only, from any session', () => {
         const b = build('b');
         await settle();
         const queueFile = fs.readFileSync(dotWebpieces(BUILD_QUEUE_FILE), 'utf8');
-        const text = queueView();
+        const text = await queueView();
         expect(text.indexOf('branch=dean/a')).toBeLessThan(text.indexOf('branch=dean/b'));
         expect(text).toContain('## Queued (1)');
         expect(text).toContain(dotWebpieces(BUILD_QUEUE_STATUS_FILE));
@@ -431,5 +448,287 @@ describe('pnpm wp-build-queue — read-only, from any session', () => {
         await a.end();
         await runPolls();
         await b.end();
+    });
+});
+
+// ══ MEMORY (#1477) ═══════════════════════════════════════════════════════════════════════════════════
+
+function memRows(event: string): string[] {
+    return rowsFor('MEM').filter((r: string): boolean => field(r, 'event') === event);
+}
+
+function samplerTasks(): MockScheduledTask[] {
+    return feature.timer.getScheduledTasks()
+        .filter((t: MockScheduledTask): boolean => t.task.description === 'build-queue memory sample');
+}
+
+async function runSamplers(): Promise<void> {
+    for (const task of samplerTasks()) task.run();
+    await settle();
+}
+
+describe('MEM rows: memory is logged only while the queue is on', () => {
+    it('with the key absent no MEM row is written and memory is never read', async () => {
+        const a = build('a');
+        await settle();
+        await a.end();
+        expect(rowsFor('MEM')).toEqual([]);
+        expect(feature.memory.sampleCount()).toBe(0);
+        expect(samplerTasks()).toEqual([]);
+    });
+
+    it('writes one MEM row at a queued build\'s START and one at its DONE, with the reading and the counts', async () => {
+        optIn(2);
+        memoryReads(6_000, 300, MEMORY_PRESSURE_NORMAL);
+        const a = build('a');
+        await settle();
+        const id = field(rowsFor('QUEUED')[0], 'id');
+        const start = memRows('START');
+        expect(start.length).toBe(1);
+        expect(field(start[0], 'id')).toBe(id);
+        expect(field(start[0], 'running')).toBe('1');
+        expect(field(start[0], 'max')).toBe('2');
+        expect(field(start[0], 'availMb')).toBe('6000');
+        expect(field(start[0], 'swapUsedMb')).toBe('300');
+        expect(field(start[0], 'pressure')).toBe(MEMORY_PRESSURE_NORMAL);
+        expect(field(start[0], 'ids')).toBe(id);
+        await a.end();
+        const done = memRows('DONE');
+        expect(done.length).toBe(1);
+        expect(field(done[0], 'id')).toBe(id);
+        expect(field(done[0], 'running')).toBe('0');
+        // Its sampler stopped with the build — nothing is left that could write once the command is done.
+        expect(samplerTasks()).toEqual([]);
+    });
+
+    it('a probe with no usable answer still writes the row, marked probe=unavailable', async () => {
+        optIn(1);
+        feature.memory.set(null);
+        const a = build('a');
+        await settle();
+        await a.end();
+        expect(field(memRows('START')[0], 'probe')).toBe('unavailable');
+        expect(a.error).toBeNull();
+    });
+});
+
+describe('the periodic MEM row: at most one per minute, machine-wide, while the pool is full', () => {
+    it('many waiters polling write ONE row a minute between them', async () => {
+        optIn(1);
+        feature.timer.setNow(1_000_000);
+        const a = build('a');
+        await settle();
+        const b = build('b');
+        const c = build('c');
+        await settle();
+        await runPolls();
+        expect(memRows('TICK').length).toBe(1);
+        expect(field(memRows('TICK')[0], 'running')).toBe('1');
+        expect(field(memRows('TICK')[0], 'queued')).toBe('2');
+
+        // Both waiters poll again and again inside the minute: still one row.
+        feature.timer.setNow(1_000_000 + MEM_SAMPLE_EVERY_MS - 1);
+        await runPolls();
+        await runPolls();
+        expect(memRows('TICK').length).toBe(1);
+
+        feature.timer.setNow(1_000_000 + MEM_SAMPLE_EVERY_MS);
+        await runPolls();
+        expect(memRows('TICK').length).toBe(2);
+
+        await a.end();
+        await runPolls();
+        await b.end();
+        await runPolls();
+        await c.end();
+    });
+
+    it('a full pool with nobody waiting is sampled by the running builds, and a pool with a free slot is not', async () => {
+        optIn(2);
+        feature.timer.setNow(2_000_000);
+        const a = build('a');
+        await settle();
+        expect(samplerTasks().map((t: MockScheduledTask): number => t.delayMs)).toEqual([MEM_SAMPLE_EVERY_MS]);
+        // One of two slots busy, nobody waiting: the minute passes and nothing is written.
+        feature.timer.setNow(2_000_000 + MEM_SAMPLE_EVERY_MS);
+        await runSamplers();
+        expect(memRows('TICK')).toEqual([]);
+
+        const b = build('b');
+        await settle();
+        feature.timer.setNow(2_000_000 + 2 * MEM_SAMPLE_EVERY_MS);
+        // Both running builds offer; only one of them samples.
+        await runSamplers();
+        expect(memRows('TICK').length).toBe(1);
+        expect(field(memRows('TICK')[0], 'running')).toBe('2');
+        await a.end();
+        await b.end();
+        expect(samplerTasks()).toEqual([]);
+    });
+});
+
+describe('the memory guard: a free slot is not taken while the machine swaps', () => {
+    it('holds under memory pressure, says why, and admits on recovery', async () => {
+        optInWithGuard(2, 1_024);
+        feature.timer.setNow(3_000_000);
+        const a = build('a');
+        await settle();
+        memoryReads(4_000, 0, MEMORY_PRESSURE_WARN);
+        const b = build('b');
+        await settle();
+        expect(b.started()).toBe(false);
+        expect(output.stdout).toContain('one free but held for memory');
+        expect(output.stdout).toContain('slot free but holding: memory pressure WARN');
+        const hold = rowsFor('HOLD');
+        expect(hold.length).toBe(1);
+        expect(field(hold[0], 'reason')).toBe('memory pressure WARN');
+        expect(field(hold[0], 'pressure')).toBe(MEMORY_PRESSURE_WARN);
+        expect(field(hold[0], 'running')).toBe('1');
+
+        // Still under pressure: it keeps its place, prints the reason in the ~30s line, and does not
+        // write a HOLD row per poll.
+        const before = output.stdout.length;
+        feature.timer.setNow(3_000_000 + QUEUE_STATUS_EVERY_MS);
+        await runPolls();
+        expect(b.started()).toBe(false);
+        expect(output.stdout.slice(before)).toContain('slot free but holding: memory pressure WARN');
+        expect(rowsFor('HOLD').length).toBe(1);
+        feature.timer.setNow(3_000_000 + HOLD_ROW_EVERY_MS);
+        await runPolls();
+        expect(rowsFor('HOLD').length).toBe(2);
+
+        memoryReads(4_000, 0, MEMORY_PRESSURE_NORMAL);
+        await runPolls();
+        expect(b.started()).toBe(true);
+        await a.end();
+        await b.end();
+        expect(b.error).toBeNull();
+    });
+
+    it('holds while available memory is below the threshold', async () => {
+        optInWithGuard(2, 2_048);
+        const a = build('a');
+        await settle();
+        memoryReads(1_024, 0, MEMORY_PRESSURE_NORMAL);
+        const b = build('b');
+        await settle();
+        expect(b.started()).toBe(false);
+        expect(field(rowsFor('HOLD')[0], 'reason')).toBe('available 1.0 GB below the 2.0 GB guard');
+        memoryReads(3_000, 0, MEMORY_PRESSURE_NORMAL);
+        await runPolls();
+        expect(b.started()).toBe(true);
+        await a.end();
+        await b.end();
+    });
+
+    it('holds while swap keeps rising since the last MEM row — not on swap that is merely in use', async () => {
+        optInWithGuard(3, 512);
+        memoryReads(8_000, 1_500, MEMORY_PRESSURE_NORMAL);
+        const a = build('a');
+        await settle();
+        // 1.5 GB of swap in use, unchanged since a's START row: not a reason to hold.
+        const b = build('b');
+        await settle();
+        expect(b.started()).toBe(true);
+
+        memoryReads(8_000, 1_500 + MEMORY_GUARD_SWAP_RISE_MB, MEMORY_PRESSURE_NORMAL);
+        const c = build('c');
+        await settle();
+        expect(c.started()).toBe(false);
+        expect(field(rowsFor('HOLD')[0], 'reason')).toContain('rising (+256 MB since the last MEM row)');
+        await a.end();
+        await b.end();
+        await runPolls();
+        expect(c.started()).toBe(true);
+        await c.end();
+    });
+
+    it('never starves: with nothing running, a build starts whatever the memory', async () => {
+        optInWithGuard(2, 4_096);
+        memoryReads(100, 2_000, MEMORY_PRESSURE_CRITICAL);
+        const a = build('a');
+        await settle();
+        expect(a.started()).toBe(true);
+        const b = build('b');
+        await settle();
+        expect(b.started()).toBe(false);
+        // The only running build ends: the held waiter would now run alone, so memory no longer decides.
+        await a.end();
+        await runPolls();
+        expect(b.started()).toBe(true);
+        await b.end();
+        expect(rowsFor('HOLD').length).toBe(1);
+    });
+
+    it('with the guard OFF, memory is logged and never decides', async () => {
+        optIn(2);
+        memoryReads(100, 2_000, MEMORY_PRESSURE_CRITICAL);
+        const a = build('a');
+        const b = build('b');
+        await settle();
+        expect([a.started(), b.started()]).toEqual([true, true]);
+        expect(rowsFor('HOLD')).toEqual([]);
+        expect(memRows('START').length).toBe(2);
+        await a.end();
+        await b.end();
+    });
+
+    it('a hotfix still jumps the queue, and obeys the same hold', async () => {
+        optInWithGuard(2, 1_024);
+        const a = build('a');
+        await settle();
+        memoryReads(4_000, 0, MEMORY_PRESSURE_WARN);
+        const b = build('b');
+        await settle();
+        const h = build('hotfix', QUEUE_PLACE_HOTFIX_FIRST, FINISH_STAGE);
+        await settle();
+        expect(output.stdout).toContain('queued at position 1 of 2');
+        await runPolls();
+        expect([h.started(), b.started()]).toEqual([false, false]);
+        expect(rowsFor('HOLD').length).toBe(2);
+
+        memoryReads(4_000, 0, MEMORY_PRESSURE_NORMAL);
+        await runPolls();
+        expect([h.started(), b.started()]).toEqual([true, false]);
+        await h.end();
+        await runPolls();
+        expect(b.started()).toBe(true);
+        await a.end();
+        await b.end();
+    });
+});
+
+describe('pnpm wp-build-queue — memory by concurrency', () => {
+    async function queueText(): Promise<string> {
+        let text = '';
+        await feature.container.get(BuildQueueCommand).run((chunk: string): void => {
+            text += chunk;
+        });
+        return text;
+    }
+
+    it('prints memory now, the guard state, and the MEM rows grouped by how many builds ran', async () => {
+        optIn(3);
+        memoryReads(10_240, 512, MEMORY_PRESSURE_NORMAL);
+        const a = build('a');
+        await settle();
+        memoryReads(5_120, 1_024, MEMORY_PRESSURE_WARN);
+        const b = build('b');
+        await settle();
+        const text = await queueText();
+        expect(text).toContain('## Memory');
+        expect(text).toContain('Now: 16.0 GB total, 5.0 GB available, swap 1.0 GB of 2.0 GB used, pressure WARN.');
+        expect(text).toContain('Memory guard: OFF');
+        expect(text).toContain('| 1 | 1 | 10.0 GB | 10.0 GB | 0.5 GB | 0.5 GB | 0 |');
+        expect(text).toContain('| 2 | 1 | 5.0 GB | 5.0 GB | 1.0 GB | 1.0 GB | 1 |');
+        await a.end();
+        await b.end();
+    });
+
+    it('says so before any MEM row exists, and names the guard when it is on', async () => {
+        optInWithGuard(2, 2_048);
+        const text = await queueText();
+        expect(text).toContain('no MEM rows yet');
+        expect(text).toContain('or below 2048 MB available');
     });
 });
