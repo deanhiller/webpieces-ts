@@ -137,8 +137,8 @@ describe('ABSENT ~/.webpieces/config.json — the default state, and never an er
     });
 
     it('defaults every flag OFF on the bare data class too', () => {
-        expect(new HomeConfig(false, false, DEFAULT_MAX_CONCURRENT_BUILDS, false).wholeRepoBuildGuard).toBe(false);
-        expect(new HomeConfig(false, false, DEFAULT_MAX_CONCURRENT_BUILDS, false).orphanDirSweep).toBe(false);
+        expect(new HomeConfig(false, false, DEFAULT_MAX_CONCURRENT_BUILDS, false, false).wholeRepoBuildGuard).toBe(false);
+        expect(new HomeConfig(false, false, DEFAULT_MAX_CONCURRENT_BUILDS, false, false).orphanDirSweep).toBe(false);
     });
 
     /**

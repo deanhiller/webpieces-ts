@@ -21,4 +21,7 @@ export * from './process/timer-client';
 // The exit edge (#1381): runMain ends the process through it, so a feature test can run a bin in process.
 export * from './process/process-exit-api';
 export * from './process/process-exit-client';
+// The machine edge (#1474): home dir, own pid, pid liveness — what the machine-wide build queue reads.
+export * from './process/machine-api';
+export * from './process/machine-client';
 export * from './process/process-bindings';

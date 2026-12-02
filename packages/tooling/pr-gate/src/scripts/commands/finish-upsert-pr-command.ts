@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { loadAndValidate, prDirFor, summaryJsonPath, PrSummary, AddressedIssue, RequiredChecklist, ChecklistVerdict, writeTemplate, RepoRootFinder, ReviewJsonService, GateTokenService } from '@webpieces/rules-config';
+import { loadAndValidate, QUEUE_PLACE_FIFO, prDirFor, summaryJsonPath, PrSummary, AddressedIssue, RequiredChecklist, ChecklistVerdict, writeTemplate, RepoRootFinder, ReviewJsonService, GateTokenService } from '@webpieces/rules-config';
 import { GitProcessApi, InformAiError, NativeProcessApi } from '@webpieces/tooling-common';
 import { toError } from '@webpieces/tooling-common/to-error';
 import { injectable, bindingScopeValues } from 'inversify';
@@ -259,7 +259,7 @@ export class FinishUpsertPrCommand {
             this.stageConsole.say('\n🛠️  Build gate: already green for this commit (stage ② receipt) — skipping the rebuild.\n' + await this.skippedBuildLogNote(repoRoot));
             return;
         }
-        await this.buildAffected.runBuildGate(repoRoot, new BuildGateOptions('🛠️  Build gate (authoritative)', 'pnpm wp-finish-upsert-pr', 'Build failed — no PR created/updated.', FINISH_STAGE));
+        await this.buildAffected.runBuildGate(repoRoot, new BuildGateOptions('🛠️  Build gate (authoritative)', 'pnpm wp-finish-upsert-pr', 'Build failed — no PR created/updated.', FINISH_STAGE, QUEUE_PLACE_FIFO));
     }
 
     /**

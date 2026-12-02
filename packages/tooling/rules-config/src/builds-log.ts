@@ -1,10 +1,9 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import { injectable, bindingScopeValues } from 'inversify';
 
-import { DotWebpieces, gitCheckout } from '@webpieces/tooling-common';
+import { DotWebpieces, gitCheckout, MachineApi } from '@webpieces/tooling-common';
 import { HOME_CONFIG_DIR } from './home-config';
 import { toError } from '@webpieces/tooling-common/to-error';
 
@@ -44,6 +43,14 @@ export const BUILDS_LOCK_FILE = 'builds.log.lock';
 export const BUILD_START = 'START';
 export const BUILD_DONE_SUCCESS = 'DONE-SUCCESS';
 export const BUILD_DONE_FAIL = 'DONE-FAIL';
+/**
+ * Written only while the machine-wide build queue is ON (#1474): the build has joined the queue, BEFORE its
+ * START. One `grep id=<x>` then shows QUEUED → START (`waited=`) → DONE (`took=` build only, `total=`).
+ */
+export const BUILD_QUEUED = 'QUEUED';
+
+/** How many `ahead=` ids a QUEUED row spells out before it summarises the rest as `+N` (PIPE_BUF). */
+const MAX_AHEAD_IDS = 3;
 
 /** Rotate at 1 MB, keeping five generations (`.1` … `.5`); the old `.5` is dropped. */
 export const MAX_BUILDS_LOG_BYTES = 1024 * 1024;
@@ -71,11 +78,37 @@ export class BuildTicket {
     repo: string;
     startedMs: number;
 
+    /**
+     * How long this build waited in the machine-wide queue before its START, or null when it never queued
+     * (the queue is OFF, or `wp-build --force` skipped it). Non-null adds `waited=` to START and `total=`
+     * to DONE; null leaves both rows byte-for-byte what they were before the queue existed.
+     */
+    waitedMs: number | null = null;
+
     constructor(id: string, by: string, repo: string, startedMs: number) {
         this.id = id;
         this.by = by;
         this.repo = repo;
         this.startedMs = startedMs;
+    }
+}
+
+/** Where a build landed when it joined the queue — what its QUEUED row records. Data-only. */
+export class QueuedPlacement {
+    /** 1-based place among the WAITING builds; 0 when a slot was free and it starts at once. */
+    position: number;
+    /** How many builds were waiting, itself included. */
+    length: number;
+    /** The ids of every build it is behind: the running ones, then the waiters ahead of it. */
+    ahead: readonly string[];
+    /** This build's own detail file, `~/.webpieces/logs/builds/<startedAt>-<id>.log`. */
+    detailPath: string;
+
+    constructor(position: number, length: number, ahead: readonly string[], detailPath: string) {
+        this.position = position;
+        this.length = length;
+        this.ahead = ahead;
+        this.detailPath = detailPath;
     }
 }
 
@@ -129,26 +162,31 @@ export class RunningBuild {
  * The ledger. See the file docblock for why it is machine-global and why every operation swallows its
  * own errors.
  *
- * `homeDir` is a parameter on every public method, defaulted to `os.homedir()`, for exactly the reason
- * `HomeConfigService.configPath` takes one: a spec must be able to exercise the real code against a temp
- * directory and must never touch the developer's actual `~/.webpieces`.
+ * `homeDir` is a parameter on every public method, defaulted to the MACHINE edge's home (`MachineApi`,
+ * #1474), for exactly the reason `HomeConfigService.configPath` takes one: a spec must be able to exercise
+ * the real code against a temp directory and must never touch the developer's actual `~/.webpieces`. A
+ * feature test binds `MockMachineApi` and gets that for free; the pid and the liveness check come from the
+ * same edge, so a "killed build" is a pid the test marks dead.
  */
 @injectable(bindingScopeValues.Singleton)
 export class BuildsLog {
-    constructor(private readonly dotDir: DotWebpieces) {}
+    constructor(
+        private readonly dotDir: DotWebpieces,
+        private readonly machine: MachineApi,
+    ) {}
 
     /** `~/.webpieces/builds.log`. */
-    logPath(homeDir: string = os.homedir()): string {
+    logPath(homeDir: string = this.machine.homeDir()): string {
         return path.join(homeDir, HOME_CONFIG_DIR, BUILDS_LOG_FILE);
     }
 
     /** `~/.webpieces/builds.log.lock` — `{"pid":N,"started":<epochMs>}`. */
-    lockPath(homeDir: string = os.homedir()): string {
+    lockPath(homeDir: string = this.machine.homeDir()): string {
         return path.join(homeDir, HOME_CONFIG_DIR, BUILDS_LOCK_FILE);
     }
 
     /** `~/.webpieces/builds.log.<n>` — generation `n`, 1 being the most recent. */
-    rotatedPath(generation: number, homeDir: string = os.homedir()): string {
+    rotatedPath(generation: number, homeDir: string = this.machine.homeDir()): string {
         return `${this.logPath(homeDir)}.${String(generation)}`;
     }
 
@@ -163,11 +201,39 @@ export class BuildsLog {
      * able to call `finish()`; the alternative is a nullable return that every call site must branch on
      * for a logging failure that is, by policy, not an error.
      */
-    start(by: string, startDir: string, homeDir: string = os.homedir()): BuildTicket {
-        const ticket = new BuildTicket(
-            crypto.randomUUID(), by, this.dotDir.primaryRoot(startDir), Date.now());
+    start(by: string, startDir: string, homeDir: string = this.machine.homeDir()): BuildTicket {
+        const ticket = this.reserve(by, startDir);
         this.append(this.startRow(ticket, startDir), homeDir);
         return ticket;
+    }
+
+    /**
+     * A ticket for a build that will QUEUE first (#1474), with NO row written yet: the id has to exist
+     * before the QUEUED row so that QUEUED, START and DONE all carry the same one. `startAfterWait` writes
+     * its START once the queue hands it a slot.
+     */
+    reserve(by: string, startDir: string): BuildTicket {
+        return new BuildTicket(crypto.randomUUID(), by, this.dotDir.primaryRoot(startDir), Date.now());
+    }
+
+    /** The QUEUED row: where the build joined the queue, who it is behind, and its detail file. */
+    queued(
+        ticket: BuildTicket, startDir: string, placement: QueuedPlacement,
+        homeDir: string = this.machine.homeDir(),
+    ): void {
+        this.append(this.queuedRow(ticket, startDir, placement), homeDir);
+    }
+
+    /**
+     * The START row of a build that came through the queue: the ordinary START plus `waited=`, and the
+     * ticket's clock restarted so DONE's `took=` is BUILD time only — wait time is never mistaken for it.
+     */
+    startAfterWait(
+        ticket: BuildTicket, startDir: string, waitedMs: number, homeDir: string = this.machine.homeDir(),
+    ): void {
+        ticket.startedMs = Date.now();
+        ticket.waitedMs = waitedMs;
+        this.append(this.startRow(ticket, startDir), homeDir);
     }
 
     /**
@@ -175,7 +241,7 @@ export class BuildsLog {
      * anything else writes `DONE-FAIL` carrying the raw code and signal, so a killed build does not become
      * an unexplained generic exit 1 in the machine record.
      */
-    finish(ticket: BuildTicket, termination: BuildTermination, homeDir: string = os.homedir()): void {
+    finish(ticket: BuildTicket, termination: BuildTermination, homeDir: string = this.machine.homeDir()): void {
         this.append(this.doneRow(ticket, termination), homeDir);
     }
 
@@ -190,7 +256,7 @@ export class BuildsLog {
      * Only the CURRENT generation is read. A rotated-away START is by definition at least 1 MB of rows
      * old and is not a build anyone is contending with.
      */
-    running(homeDir: string = os.homedir()): RunningBuild[] {
+    running(homeDir: string = this.machine.homeDir()): RunningBuild[] {
         const lines = this.readLines(this.logPath(homeDir));
         const done = new Set<string>();
         for (const line of lines) {
@@ -207,6 +273,22 @@ export class BuildsLog {
             live.push(build);
         }
         return live;
+    }
+
+    /**
+     * The `took=` of the most recent finished builds of one repo and stage, oldest first, at most `limit`
+     * of them — what the queue's wait estimate takes the median of. Successful and failed builds both
+     * count: a red build held its slot for exactly as long as it says.
+     */
+    recentTookMs(repo: string, by: string, limit: number, homeDir: string = this.machine.homeDir()): number[] {
+        const took: number[] = [];
+        for (const line of this.readLines(this.logPath(homeDir))) {
+            if (!line.startsWith(`${BUILD_DONE_SUCCESS}\t`) && !line.startsWith(`${BUILD_DONE_FAIL}\t`)) continue;
+            if (this.field(line, 'by') !== by || this.field(line, 'repo') !== this.clip(repo)) continue;
+            const ms = Number.parseInt(this.field(line, 'took'), 10);
+            if (Number.isInteger(ms) && ms >= 0) took.push(ms);
+        }
+        return took.slice(Math.max(0, took.length - limit));
     }
 
     /**
@@ -258,8 +340,31 @@ export class BuildsLog {
             `tree=${this.dotDir.worktreeName(startDir) || 'primary'}`,
             `cwd=${this.clip(startDir)}`,
             `branch=${this.gitBranch(startDir)}`,
-            `pid=${String(process.pid)}`,
+            `pid=${String(this.machine.pid())}`,
             `wp=${this.executingVersion()}`,
+            // Only a build that came through the queue carries it — a null leaves the row as it always was.
+            ...(ticket.waitedMs === null ? [] : [`waited=${String(ticket.waitedMs)}`]),
+        ].join('\t');
+    }
+
+    private queuedRow(ticket: BuildTicket, startDir: string, placement: QueuedPlacement): string {
+        const shown = placement.ahead.slice(0, MAX_AHEAD_IDS);
+        const rest = placement.ahead.length - shown.length;
+        return [
+            BUILD_QUEUED,
+            `id=${ticket.id}`,
+            `t=${new Date(ticket.startedMs).toISOString()}`,
+            `ms=${String(ticket.startedMs)}`,
+            `by=${ticket.by}`,
+            `repo=${this.clip(ticket.repo)}`,
+            `tree=${this.dotDir.worktreeName(startDir) || 'primary'}`,
+            `branch=${this.gitBranch(startDir)}`,
+            `position=${String(placement.position)}`,
+            `length=${String(placement.length)}`,
+            `pid=${String(this.machine.pid())}`,
+            `detail=${this.clip(placement.detailPath, 200)}`,
+            // Last, so that a row the PIPE_BUF backstop has to truncate loses ids, never the fields above.
+            `ahead=${shown.join(',')}${rest > 0 ? `,+${String(rest)}` : ''}`,
         ].join('\t');
     }
 
@@ -277,7 +382,9 @@ export class BuildsLog {
         ];
         if (!success) fields.push(`exit=${termination.code === null ? 'null' : String(termination.code)}`);
         if (termination.signal !== null) fields.push(`signal=${this.clip(termination.signal)}`);
-        fields.push(`pid=${String(process.pid)}`);
+        fields.push(`pid=${String(this.machine.pid())}`);
+        // A queued build's wall time from joining the queue to its end; `took=` above stays build-only.
+        if (ticket.waitedMs !== null) fields.push(`total=${String(ticket.waitedMs + now - ticket.startedMs)}`);
         return fields.join('\t');
     }
 
@@ -317,10 +424,8 @@ export class BuildsLog {
     }
 
     /**
-     * Is `pid` still addressable? `process.kill(pid, 0)` sends no signal — it only asks the kernel. ESRCH
-     * is the ONE answer that proves death; EPERM proves the opposite (it exists, it is somebody else's).
-     * Pid reuse is an accepted imprecision here: being wrong in the "still running" direction costs
-     * one extra refusal, being wrong the other way lets a fourth build start.
+     * Is `pid` still addressable? Asked of the MACHINE edge (`MachineApi.isAlive`, `process.kill(pid, 0)`
+     * in production), which the build queue (#1474) asks too — one liveness answer for both.
      *
      * WHY A PID IS MEANINGFUL HERE AND WAS NOT FOR AGENT WORKTREE LOCKS. Every row in this ledger is
      * written BY the process it names — one real OS process per build — so its pid identifies it.
@@ -329,14 +434,7 @@ export class BuildsLog {
      * harness-agent-activity.ts). Do not generalise this one back out to anything but a real process.
      */
     private isAlive(pid: number): boolean {
-        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
-        try {
-            process.kill(pid, 0);
-            return true;
-        } catch (err: unknown) {
-            const error = toError(err);
-            return (error as NodeJS.ErrnoException).code !== 'ESRCH';
-        }
+        return this.machine.isAlive(pid);
     }
 
     // ─── APPEND, LOCK, ROTATE ─────────────────────────────────────────────────────────────────────────
@@ -387,7 +485,7 @@ export class BuildsLog {
         this.ensureDir(this.lockPath(homeDir));
         // Rendered rather than JSON.stringify'd off an anonymous object — two fields, both numbers, and
         // the file's whole contract is `{"pid":N,"started":M}`.
-        const payload = `{"pid":${String(process.pid)},"started":${String(Date.now())}}\n`;
+        const payload = `{"pid":${String(this.machine.pid())},"started":${String(Date.now())}}\n`;
         for (;;) {
             if (this.createExclusive(this.lockPath(homeDir), payload)) return true;
             if (!this.isHolderAlive(homeDir)) {
@@ -433,7 +531,7 @@ export class BuildsLog {
     }
 
     private holderIsUs(homeDir: string): boolean {
-        return this.lockHolderPid(homeDir) === process.pid;
+        return this.lockHolderPid(homeDir) === this.machine.pid();
     }
 
     /**

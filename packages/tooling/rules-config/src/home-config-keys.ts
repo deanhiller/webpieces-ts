@@ -71,9 +71,13 @@ export const HOME_KEY_ORPHAN_DIR_SWEEP = 'orphan-dir-sweep';
  */
 export const HOME_KEY_TURN_OFF_ALL_REVIEWERS = 'turnOffAllReviewers';
 /**
- * How many builds may be live on this machine before `pnpm wp-build` refuses to start another. The FIRST
- * NUMERIC key in this file — see `readOptionalPositiveInteger` for why "known key, wrong type → REJECT"
- * applies to it exactly as it applies to the booleans.
+ * How many builds may be live on this machine at once. The FIRST NUMERIC key in this file — see
+ * `readOptionalPositiveInteger` for why "known key, wrong type → REJECT" applies to it exactly as it
+ * applies to the booleans.
+ *
+ * ABSENT: `pnpm wp-build` refuses past `DEFAULT_MAX_CONCURRENT_BUILDS` and nothing else is limited —
+ * exactly the behaviour before #1474. PRESENT: the machine-wide build queue is ON (`HomeConfig.buildQueue`)
+ * and every build path waits for one of this many slots; nothing refuses.
  */
 export const HOME_KEY_MAX_CONCURRENT_BUILDS = 'maxConcurrentBuilds';
 

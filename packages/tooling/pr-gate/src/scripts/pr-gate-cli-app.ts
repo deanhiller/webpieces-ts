@@ -192,6 +192,11 @@ export class PrGateCliApp {
             await this.app.build(new BuildOptions(args.has(FORCE)));
             return true;
         }
+        if (binName === 'wp-build-queue') {
+            this.parse(invocation, this.buildQueueUsage());
+            await this.app.buildQueue((text: string): void => invocation.stdout.write(text));
+            return true;
+        }
         if (binName === 'wp-cleanup') {
             const args = this.parse(invocation, this.cleanupUsage.declare());
             await this.app.cleanup(
@@ -317,9 +322,16 @@ export class PrGateCliApp {
             [
                 new CliFlag(
                     FORCE,
-                    'Build even though this machine is already at its concurrent-build limit.',
+                    'Skip the concurrent-build limit: the refusal while the machine-wide build queue is off, the queue while it is on.',
                 ),
             ],
+        );
+    }
+
+    private buildQueueUsage(): CliUsage {
+        return new CliUsage(
+            'wp-build-queue',
+            'Show the machine-wide build queue (read-only): running builds, then queued ones with an estimated start.',
         );
     }
 

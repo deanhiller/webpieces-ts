@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import { BuildsLog, BuildTicket, BuildTermination } from '@webpieces/rules-config';
-import { DotWebpieces, GitResultDto } from '@webpieces/tooling-common';
+import { DotWebpieces, GitResultDto , MachineClient } from '@webpieces/tooling-common';
 
 import { CapturedOutput, PrGateFeature } from '../../__tests__/feature-harness';
 import { RepoConfigFixture } from '../workflow/repo-config-testkit';
@@ -33,7 +33,7 @@ let output: CapturedOutput | null = null;
 /** The REAL ledger, pointed at a throwaway HOME so the suite never appends to the developer's own. */
 class TempHomeBuildsLog extends BuildsLog {
     constructor(private readonly home: string) {
-        super(new DotWebpieces());
+        super(new DotWebpieces(), new MachineClient());
     }
 
     override start(by: string, startDir: string): BuildTicket {

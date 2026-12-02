@@ -4,8 +4,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { PrGateFeature } from '../../__tests__/feature-harness';
 import { BranchIdentity } from '@webpieces/repo-workflow-core';
-import { BuildsLog, BuildTicket, BuildTermination, CliExitError } from '@webpieces/rules-config';
-import { DotWebpieces } from '@webpieces/tooling-common';
+import { BuildsLog, BuildTicket, BuildTermination, CliExitError, QUEUE_PLACE_FIFO } from '@webpieces/rules-config';
+import { DotWebpieces , MachineClient } from '@webpieces/tooling-common';
 import { toError } from '@webpieces/tooling-common/to-error';
 import { BuildAffected, BuildGateOptions } from './build-affected';
 import { BuildGateLog, REVIEW_STAGE } from './build-gate-log';
@@ -65,7 +65,7 @@ function repoWithBuild(command: string, run: ScriptedShellRun = feature.processe
  */
 class TempHomeBuildsLog extends BuildsLog {
     constructor(private readonly home: string) {
-        super(new DotWebpieces());
+        super(new DotWebpieces(), new MachineClient());
     }
 
     override start(by: string, startDir: string): BuildTicket {
@@ -90,7 +90,7 @@ function gate(): BuildAffected {
 }
 
 function opts(): BuildGateOptions {
-    return new BuildGateOptions('🛠️  Build gate', 'pnpm wp-review-upsert-pr', 'Build failed — nothing was briefed.', REVIEW_STAGE);
+    return new BuildGateOptions('🛠️  Build gate', 'pnpm wp-review-upsert-pr', 'Build failed — nothing was briefed.', REVIEW_STAGE, QUEUE_PLACE_FIFO);
 }
 
 /** Swallow the gate's own stdout so the suite output stays readable, and keep what it wrote. */

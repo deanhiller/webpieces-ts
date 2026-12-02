@@ -72,7 +72,7 @@ const CHECKLISTS: ChecklistDefinition[] = [
 function scanner(): ChecklistScanner {
     const c = feature.container;
     const home = new HomeConfigService();
-    vi.spyOn(home, 'load').mockReturnValue(new HomeConfig(false, false, DEFAULT_MAX_CONCURRENT_BUILDS, false));
+    vi.spyOn(home, 'load').mockReturnValue(new HomeConfig(false, false, DEFAULT_MAX_CONCURRENT_BUILDS, false, false));
     return new ChecklistScanner(
         new FixedBranchName(), c.get(ChecklistDetector), c.get(DiffScope), c.get(DiffBasisResolver),
         c.get(PrContextWriter), reviewJson, home, c.get(ChecklistScopeHasher), provenance, receipts, rounds,

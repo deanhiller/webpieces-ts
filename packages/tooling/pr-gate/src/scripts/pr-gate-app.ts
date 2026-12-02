@@ -14,6 +14,7 @@ import { ReviewUpsertPrCommand } from './commands/review-upsert-pr-command';
 import { ReapWorktreeCommand } from './commands/reap-worktree-command';
 import { BuildCommand, BuildOptions } from './commands/build-command';
 import { AwaitReviewsCommand } from './commands/await-reviews-command';
+import { BuildQueueCommand } from './commands/build-queue-command';
 import {
     ReviewBudgetCheckOptions,
     WriteReviewCommand,
@@ -65,6 +66,7 @@ export class PrGateApp {
         private readonly upsertHotfixPrCommand: UpsertHotfixPrCommand,
         private readonly pushDevStateStore: PushDevStateStore,
         private readonly repoRootFinder: RepoRootFinder,
+        private readonly buildQueueCommand: BuildQueueCommand,
     ) {}
 
     recoverReview(options: RecoverReviewOptions): Promise<void> {
@@ -124,6 +126,15 @@ export class PrGateApp {
      */
     build(opts: BuildOptions): Promise<void> {
         return this.buildCommand.run(opts);
+    }
+
+    /**
+     * `wp-build-queue`: print the machine-wide build queue (#1474) — running builds with their age, then the
+     * queued ones in order with an estimated start. Read-only, so it is never blocked: not during a
+     * dev-deploy resolve, and not in any branch state.
+     */
+    buildQueue(write: (text: string) => void): Promise<void> {
+        return this.buildQueueCommand.run(write);
     }
 
     /**

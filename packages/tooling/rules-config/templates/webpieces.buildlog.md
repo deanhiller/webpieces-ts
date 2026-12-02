@@ -91,46 +91,97 @@ The file above is *this build's output*. This one is a different question: **wha
 building right now, and what has it been building?** Several agents run here at once, across several
 clones and worktrees of several repos, and every one of them can fire the same `buildCommand`.
 
-Every build — `wp-build` and both PR-gate stages — appends two rows to one append-only file:
+Every build — `wp-build`, both PR-gate stages, the dev build and the hotfix build — appends its rows to
+one append-only file:
 
 ```
-START         id=<uuid>  t=<iso>  ms=<epoch>  by=<build|review|finish>  repo=…  tree=…  cwd=…  branch=…  pid=…  wp=<version>
-DONE-SUCCESS  id=<uuid>  …  took=<ms>  pid=…
-DONE-FAIL     id=<uuid>  …  took=<ms>  exit=<n>  pid=…
+QUEUED        id=<uuid>  t=<iso>  ms=<epoch>  by=…  repo=…  tree=…  branch=…  position=<n>  length=<n>  pid=…  detail=<file>  ahead=<ids>
+START         id=<uuid>  t=<iso>  ms=<epoch>  by=<build|review|finish|…>  repo=…  tree=…  cwd=…  branch=…  pid=…  wp=<version>  waited=<ms>
+DONE-SUCCESS  id=<uuid>  …  took=<ms>  pid=…  total=<ms>
+DONE-FAIL     id=<uuid>  …  took=<ms>  exit=<n>  pid=…  total=<ms>
 ```
 
-Tab-separated, one line each, deliberately short. `id` is what pairs a START with its DONE; `pid` is what
+Tab-separated, one line each, deliberately short. `id` is what pairs the rows of one build; `pid` is what
 says whether an unpaired START is a build still running or one that died without writing its DONE row.
+`QUEUED`, `waited=` and `total=` appear only while the build queue below is ON; `took=` is always the
+BUILD's time alone, never the wait.
 
 ## Grep recipes
 
 ```bash
 grep START      ~/.webpieces/builds.log     # every build this machine has started
 grep DONE-FAIL  ~/.webpieces/builds.log     # every RED build, with its exit code
-grep <uuid>     ~/.webpieces/builds.log     # one build's START and DONE together
+grep <uuid>     ~/.webpieces/builds.log     # one build's whole life: QUEUED, START and DONE together
 grep 'by=build' ~/.webpieces/builds.log     # ad-hoc wp-build runs, vs by=review / by=finish
+grep QUEUED     ~/.webpieces/builds.log     # every build that joined the queue, with its position
 ```
 
 A `START` with no matching `DONE-` is a build that is **still running, or that died**. Rotation is 1 MB
 across five generations (`builds.log.1` … `.5`), so an older window is `grep … ~/.webpieces/builds.log.*`.
 
-## The refusal you may meet
+---
 
-When this machine is already running its limit of builds (3 by default), **`pnpm wp-build` refuses** and
-lists them, with age, tree and branch. That is not a bug and it is not a reason to retry — a fourth
-concurrent build makes all four slower (contention was measured at ~3.2x total test time).
+# The MACHINE-WIDE build queue: `~/.webpieces/build-queue.json`
+
+**OFF unless this machine opts in.** The queue exists only while `experimental.maxConcurrentBuilds` is set
+in the optional, untracked `~/.webpieces/config.json`:
+
+```json
+{ "experimental": { "maxConcurrentBuilds": 3 } }
+```
+
+With the key ABSENT nothing changes: no queue file, no waiting, and `pnpm wp-build` keeps the refusal
+described at the end of this file.
+
+With the key PRESENT, **every build waits its turn and nothing refuses.** `wp-build`, `wp-review-upsert-pr`,
+`wp-finish-upsert-pr`, `wp-build-push-dev` and `wp-upsert-hotfix-pr` all join one first-in-first-out queue
+of `maxConcurrentBuilds` slots:
+
+- **A free slot is taken at once.** A quiet machine costs a build nothing.
+- **A full machine queues.** The command prints `queued at position N of M`, then every ~30 seconds a
+  status line — its position, the builds ahead of it (repo, worktree, branch, stage, running for how
+  long) and an estimated wait — and finally `slot acquired after Xm Ys`. That same line is at the top of
+  the build's `build.log`, so the wait is never read as build time.
+- **A production hotfix (`wp-upsert-hotfix-pr`) goes to the head of the queue**, ahead of every other
+  waiting build, first-in-first-out among hotfixes. It takes the next free slot; running builds are never
+  interrupted.
+- **A killed build never wedges the queue.** Every entry carries its process id, and the next build to
+  touch the queue drops every entry whose process is gone.
+
+The estimate is the median `took=` of the recent DONE rows for the same repo and stage, times the queue
+position divided by `maxConcurrentBuilds` — "unknown" until such a row exists.
+
+**A waiting build is not a hung build.** It starts by itself when a slot frees: keep waiting on the same
+command. Re-running it, or starting another build, only adds one more build to the same queue. To see
+where you are without asking every few seconds, read the status file or run the read-only command:
+
+```bash
+cat ~/.webpieces/build-queue.status.md      # rewritten on every change: running builds, then the queue with ETAs
+pnpm wp-build-queue                         # prints the same view; read-only, allowed in every branch state
+ls ~/.webpieces/logs/builds/                # one detail file per queued build: <startedAt>-<id>.log
+```
+
+The QUEUED row names that build's detail file (`detail=`): its position over time, who was ahead of it,
+and a pointer to its `build.log`. The newest 200 are kept.
+
+`pnpm wp-build --force` skips the queue — and only the queue; the command it runs is byte-for-byte the
+same. It still shows in the ledger, so it still counts against the slots for everybody else.
+
+**Builds outside webpieces bypass the queue.** A repo's own `ci:local` script, or a plain
+`nx affected` / `nx run-many` typed by hand, never goes through a `wp-*` command, so it neither waits for
+a slot nor holds one. Only the `wp-*` build commands are counted and queued.
+
+## The refusal you may meet (queue OFF)
+
+With no `maxConcurrentBuilds` key, when this machine is already running its limit of builds (3 by
+default), **`pnpm wp-build` refuses** and lists them, with age, tree and branch. That is not a bug and it is
+not a reason to retry — a fourth concurrent build makes all four slower (contention was measured at ~3.2x
+total test time).
 
 Do what the refusal's first cure says: **run the gate you were going to run anyway.**
 `pnpm wp-start-upsert-pr` → `pnpm wp-review-upsert-pr` runs the *same* `commands.pr-gate.buildCommand`,
 so its green is the same evidence — and it posts the PR at the end. The gate stages are never refused.
 
-Raising the limit on a machine that genuinely has the cores is one key in the optional, untracked
-`~/.webpieces/config.json`:
-
-```json
-{ "experimental": { "maxConcurrentBuilds": 5 } }
-```
-
-`pnpm wp-build --force` skips the concurrency check — and *only* that check; the command it then runs is
-byte-for-byte the same. It is the LAST option for a reason: reach for it when you genuinely cannot use a
-gate, not to get past a wait.
+Setting the key (above) replaces the refusal with the queue. `pnpm wp-build --force` skips the concurrency
+check — and *only* that check; the command it then runs is byte-for-byte the same. It is the LAST option
+for a reason: reach for it when you genuinely cannot use a gate, not to get past a wait.

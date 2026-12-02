@@ -1,4 +1,4 @@
-import { CliExitError, WP_BUILD_PUSH_DEV } from '@webpieces/rules-config';
+import { CliExitError, QUEUE_PLACE_FIFO, WP_BUILD_PUSH_DEV } from '@webpieces/rules-config';
 import { injectable, bindingScopeValues } from 'inversify';
 
 import { BuildAffected, BuildGateOptions } from './build-affected';
@@ -61,6 +61,7 @@ export class DevBuild {
             rerunCommand,
             'Dev build failed — nothing was published.',
             DEV_BUILD_STAGE,
+            QUEUE_PLACE_FIFO,
         ));
     }
 }

@@ -1,5 +1,9 @@
-import { loadAndValidate, CliExitError, DEFAULT_BUILD_COMMAND, BuildsLog, BuildTermination, HOTFIX_BUILD_COMMAND } from '@webpieces/rules-config';
+import {
+    loadAndValidate, CliExitError, DEFAULT_BUILD_COMMAND, BuildsLog, BuildTermination, BuildTicket, BuildQueue,
+    HomeConfigService, HOTFIX_BUILD_COMMAND, QueuePlace, QueueRequest, QUEUE_PLACE_HOTFIX_FIRST, QUEUE_PLACE_SKIP,
+} from '@webpieces/rules-config';
 import { BranchIdentity } from '@webpieces/repo-workflow-core';
+import { MachineApi } from '@webpieces/tooling-common';
 import { injectable, bindingScopeValues } from 'inversify';
 import { BuildGateLog } from './build-gate-log';
 import { StageOutputLog } from './stage-output-log';
@@ -23,12 +27,19 @@ export class BuildGateOptions {
     // WHICH stage's gate this is — REVIEW_STAGE, FINISH_STAGE or BUILD_STAGE. Required, with no default:
     // it decides the captured log's filename, and a default would silently make two stages share one file.
     stage: string;
+    // WHERE this build goes in the machine-wide build queue (#1474) — QUEUE_PLACE_FIFO for every ordinary
+    // build, QUEUE_PLACE_HOTFIX_FIRST for wp-upsert-hotfix-pr, QUEUE_PLACE_SKIP for `wp-build --force`.
+    // Required, with no default, for the same reason as `stage`: a hotfix that silently queued FIFO is
+    // exactly the miss a default would hide. Inert while the queue is off (HomeConfig.buildQueue).
+    queuePlace: QueuePlace;
 
-    constructor(label: string, rerunCommand: string, failureHeadline: string, stage: string) {
+    // eslint-disable-next-line @typescript-eslint/max-params
+    constructor(label: string, rerunCommand: string, failureHeadline: string, stage: string, queuePlace: QueuePlace) {
         this.label = label;
         this.rerunCommand = rerunCommand;
         this.failureHeadline = failureHeadline;
         this.stage = stage;
+        this.queuePlace = queuePlace;
     }
 }
 
@@ -40,6 +51,9 @@ export class BuildAffected {
         private readonly buildsLog: BuildsLog,
         private readonly stageConsole: StageOutputLog,
         private readonly branchIdentity: BranchIdentity,
+        private readonly buildQueue: BuildQueue,
+        private readonly homeConfig: HomeConfigService,
+        private readonly machine: MachineApi,
     ) {}
 
     /**
@@ -103,17 +117,36 @@ export class BuildAffected {
         const logPath = await this.buildLog.pathFor(repoRoot, opts.stage);
         this.stageConsole.say(this.buildLog.startLine(logPath));
         this.stageConsole.say(`\n${opts.label}: ${buildCommand}\n`);
-        const ticket = this.buildsLog.start(opts.stage, repoRoot);
+        // THE MACHINE-WIDE BUILD QUEUE (#1474) — only when `experimental.maxConcurrentBuilds` is set in
+        // ~/.webpieces/config.json. Off, this is the exact path it always was: one START row, no wait, no
+        // queue file touched. On, the build waits here for a slot (nothing refuses), and its START carries
+        // `waited=` so the wait is never counted in `took=`.
+        const config = this.homeConfig.load(this.machine.homeDir());
+        const queued = config.buildQueue && opts.queuePlace !== QUEUE_PLACE_SKIP;
+        const ticket: BuildTicket = queued
+            ? this.buildsLog.reserve(opts.stage, repoRoot)
+            : this.buildsLog.start(opts.stage, repoRoot);
+        let preamble = '';
         let termination = new BuildTermination(1, null);
-        // webpieces-disable no-unmanaged-exceptions -- chokepoint: the DONE row must be written whether the
-        // build passed, failed, or the spawn itself blew up; the throw is re-raised untouched below
+        // webpieces-disable no-unmanaged-exceptions -- chokepoint: the DONE row must be written, and the queue
+        // slot given back, whether the build passed, failed, or the spawn itself blew up; the throw is
+        // re-raised untouched below
         // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
         try {
+            if (queued) {
+                const slot = await this.buildQueue.acquire(
+                    new QueueRequest(ticket, repoRoot, opts.queuePlace === QUEUE_PLACE_HOTFIX_FIRST,
+                        config.maxConcurrentBuilds, logPath),
+                    (text: string): void => this.stageConsole.say(text));
+                this.buildsLog.startAfterWait(ticket, repoRoot, slot.waitedMs);
+                preamble = slot.summary;
+            }
             termination = stream
-                ? await this.buildLog.runStreaming(repoRoot, buildCommand, logPath)
-                : await this.buildLog.run(repoRoot, buildCommand, logPath);
+                ? await this.buildLog.runStreaming(repoRoot, buildCommand, logPath, preamble)
+                : await this.buildLog.run(repoRoot, buildCommand, logPath, preamble);
         } finally {
             this.buildsLog.finish(ticket, termination);
+            if (queued) this.buildQueue.release(ticket.id, config.maxConcurrentBuilds);
         }
         const buildCode =
             termination.code === null || termination.signal !== null ? 1 : termination.code;

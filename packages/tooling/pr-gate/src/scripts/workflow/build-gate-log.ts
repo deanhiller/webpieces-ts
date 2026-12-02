@@ -146,9 +146,13 @@ export class BuildGateLog {
      * Nothing is truncated. Ordinary AI-facing callers do not stream; the explicitly human-attested
      * PR escape hatch may wrap this with runStreaming(), which follows the same durable file live.
      */
-    async run(repoRoot: string, buildCommand: string, logPath: string): Promise<BuildTermination> {
+    async run(repoRoot: string, buildCommand: string, logPath: string, preamble: string): Promise<BuildTermination> {
         this.files.rotate(logPath);
         const fd = fs.openSync(logPath, 'w');
+        // The machine-wide build queue's line ("queued at position N … slot acquired after Xm Ys", #1474),
+        // so a reader of this log never mistakes queue time for build time. '' when the queue is off —
+        // and then the log is byte-for-byte what it always was.
+        if (preamble !== '') fs.writeSync(fd, `${preamble}\n\n`);
         const heartbeat = new BuildLogHeartbeat(
             this.files,
             logPath,
@@ -174,10 +178,11 @@ export class BuildGateLog {
         repoRoot: string,
         buildCommand: string,
         logPath: string,
+        preamble: string,
     ): Promise<BuildTermination> {
         // run() synchronously rotates and opens the file before reaching its first await, so the follower
         // cannot accidentally replay the previous build that was at this path.
-        const completion = this.run(repoRoot, buildCommand, logPath);
+        const completion = this.run(repoRoot, buildCommand, logPath, preamble);
         const follower = new BuildLogFollower(logPath, this.stageConsole);
         follower.start();
         return completion.finally((): void => follower.stop());
