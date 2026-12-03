@@ -98,7 +98,7 @@ one append-only file:
 QUEUED        id=<uuid>  t=<iso>  ms=<epoch>  by=…  repo=…  tree=…  branch=…  position=<n>  length=<n>  pid=…  detail=<file>  ahead=<ids>
 START         id=<uuid>  t=<iso>  ms=<epoch>  by=<build|review|finish|…>  repo=…  tree=…  cwd=…  branch=…  pid=…  wp=<version>  waited=<ms>
 DONE-SUCCESS  id=<uuid>  …  took=<ms>  pid=…  total=<ms>
-DONE-FAIL     id=<uuid>  …  took=<ms>  exit=<n>  pid=…  total=<ms>
+DONE-FAIL     id=<uuid>  …  took=<ms>  exit=<n>  signal=<name>  reason=<why>  pid=…  total=<ms>
 MEM           t=<iso>  ms=<epoch>  event=<START|DONE|TICK>  id=<uuid|->  running=<n>  queued=<n>  max=<n>  totalMb=…  availMb=…  swapUsedMb=…  swapTotalMb=…  pressure=<NORMAL|WARN|CRITICAL|UNKNOWN>  pid=…  ids=<running ids>
 HOLD          t=<iso>  ms=<epoch>  id=<uuid>  running=<n>  queued=<n>  max=<n>  totalMb=…  availMb=…  swapUsedMb=…  swapTotalMb=…  pressure=…  pid=…  reason=<why>  ids=<running ids>
 ```
@@ -109,11 +109,26 @@ says whether an unpaired START is a build still running or one that died without
 while its memory guard is ON too; `took=` is always the BUILD's time alone, never the wait. A `MEM` row
 whose probe gave no answer carries `probe=unavailable` instead of the memory fields.
 
+**`exit=` is the build process's raw exit code, and it does NOT tell you whether the build was
+interrupted.** Read `reason=` for that. `nx` exits **130** — the shell's "terminated by SIGINT" number —
+on an ordinary red build whenever a failed task leaves a dependent task unrun, and `pnpm` and `sh` pass
+that 130 through unchanged. So `exit=130` alone means nothing was necessarily killed:
+
+| `reason=` | meaning |
+|---|---|
+| `tasks-failed` | a check FAILED: non-zero exit, no signal, and the build log has nx's `Failed tasks:` block. Not an interrupt, whatever `exit=` says. |
+| `signal` | the build process was ENDED by a signal, named in `signal=` (`SIGINT` is a Ctrl-C, `SIGTERM` a kill). The only reason that means interrupted. |
+| `not-started` | the build command never ran — it could not be spawned, or the gate failed before launching it. |
+| `exit-code` | non-zero exit with no signal and no `Failed tasks:` block; only the code is known. Read the build's own log. |
+
+`signal=` appears only when a signal ended the process; `reason=` appears on every `DONE-FAIL`.
+
 ## Grep recipes
 
 ```bash
 grep START      ~/.webpieces/builds.log     # every build this machine has started
-grep DONE-FAIL  ~/.webpieces/builds.log     # every RED build, with its exit code
+grep DONE-FAIL  ~/.webpieces/builds.log     # every RED build, with its exit code and reason=
+grep 'reason=signal' ~/.webpieces/builds.log # only the builds that were actually killed or interrupted
 grep <uuid>     ~/.webpieces/builds.log     # one build's whole life: QUEUED, START and DONE together
 grep 'by=build' ~/.webpieces/builds.log     # ad-hoc wp-build runs, vs by=review / by=finish
 grep QUEUED     ~/.webpieces/builds.log     # every build that joined the queue, with its position

@@ -43,6 +43,33 @@ export const BUILDS_LOCK_FILE = 'builds.log.lock';
 export const BUILD_START = 'START';
 export const BUILD_DONE_SUCCESS = 'DONE-SUCCESS';
 export const BUILD_DONE_FAIL = 'DONE-FAIL';
+
+/**
+ * The `reason=` of a DONE row (#1480) — WHY the build ended, which `exit=` alone cannot say. Measured: an
+ * ordinary red `nx affected` exits 130 — the SIGINT convention — whenever a failed task leaves a dependent
+ * task unrun (nx's `didCommandComplete` is false, so it returns `signalToCode('SIGINT')`), and pnpm and sh
+ * pass that 130 through untouched. Six ledger rows read as "somebody Ctrl-C'd this" when every one was a
+ * failed check. So the gate classifies the ending from evidence it actually has, and a reader never has to
+ * infer it from a number:
+ *   - `success`      — exit 0, no signal.
+ *   - `tasks-failed` — non-zero exit, no signal, and the build log carries nx's `Failed tasks:` block.
+ *                      A real check failed; the exit code (often 1, sometimes 130) is nx's, not an interrupt.
+ *   - `signal`       — the build process was ENDED by a signal; the row also carries `signal=<name>`. This
+ *                      is the only reason that means "killed/interrupted".
+ *   - `not-started`  — the build command never ran (spawn failure, or the gate failed before launching it).
+ *   - `exit-code`    — non-zero exit with no signal and no `Failed tasks:` block: only the code is known.
+ */
+export const REASON_SUCCESS = 'success';
+export const REASON_TASKS_FAILED = 'tasks-failed';
+export const REASON_SIGNAL = 'signal';
+export const REASON_NOT_STARTED = 'not-started';
+export const REASON_EXIT_CODE = 'exit-code';
+export type TerminationReason =
+    | typeof REASON_SUCCESS
+    | typeof REASON_TASKS_FAILED
+    | typeof REASON_SIGNAL
+    | typeof REASON_NOT_STARTED
+    | typeof REASON_EXIT_CODE;
 /**
  * Written only while the machine-wide build queue is ON (#1474): the build has joined the queue, BEFORE its
  * START. One `grep id=<x>` then shows QUEUED → START (`waited=`) → DONE (`took=` build only, `total=`).
@@ -180,10 +207,13 @@ export class MemoryRowDto {
 export class BuildTermination {
     code: number | null;
     signal: string | null;
+    /** Why it ended — see REASON_TASKS_FAILED and its siblings. Decided by the gate, which can read the log. */
+    reason: TerminationReason;
 
-    constructor(code: number | null, signal: string | null) {
+    constructor(code: number | null, signal: string | null, reason: TerminationReason) {
         this.code = code;
         this.signal = signal;
+        this.reason = reason;
     }
 }
 
@@ -299,7 +329,8 @@ export class BuildsLog {
     /**
      * Record that the build behind `ticket` has ended. Only code 0 with no signal writes `DONE-SUCCESS`;
      * anything else writes `DONE-FAIL` carrying the raw code and signal, so a killed build does not become
-     * an unexplained generic exit 1 in the machine record.
+     * an unexplained generic exit 1 in the machine record — plus `reason=`, so a failed CHECK whose code
+     * happens to be 130 is never read as an interrupt (#1480).
      */
     finish(ticket: BuildTicket, termination: BuildTermination, homeDir: string = this.machine.homeDir()): void {
         this.append(this.doneRow(ticket, termination), homeDir);
@@ -470,6 +501,9 @@ export class BuildsLog {
         ];
         if (!success) fields.push(`exit=${termination.code === null ? 'null' : String(termination.code)}`);
         if (termination.signal !== null) fields.push(`signal=${this.clip(termination.signal)}`);
+        // Right after exit=, so `exit=130 reason=tasks-failed` reads as one fact: a check failed, nobody
+        // pressed Ctrl-C (#1480).
+        if (!success) fields.push(`reason=${termination.reason}`);
         fields.push(`pid=${String(this.machine.pid())}`);
         // A queued build's wall time from joining the queue to its end; `took=` above stays build-only.
         if (ticket.waitedMs !== null) fields.push(`total=${String(ticket.waitedMs + now - ticket.startedMs)}`);

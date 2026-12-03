@@ -2,7 +2,9 @@ import { specTempDirs } from '@webpieces/tooling-testkit';
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { BuildTermination } from '@webpieces/rules-config';
+import {
+    BuildTermination, REASON_EXIT_CODE, REASON_NOT_STARTED, REASON_SIGNAL, REASON_SUCCESS, REASON_TASKS_FAILED,
+} from '@webpieces/rules-config';
 import {
     BuildGateLog,
     BuildLogHeartbeat,
@@ -152,7 +154,7 @@ describe('BuildGateLog capture', () => {
         const p = await log.pathFor(dir, BUILD_STAGE);
         build('pnpm build', feature.processes.exited(0, 'out-line\nerr-line\n'));
         const termination = await log.run(dir, 'pnpm build', p, '');
-        expect(termination).toEqual(new BuildTermination(0, null));
+        expect(termination).toEqual(new BuildTermination(0, null, REASON_SUCCESS));
         // ONE shell command, run in the repo, writing into the log — never a pipeline whose status lies.
         expect(feature.processes.shellCalls.map((c): string => `${c.cwd ?? ''}: ${c.args[0]}`)).toEqual([`${dir}: pnpm build`]);
         const body = fs.readFileSync(p, 'utf8');
@@ -171,7 +173,7 @@ describe('BuildGateLog capture', () => {
         const p = await log.pathFor(dir, BUILD_STAGE);
         build('pnpm build', feature.processes.exited(7, 'boom\n'));
         expect(await log.run(dir, 'pnpm build', p, '')).toEqual(
-            new BuildTermination(7, null),
+            new BuildTermination(7, null, REASON_EXIT_CODE),
         );
         expect(fs.readFileSync(p, 'utf8')).toContain('boom');
     });
@@ -182,7 +184,7 @@ describe('BuildGateLog capture', () => {
         const p = await log.pathFor(dir, BUILD_STAGE);
         // A command that never starts fails CLOSED to 1 — a build that never ran is never green.
         build('pnpm build', feature.processes.notStarted('spawn /bin/sh ENOENT'));
-        expect(await log.run(dir, 'pnpm build', p, '')).toEqual(new BuildTermination(1, null));
+        expect(await log.run(dir, 'pnpm build', p, '')).toEqual(new BuildTermination(1, null, REASON_NOT_STARTED));
         expect(fs.readFileSync(p, 'utf8')).toContain('The build command could not be started: spawn /bin/sh ENOENT');
     });
 
@@ -205,7 +207,7 @@ describe('BuildGateLog capture', () => {
         const p = await log.pathFor(dir, BUILD_STAGE);
         build('pnpm build # a trailing comment', feature.processes.exited(0, 'kept\n'));
         expect(await log.run(dir, 'pnpm build # a trailing comment', p, '')).toEqual(
-            new BuildTermination(0, null),
+            new BuildTermination(0, null, REASON_SUCCESS),
         );
         expect(fs.readFileSync(p, 'utf8')).toContain('kept');
         expect(feature.processes.shellCalls[0].args).toEqual(['pnpm build # a trailing comment']);
@@ -217,10 +219,20 @@ describe('BuildGateLog capture', () => {
         const p = await log.pathFor(dir, BUILD_STAGE);
         build('pnpm build', feature.processes.killed('SIGTERM'));
         const termination = await log.run(dir, 'pnpm build', p, '');
-        expect(termination).toEqual(new BuildTermination(null, 'SIGTERM'));
+        expect(termination).toEqual(new BuildTermination(null, 'SIGTERM', REASON_SIGNAL));
         expect(fs.readFileSync(p, 'utf8')).toContain(
-            'Build process termination: exit code null; signal SIGTERM.',
+            'Build process termination: exit code null; signal SIGTERM; reason signal.',
         );
+    });
+
+    // #1480: nx's own exit code for a red run is 130 whenever a dependent task went unrun — the log's
+    // `Failed tasks:` block is what says it was a failed check and not an interrupt.
+    it('classifies a non-zero exit whose log has nx\'s Failed tasks block as tasks-failed', async () => {
+        const dir = repo('dean/x');
+        const log = newLog();
+        const p = await log.pathFor(dir, BUILD_STAGE);
+        build('pnpm build', feature.processes.exited(130, ' NX   Running target ci failed\n\nFailed tasks:\n\n- a:ci\n'));
+        expect(await log.run(dir, 'pnpm build', p, '')).toEqual(new BuildTermination(130, null, REASON_TASKS_FAILED));
     });
 
     it('leaves no side files beside the log', async () => {
@@ -324,7 +336,7 @@ describe('BuildGateLog messages', () => {
         const msg = log.failureMessage(
             'pnpm nx affected --target=ci',
             p,
-            new BuildTermination(7, null),
+            new BuildTermination(7, null, REASON_EXIT_CODE),
         );
         expect(msg).toContain('Build Failed: pnpm nx affected --target=ci');
         expect(msg).toContain(`FullLog : ${p}`);
@@ -345,14 +357,14 @@ describe('BuildGateLog messages', () => {
         const log = newLog();
         const p = await log.pathFor(dir, BUILD_STAGE);
         fs.mkdirSync(p); // exists, but readFileSync cannot read a directory
-        const msg = log.failureMessage('pnpm build', p, new BuildTermination(1, null));
+        const msg = log.failureMessage('pnpm build', p, new BuildTermination(1, null, REASON_NOT_STARTED));
         expect(msg).toContain(`could not read ${p}`);
         expect(msg).toContain(`FullLog : ${p}`);
     });
 
     it('says so rather than showing an empty tail when there is no log to read', async () => {
         expect(
-            newLog().failureMessage('pnpm build', '/abs/nope.log', new BuildTermination(1, null)),
+            newLog().failureMessage('pnpm build', '/abs/nope.log', new BuildTermination(1, null, REASON_NOT_STARTED)),
         ).toContain('(no log file at /abs/nope.log)');
     });
 
@@ -361,7 +373,7 @@ describe('BuildGateLog messages', () => {
         const msg = newLog().failureMessage(
             'pnpm build',
             '/abs/b.log',
-            new BuildTermination(1, null),
+            new BuildTermination(1, null, REASON_NOT_STARTED),
         );
         expect(msg).not.toContain('Run THIS exact command to reproduce');
         expect(msg).toContain('Do NOT re-run the build to see them.');

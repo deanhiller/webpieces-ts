@@ -171,10 +171,16 @@ export {
     BUILD_START,
     BUILD_DONE_SUCCESS,
     BUILD_DONE_FAIL,
+    REASON_SUCCESS,
+    REASON_TASKS_FAILED,
+    REASON_SIGNAL,
+    REASON_NOT_STARTED,
+    REASON_EXIT_CODE,
     MAX_BUILDS_LOG_BYTES,
     BUILDS_LOG_GENERATIONS,
     MAX_ROW_BYTES,
 } from './builds-log';
+export type { TerminationReason } from './builds-log';
 // The machine-wide build QUEUE (#1474), beside the ledger it reads and for the same machine-scoped
 // reason. ON only while `experimental.maxConcurrentBuilds` is set in `~/.webpieces/config.json`
 // (`HomeConfig.buildQueue`); a machine that never opted in never touches any of these files.
