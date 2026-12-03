@@ -10,8 +10,8 @@ catalogs:
       specifier: 2.11.0
       version: 2.11.0
     '@webpieces/webpieces-tooling':
-      specifier: 0.4.1023
-      version: 0.4.1023
+      specifier: 0.4.1030
+      version: 0.4.1030
 
 importers:
 
@@ -128,7 +128,7 @@ importers:
         version: 8.48.0(eslint@9.39.1(jiti@1.21.7))(typescript@5.9.3)
       '@webpieces/webpieces-tooling':
         specifier: 'catalog:'
-        version: 0.4.1023(@nx/devkit@22.2.1(nx@22.0.2(@swc-node/register@1.9.1(@swc/core@1.15.30(@swc/helpers@0.5.17))(@swc/types@0.1.26)(typescript@5.9.3))(@swc/core@1.15.30(@swc/helpers@0.5.17))))(eslint@9.39.1(jiti@1.21.7))(typescript@5.9.3)
+        version: 0.4.1030(@nx/devkit@22.2.1(nx@22.0.2(@swc-node/register@1.9.1(@swc/core@1.15.30(@swc/helpers@0.5.17))(@swc/types@0.1.26)(typescript@5.9.3))(@swc/core@1.15.30(@swc/helpers@0.5.17))))(eslint@9.39.1(jiti@1.21.7))(typescript@5.9.3)
       eslint:
         specifier: 9.39.1
         version: 9.39.1(jiti@1.21.7)
@@ -3550,57 +3550,57 @@ packages:
   '@webassemblyjs/wast-printer@1.14.1':
     resolution: {integrity: sha512-kPSSXE6De1XOR820C90RIo2ogvZG+c3KiHzqUoO/F34Y2shGzesfqv7o57xrxovZJH/MetF5UjroJ/R/3isoiw==}
 
-  '@webpieces/agent-workflow-rules@0.4.1023':
-    resolution: {integrity: sha512-sY4/gpByHg2FVf1hhy2Ya2wLcbiT2Cx0PNe6z4J2ax1ylnXhhT6EPIiq+tvb2ITi6DdmaSHeIVSe3ttLGTpLVQ==}
+  '@webpieces/agent-workflow-rules@0.4.1030':
+    resolution: {integrity: sha512-ZrEwk+U3oZZIjTQLN2wJROOkMRgwQHQ4CwTri3/HoIGbTF4rqWo1ssDfaF7rUIoXEz/ZuxzLhs+xfFOC32oN3Q==}
     hasBin: true
 
-  '@webpieces/ai-hook-rules@0.4.1023':
-    resolution: {integrity: sha512-crHaf10VWbER3dcT3Imx4iyANg6EDRAwtAFMD+lZ5vSBK6cWcoHLTEAvbchB1AM0jeBkcS/XOL091FP35CquRw==}
+  '@webpieces/ai-hook-rules@0.4.1030':
+    resolution: {integrity: sha512-4pStazVfP4V0bzNARbEeWjarL4UYrxeqR4Q3/vaqxWSMBwPyGBeeA7mLX48W6EmiaWMXihfiOUsLNDQOfCJ1ag==}
     hasBin: true
 
-  '@webpieces/api-doc-model@0.4.1023':
-    resolution: {integrity: sha512-X21fvxo7KvXr+dZ2a4iARZAcPoNbAlHcbNQlkS7v/Yk9EtVC/NUzpdcE6q60N/d1bhWxdN8aDislcS7Yh0eRBQ==}
+  '@webpieces/api-doc-model@0.4.1030':
+    resolution: {integrity: sha512-1PcGTuc6QHhHw12WW9JHEtn6Y1Gnsiw1CngMbL1xSbTAi5c32hvmzTJLQNlc4ECGKe0DmQaiOm8eXfSXskgaxg==}
 
-  '@webpieces/code-rules@0.4.1023':
-    resolution: {integrity: sha512-qyx1sd5rB/rFBg7Zp6Kl64P/ilWtXD5MHF8WlkePtbfoL1lI9FP4E07OkQnMZxcs7EgT17OXwiCzXpP+Aoww4w==}
+  '@webpieces/code-rules@0.4.1030':
+    resolution: {integrity: sha512-2uzaIbi7TPqSc0SQcf5/qNJxY4sId8zyw9BfHuO0x1aTtyLj3RlXPPdGbCKSxHQjXwf8Ydd8KT7j1tQA1LUQ2A==}
     hasBin: true
 
-  '@webpieces/core-util@0.4.1023':
-    resolution: {integrity: sha512-A3YqaWciOhFO8vBvCDgLTtS0bKF3hguaBG+YRQsu/tMFbIHcK8vDpTdnxGYfHR5HAPZDRwo1ekmVNQzgNdHe4A==}
+  '@webpieces/core-util@0.4.1030':
+    resolution: {integrity: sha512-RYNQgjG5uaK5jgvaJpQ+eJB9P1sJZD1v4LyMxv4r2xbLASadAUpBQj8vx6wjBVs/XzYPI0WQ1gyWLaGq27jF5A==}
 
-  '@webpieces/eslint-rules@0.4.1023':
-    resolution: {integrity: sha512-CBqhkPQ7u53pz5DmUo/uq1MCsiOy4ony8YDiZA0G4ZXRrPm6FAlsciKokCLuPYXrHj9yE18dU1E/cImrjh9H1w==}
+  '@webpieces/eslint-rules@0.4.1030':
+    resolution: {integrity: sha512-wmpbsvR1Vm/cQIY4LVq6YweBvQmxaCAst62pd6OsKRv1eEI9NazA2BQtREsWQkxpgEufY/53WwxMgn53ZXW6+A==}
     peerDependencies:
       eslint: '>=8.0.0'
 
-  '@webpieces/hook-runtime@0.4.1023':
-    resolution: {integrity: sha512-7C5cosNvpvUn3Ki0eGJVcwj7Scri9hwK6wiuDzb/EFa4wK7ZEEWMycTzfamuOOPQcnkblqeJi2YlxCqd6lAb2A==}
+  '@webpieces/hook-runtime@0.4.1030':
+    resolution: {integrity: sha512-HIc2eI2Gippm3xDV6/LKf8ceYcxTFBODn30L7YMH7y+65ILX+3vquXMwtSGwX07Ow1YjfMH90msPMR2PoRUl8w==}
 
-  '@webpieces/nx-webpieces-rules@0.4.1023':
-    resolution: {integrity: sha512-kIRT4mK0DY8TECMMECn6JupHFXB7HVIyLsY601dFO3MnM3v9wG2Z1Rk2La5mtNVwUpR/L68UVmf8pqChxOsbyA==}
+  '@webpieces/nx-webpieces-rules@0.4.1030':
+    resolution: {integrity: sha512-mMQ3GFrEG2JP6THUd3zGhKHbCvUrV9UweQS0z4WPJqLjwhg67llsYhNbV3WL8lwXIB/g8QkaJt3xPsTtsqxLzw==}
     hasBin: true
     peerDependencies:
       '@nx/devkit': '>=18.0.0'
 
-  '@webpieces/pr-gate@0.4.1023':
-    resolution: {integrity: sha512-eC/tp16AUl5sUewiIk88F7odRtAMZRl0aNE1NJ6BaZZtH6imJIqiDtz+zmE0s3GNQxODNhXwwSUqk+FpwZ08Qg==}
+  '@webpieces/pr-gate@0.4.1030':
+    resolution: {integrity: sha512-Fnja5lUe/reKJGTbsSMTJeVeZ4T7MYd1bzceYwyUs5TGLJGA8ByG4SukzZgd9zhLU7GbecWVffYUe6AIKhUe+A==}
     hasBin: true
 
-  '@webpieces/repo-workflow-core@0.4.1023':
-    resolution: {integrity: sha512-agozhkHPTjO+WaLuM7WOpZMXBnb2/ZGCqgPqCwsYMEm5g6SPwM/TAyjYxQ+n2PZ/xkZt197Zmp/UyFKz/B9UjQ==}
+  '@webpieces/repo-workflow-core@0.4.1030':
+    resolution: {integrity: sha512-QEgYK3vxTdi88qQ24Y6rdMMRKGY0aZbp82iykssEBf6CFPOahswLpZw7SOxsaW39/Y+Usf+NuUxwAAuatvE4jw==}
 
-  '@webpieces/rules-config@0.4.1023':
-    resolution: {integrity: sha512-ipuyos95Dikc4diOo4cfvTpcyIl17nBhFc995JyZucQRLBLoCP720HLO5LCEItPtaDKkOh1ZR7DLtCPX+0+6kA==}
+  '@webpieces/rules-config@0.4.1030':
+    resolution: {integrity: sha512-A0D4qYH+xpdbk/k4nJAiDK+1ETczxwsr8SkAKinNQ6xHnDBzIaBAOTqAyDw50oe+vVrqJE4iD8cNuzddT5EQww==}
     hasBin: true
 
-  '@webpieces/rules-sdk@0.4.1023':
-    resolution: {integrity: sha512-k8XMrL7RHaFVat2v6VQlf+pSWpn6JrB52BWM0tCzG9WWbzsHvwH3b26sWylKHDhqmSyUrgaBpkFA5E7Dhl2sSQ==}
+  '@webpieces/rules-sdk@0.4.1030':
+    resolution: {integrity: sha512-V6TbD4KMGDmwKEANMrvEoNJWVRqY3DvDT5kiNKWxeS/bIjTeltfRPDOv/L3FBpJpVgDpDgtG3Hqxn3U5iJ5xCQ==}
 
-  '@webpieces/tooling-common@0.4.1023':
-    resolution: {integrity: sha512-FOa/BFo0rclhsxTY88xS2SODHT3KXP3PvNXupIREdhS7aCuEFW7lL5QxopODvTlph5hHeyb+t1uGlLSm90o/uw==}
+  '@webpieces/tooling-common@0.4.1030':
+    resolution: {integrity: sha512-5vBF/5rGGY6oNJxmiyD+4Qxn0sF3a76iZ0dZwJ6Hxdh5i+UCi2iVVRnSYfbkhw5dk7umv1+V+DT9dk4Y2Tuycg==}
 
-  '@webpieces/webpieces-tooling@0.4.1023':
-    resolution: {integrity: sha512-fi3cNTK50Wfhx+OaLmNej31nFWhvvJ4L+MHvfsmNLKFXalwq/2MW0jgJeiOcrjb38TMyAJoBr4JR6IVWpgZ2ag==}
+  '@webpieces/webpieces-tooling@0.4.1030':
+    resolution: {integrity: sha512-qKJGKYa7t5cp/AwcYZmJOYrr7r+bYLJORBcsdn45G8dRPgYveZzf+tVazH8ALC3LdjA6wpWPdEiO/ZiXe5C/mQ==}
 
   '@xtuc/ieee754@1.2.0':
     resolution: {integrity: sha512-DX8nKgqcGwsc0eJSqYt5lwP4DH5FlHnmuWWBRy7X0NcaGR0ZtuyeESgMwTYVEtxmsNGY+qit4QYT/MIYTOTPeA==}
@@ -11207,68 +11207,68 @@ snapshots:
       '@webassemblyjs/ast': 1.14.1
       '@xtuc/long': 4.2.2
 
-  '@webpieces/agent-workflow-rules@0.4.1023':
+  '@webpieces/agent-workflow-rules@0.4.1030':
     dependencies:
-      '@webpieces/hook-runtime': 0.4.1023
-      '@webpieces/repo-workflow-core': 0.4.1023
-      '@webpieces/rules-config': 0.4.1023
-      '@webpieces/rules-sdk': 0.4.1023
-      '@webpieces/tooling-common': 0.4.1023
+      '@webpieces/hook-runtime': 0.4.1030
+      '@webpieces/repo-workflow-core': 0.4.1030
+      '@webpieces/rules-config': 0.4.1030
+      '@webpieces/rules-sdk': 0.4.1030
+      '@webpieces/tooling-common': 0.4.1030
       inversify: 7.10.4(reflect-metadata@0.2.2)
       reflect-metadata: 0.2.2
       tslib: 2.8.1
 
-  '@webpieces/ai-hook-rules@0.4.1023':
+  '@webpieces/ai-hook-rules@0.4.1030':
     dependencies:
-      '@webpieces/hook-runtime': 0.4.1023
-      '@webpieces/rules-config': 0.4.1023
-      '@webpieces/rules-sdk': 0.4.1023
-      '@webpieces/tooling-common': 0.4.1023
+      '@webpieces/hook-runtime': 0.4.1030
+      '@webpieces/rules-config': 0.4.1030
+      '@webpieces/rules-sdk': 0.4.1030
+      '@webpieces/tooling-common': 0.4.1030
       inversify: 7.10.4(reflect-metadata@0.2.2)
       reflect-metadata: 0.2.2
 
-  '@webpieces/api-doc-model@0.4.1023':
+  '@webpieces/api-doc-model@0.4.1030':
     dependencies:
-      '@webpieces/core-util': 0.4.1023
+      '@webpieces/core-util': 0.4.1030
       minimatch: 10.0.1
       typescript: 5.9.3
 
-  '@webpieces/code-rules@0.4.1023':
+  '@webpieces/code-rules@0.4.1030':
     dependencies:
       '@inversifyjs/binding-decorators': 1.1.5(inversify@7.10.4(reflect-metadata@0.2.2))(reflect-metadata@0.2.2)
-      '@webpieces/repo-workflow-core': 0.4.1023
-      '@webpieces/rules-config': 0.4.1023
-      '@webpieces/rules-sdk': 0.4.1023
-      '@webpieces/tooling-common': 0.4.1023
+      '@webpieces/repo-workflow-core': 0.4.1030
+      '@webpieces/rules-config': 0.4.1030
+      '@webpieces/rules-sdk': 0.4.1030
+      '@webpieces/tooling-common': 0.4.1030
       inversify: 7.10.4(reflect-metadata@0.2.2)
       reflect-metadata: 0.2.2
 
-  '@webpieces/core-util@0.4.1023': {}
+  '@webpieces/core-util@0.4.1030': {}
 
-  '@webpieces/eslint-rules@0.4.1023(eslint@9.39.1(jiti@1.21.7))':
+  '@webpieces/eslint-rules@0.4.1030(eslint@9.39.1(jiti@1.21.7))':
     dependencies:
-      '@webpieces/rules-config': 0.4.1023
-      '@webpieces/rules-sdk': 0.4.1023
-      '@webpieces/tooling-common': 0.4.1023
+      '@webpieces/rules-config': 0.4.1030
+      '@webpieces/rules-sdk': 0.4.1030
+      '@webpieces/tooling-common': 0.4.1030
       eslint: 9.39.1(jiti@1.21.7)
 
-  '@webpieces/hook-runtime@0.4.1023':
+  '@webpieces/hook-runtime@0.4.1030':
     dependencies:
-      '@webpieces/rules-config': 0.4.1023
-      '@webpieces/rules-sdk': 0.4.1023
-      '@webpieces/tooling-common': 0.4.1023
+      '@webpieces/rules-config': 0.4.1030
+      '@webpieces/rules-sdk': 0.4.1030
+      '@webpieces/tooling-common': 0.4.1030
       inversify: 7.10.4(reflect-metadata@0.2.2)
       reflect-metadata: 0.2.2
       tslib: 2.8.1
 
-  '@webpieces/nx-webpieces-rules@0.4.1023(@nx/devkit@22.2.1(nx@22.0.2(@swc-node/register@1.9.1(@swc/core@1.15.30(@swc/helpers@0.5.17))(@swc/types@0.1.26)(typescript@5.9.3))(@swc/core@1.15.30(@swc/helpers@0.5.17))))(eslint@9.39.1(jiti@1.21.7))(typescript@5.9.3)':
+  '@webpieces/nx-webpieces-rules@0.4.1030(@nx/devkit@22.2.1(nx@22.0.2(@swc-node/register@1.9.1(@swc/core@1.15.30(@swc/helpers@0.5.17))(@swc/types@0.1.26)(typescript@5.9.3))(@swc/core@1.15.30(@swc/helpers@0.5.17))))(eslint@9.39.1(jiti@1.21.7))(typescript@5.9.3)':
     dependencies:
       '@nx/devkit': 22.2.1(nx@22.0.2(@swc-node/register@1.9.1(@swc/core@1.15.30(@swc/helpers@0.5.17))(@swc/types@0.1.26)(typescript@5.9.3))(@swc/core@1.15.30(@swc/helpers@0.5.17)))
-      '@webpieces/api-doc-model': 0.4.1023
-      '@webpieces/core-util': 0.4.1023
-      '@webpieces/eslint-rules': 0.4.1023(eslint@9.39.1(jiti@1.21.7))
-      '@webpieces/rules-config': 0.4.1023
-      '@webpieces/rules-sdk': 0.4.1023
+      '@webpieces/api-doc-model': 0.4.1030
+      '@webpieces/core-util': 0.4.1030
+      '@webpieces/eslint-rules': 0.4.1030(eslint@9.39.1(jiti@1.21.7))
+      '@webpieces/rules-config': 0.4.1030
+      '@webpieces/rules-sdk': 0.4.1030
       madge: 8.0.0(typescript@5.9.3)
       minimatch: 10.0.1
       yaml: 2.8.2
@@ -11277,57 +11277,57 @@ snapshots:
       - supports-color
       - typescript
 
-  '@webpieces/pr-gate@0.4.1023':
+  '@webpieces/pr-gate@0.4.1030':
     dependencies:
       '@inversifyjs/binding-decorators': 1.1.5(inversify@7.10.4(reflect-metadata@0.2.2))(reflect-metadata@0.2.2)
-      '@webpieces/hook-runtime': 0.4.1023
-      '@webpieces/repo-workflow-core': 0.4.1023
-      '@webpieces/rules-config': 0.4.1023
-      '@webpieces/tooling-common': 0.4.1023
+      '@webpieces/hook-runtime': 0.4.1030
+      '@webpieces/repo-workflow-core': 0.4.1030
+      '@webpieces/rules-config': 0.4.1030
+      '@webpieces/tooling-common': 0.4.1030
       inversify: 7.10.4(reflect-metadata@0.2.2)
       reflect-metadata: 0.2.2
 
-  '@webpieces/repo-workflow-core@0.4.1023':
+  '@webpieces/repo-workflow-core@0.4.1030':
     dependencies:
-      '@webpieces/tooling-common': 0.4.1023
+      '@webpieces/tooling-common': 0.4.1030
       inversify: 7.10.4(reflect-metadata@0.2.2)
       reflect-metadata: 0.2.2
       tslib: 2.8.1
 
-  '@webpieces/rules-config@0.4.1023':
+  '@webpieces/rules-config@0.4.1030':
     dependencies:
       '@inversifyjs/binding-decorators': 1.1.5(inversify@7.10.4(reflect-metadata@0.2.2))(reflect-metadata@0.2.2)
-      '@webpieces/repo-workflow-core': 0.4.1023
-      '@webpieces/rules-sdk': 0.4.1023
-      '@webpieces/tooling-common': 0.4.1023
+      '@webpieces/repo-workflow-core': 0.4.1030
+      '@webpieces/rules-sdk': 0.4.1030
+      '@webpieces/tooling-common': 0.4.1030
       inversify: 7.10.4(reflect-metadata@0.2.2)
       minimatch: 10.0.1
       reflect-metadata: 0.2.2
 
-  '@webpieces/rules-sdk@0.4.1023':
+  '@webpieces/rules-sdk@0.4.1030':
     dependencies:
       tslib: 2.8.1
 
-  '@webpieces/tooling-common@0.4.1023':
+  '@webpieces/tooling-common@0.4.1030':
     dependencies:
       inversify: 7.10.4(reflect-metadata@0.2.2)
       reflect-metadata: 0.2.2
       tslib: 2.8.1
       typescript: 5.9.3
 
-  '@webpieces/webpieces-tooling@0.4.1023(@nx/devkit@22.2.1(nx@22.0.2(@swc-node/register@1.9.1(@swc/core@1.15.30(@swc/helpers@0.5.17))(@swc/types@0.1.26)(typescript@5.9.3))(@swc/core@1.15.30(@swc/helpers@0.5.17))))(eslint@9.39.1(jiti@1.21.7))(typescript@5.9.3)':
+  '@webpieces/webpieces-tooling@0.4.1030(@nx/devkit@22.2.1(nx@22.0.2(@swc-node/register@1.9.1(@swc/core@1.15.30(@swc/helpers@0.5.17))(@swc/types@0.1.26)(typescript@5.9.3))(@swc/core@1.15.30(@swc/helpers@0.5.17))))(eslint@9.39.1(jiti@1.21.7))(typescript@5.9.3)':
     dependencies:
-      '@webpieces/agent-workflow-rules': 0.4.1023
-      '@webpieces/ai-hook-rules': 0.4.1023
-      '@webpieces/code-rules': 0.4.1023
-      '@webpieces/eslint-rules': 0.4.1023(eslint@9.39.1(jiti@1.21.7))
-      '@webpieces/hook-runtime': 0.4.1023
-      '@webpieces/nx-webpieces-rules': 0.4.1023(@nx/devkit@22.2.1(nx@22.0.2(@swc-node/register@1.9.1(@swc/core@1.15.30(@swc/helpers@0.5.17))(@swc/types@0.1.26)(typescript@5.9.3))(@swc/core@1.15.30(@swc/helpers@0.5.17))))(eslint@9.39.1(jiti@1.21.7))(typescript@5.9.3)
-      '@webpieces/pr-gate': 0.4.1023
-      '@webpieces/repo-workflow-core': 0.4.1023
-      '@webpieces/rules-config': 0.4.1023
-      '@webpieces/rules-sdk': 0.4.1023
-      '@webpieces/tooling-common': 0.4.1023
+      '@webpieces/agent-workflow-rules': 0.4.1030
+      '@webpieces/ai-hook-rules': 0.4.1030
+      '@webpieces/code-rules': 0.4.1030
+      '@webpieces/eslint-rules': 0.4.1030(eslint@9.39.1(jiti@1.21.7))
+      '@webpieces/hook-runtime': 0.4.1030
+      '@webpieces/nx-webpieces-rules': 0.4.1030(@nx/devkit@22.2.1(nx@22.0.2(@swc-node/register@1.9.1(@swc/core@1.15.30(@swc/helpers@0.5.17))(@swc/types@0.1.26)(typescript@5.9.3))(@swc/core@1.15.30(@swc/helpers@0.5.17))))(eslint@9.39.1(jiti@1.21.7))(typescript@5.9.3)
+      '@webpieces/pr-gate': 0.4.1030
+      '@webpieces/repo-workflow-core': 0.4.1030
+      '@webpieces/rules-config': 0.4.1030
+      '@webpieces/rules-sdk': 0.4.1030
+      '@webpieces/tooling-common': 0.4.1030
     transitivePeerDependencies:
       - '@nx/devkit'
       - eslint
