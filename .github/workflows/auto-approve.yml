@@ -1,7 +1,9 @@
 name: Auto Approve and Merge
 
 on:
-    pull_request_target:
+    # pull_request, NOT pull_request_target: GitHub blocks pull_request_target on public
+    # repos by default (#1484). See .github/workflows/README.md.
+    pull_request:
         types: [opened, reopened, synchronize, ready_for_review]
 
 permissions:
