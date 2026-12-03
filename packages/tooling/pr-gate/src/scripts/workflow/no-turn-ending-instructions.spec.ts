@@ -125,7 +125,7 @@ const emitted = (): Map<string, string> => {
     // Issue #1495: what a build WAITING for the build daemon prints, what a PRE-EMPTED one prints, the daemon's
     // full view (`wp-build-queue` and the status file), and its desktop alert.
     let said = '';
-    const lease = new DaemonLease(new DaemonBuildRequest('w1', '/repo', '/repo', 'build', false, ''), 0,
+    const lease = new DaemonLease(new DaemonBuildRequest('w1', '/repo', '/repo', 'build', false, '', 'build'), 0,
         (text: string): void => {
             said += text;
         });
@@ -137,11 +137,11 @@ const emitted = (): Map<string, string> => {
     rendered.set('build-daemon: pre-empted', said);
     const view = new BuildDaemonView();
     const entry = (id: string, running: boolean): DaemonEntry => new DaemonEntry(new AcquireMessage(
-        id, '/repo', 'gh 1495', 1, 'build', 'primary', 'dean/a', false, 0, running, running ? 1_000 : 0, 0),
+        id, '/repo', 'gh 1495', 1, 'build', 'primary', 'dean/a', false, 0, running, running ? 1_000 : 0, 0, 'build', 1, true),
     null as unknown as DaemonConnection);
     const snapshot = new DaemonSnapshot(60_000, '0.4.1030', 42,
         new MemorySampleDto(65_536, 14_336, 0, 0, MEMORY_PRESSURE_WARN), BAND_HOLD,
-        new DaemonLimits(20, 57_344, 46_080), [entry('r1', true)], [entry('w1', false)],
+        new DaemonLimits(20, 57_344, 46_080, 1), [entry('r1', true)], [entry('w1', false)],
         'used memory 50.0 GB is between the 45.0 GB low mark and the 56.0 GB high mark — holding', ['Google Chrome 9.1 GB']);
     rendered.set('build-daemon: full view', view.render(snapshot));
     rendered.set('build-daemon: desktop alert', view.alertText(snapshot, 'Builds are waiting for memory'));

@@ -1,10 +1,11 @@
 import {
     loadAndValidate, CliExitError, DEFAULT_BUILD_COMMAND, BuildsLog, BuildTermination, BuildTicket,
-    HOTFIX_BUILD_COMMAND, QueuedPlacement, REASON_NOT_STARTED, REASON_PREEMPTED,
+    HOTFIX_BUILD_COMMAND, QueuedPlacement, REASON_NOT_STARTED, REASON_PREEMPTED, WorkSize,
 } from '@webpieces/rules-config';
 import { BranchIdentity } from '@webpieces/repo-workflow-core';
 import { injectable, bindingScopeValues } from 'inversify';
 import { BuildDaemonClient, DaemonBuildRequest, DaemonLease } from '../buildd/build-daemon-client';
+import { WORK_KIND_BUILD, WorkPricing } from '../buildd/build-daemon-protocol';
 import { BuildGateLog } from './build-gate-log';
 import { BuildProcessName } from './build-process-name';
 import { StageOutputLog } from './stage-output-log';
@@ -178,9 +179,10 @@ export class BuildAffected {
         repoRoot: string, buildCommand: string, logPath: string, stream: boolean, opts: BuildGateOptions,
         say: (text: string) => void,
     ): Promise<BuildTermination> {
-        let ticket = this.buildsLog.reserve(opts.stage, repoRoot, opts.ticket.label);
+        const size = new WorkSize(WORK_KIND_BUILD, new WorkPricing().weightOf(WORK_KIND_BUILD));
+        let ticket = this.buildsLog.reserve(opts.stage, repoRoot, opts.ticket.label, size);
         const request = new DaemonBuildRequest(ticket.id, repoRoot, ticket.repo, opts.stage,
-            opts.queuePlace === QUEUE_PLACE_HOTFIX_FIRST, opts.ticket.label);
+            opts.queuePlace === QUEUE_PLACE_HOTFIX_FIRST, opts.ticket.label, WORK_KIND_BUILD);
         let lease: DaemonLease | null = null;
         let termination = new BuildTermination(1, null, REASON_NOT_STARTED);
         // webpieces-disable no-unmanaged-exceptions -- chokepoint: the slot is given back to the daemon and the DONE
@@ -201,7 +203,7 @@ export class BuildAffected {
                     repoRoot, buildCommand, logPath, stream, opts.ticket, preamble, controller.signal);
                 if (!lease.takePreempted()) return termination;
                 this.buildsLog.finish(ticket, new BuildTermination(termination.code, termination.signal, REASON_PREEMPTED));
-                ticket = this.buildsLog.reserve(opts.stage, repoRoot, opts.ticket.label);
+                ticket = this.buildsLog.reserve(opts.stage, repoRoot, opts.ticket.label, size);
                 termination = new BuildTermination(1, null, REASON_NOT_STARTED);
             }
         } finally {

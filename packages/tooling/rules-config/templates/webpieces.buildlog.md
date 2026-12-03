@@ -165,13 +165,14 @@ read once every 10 seconds, against two marks:
 |---|---|
 | below the LOW mark (45 GB on a 64 GB machine) | admits waiting builds, no pacing, up to `maxConcurrentBuilds` (20) at once |
 | between the marks | HOLDS: admits nothing, stops nothing |
-| above the HIGH mark (56 GB on a 64 GB machine) | PRE-EMPTS the most recently started build — at most one every 20 seconds, never the last one running, never one already pre-empted 3 times, and never when stopping it would not bring used memory under the high mark (the memory is then held by something else: it holds and raises the alert below) |
+| above the HIGH mark (56 GB on a 64 GB machine) | PRE-EMPTS the most recently started BUILD (never a deploy or terraform run) — at most one every 20 seconds, never the last one running, never one already pre-empted 3 times, and never when stopping it would not bring used memory under the high mark (the memory is then held by something else: it holds and raises the alert below) |
 
 - **A pre-empted build is stopped, and re-runs by itself** — first in line, once used memory plus the size
   it was observed at stays under the low mark. Its stopped attempt is a `DONE-FAIL reason=preempted` row,
   and nx's cache makes the re-run cheap.
-- **The waiting line** is: pre-empted builds, then hotfixes (`wp-upsert-hotfix-pr`), then `priorityRepos`,
-  then everyone else — first-come first-served within each. Priority only reorders the line; it never
+- **The waiting line** is: anything reordered by hand (`wp-build-queue --first` / `--priority`), then
+  pre-empted builds, then hotfixes (`wp-upsert-hotfix-pr`), then by `kindPriority` (deploy and terraform
+  before builds), then `priorityRepos` within a kind, then everyone else — first-come first-served within each. Priority only reorders the line; it never
   pre-empts anything and never bypasses the memory band.
 - **With nothing running, one build is admitted anywhere below the high mark**, so a machine that is just
   busy with other programs still makes progress.
@@ -203,10 +204,16 @@ daemon itself needs no release: a dead client's connection closes, and that free
 **Settings** — all optional, top-level in `~/.webpieces/config.json`, read live on every decision:
 
 ```json
-{ "maxConcurrentBuilds": 20, "buildMemoryHighMarkGb": 56, "buildMemoryLowMarkGb": 45, "priorityRepos": ["monorepo-nx1"] }
+{ "maxConcurrentBuilds": 20, "buildMemoryHighMarkGb": 56, "buildMemoryLowMarkGb": 45, "priorityRepos": ["monorepo-nx1"],
+  "maxWaitingBuilds": 1, "kindPriority": ["deploy", "terraform", "build"] }
 ```
 
-`maxConcurrentBuilds` defaults to 20. The marks default to 56/64 and 45/64 of this machine's RAM.
+`maxConcurrentBuilds` defaults to 20 slots; a deploy occupies 2. `maxWaitingBuilds` defaults to 1: while
+that many builds wait, a NEW build is refused at once instead of queued — it did not run; finish other work
+first, or run the same command again later. Deploy and terraform work is never refused and never pre-empted.
+`kindPriority` orders the waiting line by kind (default: deploy, terraform, then builds). One waiting entry can
+be reordered by hand: `pnpm wp-build-queue --first <id>`, or `--priority <id>:<n>` (lower starts sooner); the
+status view shows each entry's `priority=`. The marks default to 56/64 and 45/64 of this machine's RAM.
 `priorityRepos` lists repo directory names or absolute paths, matched against the MAIN repo root, so every
 worktree of a priority repo is priority too. Older @webpieces releases sharing this file ignore keys they do
 not know, with a notice.

@@ -140,6 +140,10 @@ export {
     HOME_KEY_BUILD_MEMORY_HIGH_MARK_GB,
     HOME_KEY_BUILD_MEMORY_LOW_MARK_GB,
     HOME_KEY_PRIORITY_REPOS,
+    HOME_KEY_MAX_WAITING_BUILDS,
+    DEFAULT_MAX_WAITING_BUILDS,
+    HOME_KEY_KIND_PRIORITY,
+    DEFAULT_KIND_PRIORITY,
     DEFAULT_HIGH_MARK_FRACTION,
     DEFAULT_LOW_MARK_FRACTION,
     DEFAULT_MAX_CONCURRENT_BUILDS,
@@ -187,7 +191,7 @@ export {
     RELEASE_LIVE,
     RELEASE_NOT_WRITTEN,
 } from './builds-log';
-export { BuildTicket } from './build-ticket';
+export { BuildTicket, WorkSize } from './build-ticket';
 export type { TerminationReason } from './builds-log';
 export type { ReleaseKind } from './builds-log';
 // The orphan-directory sweep: the corpse an `nx g move` leaves on every clone, which git cannot remove

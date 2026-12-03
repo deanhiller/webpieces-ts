@@ -2,8 +2,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { injectable } from 'inversify';
 import {
-    BuildMemoryDto, BuildsLog, DEFAULT_HIGH_MARK_FRACTION, DEFAULT_MAX_CONCURRENT_BUILDS, DEFAULT_LOW_MARK_FRACTION, HOME_CONFIG_DIR,
-    HomeConfig, HomeConfigService, MemoryReading,
+    BuildMemoryDto, BuildsLog, DEFAULT_HIGH_MARK_FRACTION, DEFAULT_MAX_CONCURRENT_BUILDS, DEFAULT_LOW_MARK_FRACTION,
+    DEFAULT_MAX_WAITING_BUILDS, DEFAULT_KIND_PRIORITY, HOME_CONFIG_DIR, HOME_KEY_MAX_WAITING_BUILDS, HomeConfig, HomeConfigService, MemoryReading,
 } from '@webpieces/rules-config';
 import {
     AtomicFile, MachineApi, MemoryProbeApi, MemorySampleDto, ProcessRowDto, ScheduledTaskDto, TaskDto, TimerApi,
@@ -17,8 +17,8 @@ import {
 } from './build-daemon-policy';
 import {
     AcquireMessage, AdmitMessage, BUILD_QUEUE_STATUS_FILE, BUILDD_LOG_FILE, BUILDD_PROTOCOL, BUILDD_SOCKET_FILE,
-    DaemonMessage, HelloMessage, PreemptMessage, ReleaseMessage, ReleaseVersion, StatusMessage, TakeoverMessage,
-    UpgradeAdvice, WaitMessage,
+    DaemonMessage, HelloMessage, PreemptMessage, PrioritizeMessage, RejectMessage, ReleaseMessage, ReleaseVersion, StatusMessage,
+    TakeoverMessage, UpgradeAdvice, WaitMessage, WORK_KIND_BUILD,
 } from './build-daemon-protocol';
 import { BuildDaemonView, DaemonSnapshot } from './build-daemon-view';
 
@@ -44,6 +44,9 @@ const MB_PER_GB = 1024;
  *     re-announces "running since T" or "waiting since T", so a crash or an upgrade loses nothing.
  *   • ONE SAMPLER: every `DAEMON_TICK_MS`, one memory reading and one process table — every running build's
  *     tree memory from it — and ONE `MEM` row in `~/.webpieces/builds.log` while anything runs or waits.
+ *   • SLOTS AND KINDS (#1504): `max` counts slots — a deploy occupies 2. Only a BUILD is ever pre-empted, and
+ *     only a build is ever refused: past `maxWaitingBuilds` waiting, a new build gets `reject` instead of a
+ *     place in line. Deploy and terraform work (the public `BuildDaemonQueue`) only ever queues.
  *   • THE POLICY is `BuildDaemonPolicy`'s used-memory band. The status view and the desktop alert render
  *     through `BuildDaemonView`.
  *   • IDLE EXIT after `DAEMON_IDLE_EXIT_MS` with nothing running or waiting.
@@ -184,6 +187,8 @@ export class BuildDaemon {
             this.reconcile();
         } else if (m instanceof StatusMessage) {
             connection.send(new StatusMessage(this.view.render(this.snapshot())));
+        } else if (m instanceof PrioritizeMessage) {
+            connection.send(this.prioritize(m));
         } else if (m instanceof TakeoverMessage) {
             const accepted = this.versions.isNewer(m.version, this.version);
             connection.send(new TakeoverMessage(this.version, accepted));
@@ -194,6 +199,12 @@ export class BuildDaemon {
     private acquire(connection: DaemonConnection, m: AcquireMessage): void {
         const entry = new DaemonEntry(m, connection);
         const known = this.entries.get(m.id);
+        const refusal = known === undefined ? this.backlogRefusal(entry) : '';
+        if (refusal !== '') {
+            connection.send(new RejectMessage(m.id, refusal));
+            this.log(`reject ${m.id} ${m.repo} stage=${m.stage}: ${refusal}`);
+            return;
+        }
         if (known !== undefined) {
             entry.lastMb = known.lastMb;
             entry.peakMb = known.peakMb;
@@ -201,9 +212,47 @@ export class BuildDaemon {
         }
         this.entries.set(m.id, entry);
         this.lastBusyMs = this.timer.now();
-        this.log(`acquire ${m.id} ${m.repo} stage=${m.stage}${m.running ? ' (re-announced, running)' : ''}`);
+        this.log(`acquire ${m.id} ${m.repo} stage=${m.stage} kind=${entry.kind} weight=${String(entry.weight)}` +
+            `${m.running ? ' (re-announced, running)' : ''}`);
         if (entry.running()) connection.send(new AdmitMessage(m.id));
         this.reconcile();
+    }
+
+    // Why a FIRST join is refused (#1504), or ''. Only a build from a client that understands `reject` — never a
+    // deploy or terraform run, never a re-announce, never an older client — and only once `maxWaitingBuilds`
+    // BUILDS already wait (a waiting deploy never counts). With the default of 1: deny builds outright while
+    // any build is queued (Dean, #1504).
+    private backlogRefusal(entry: DaemonEntry): string {
+        const m = entry.announced;
+        if (!m.rejectable || m.running || entry.kind !== WORK_KIND_BUILD) return '';
+        const limit = this.limits().maxWaiting;
+        const waiting = this.waiting().filter((e: DaemonEntry): boolean => e.kind === WORK_KIND_BUILD).length;
+        if (waiting < limit) return '';
+        return `${String(waiting)} build(s) already waiting for this machine's build daemon, and ` +
+            `\`${HOME_KEY_MAX_WAITING_BUILDS}\` (~/.webpieces/config.json, default ${String(DEFAULT_MAX_WAITING_BUILDS)}) ` +
+            `is ${String(limit)}, so this build was refused instead of queued. Finish other work first, or run the ` +
+            'same command again later; checking `pnpm wp-build-queue` every few seconds only wastes tokens';
+    }
+
+    // (#1504) Reorder ONE waiting entry by hand. Running work is never touched — order only decides who starts next.
+    private prioritize(m: PrioritizeMessage): PrioritizeMessage {
+        const matches = [...this.entries.values()].filter((e: DaemonEntry): boolean => m.id !== '' && e.id.startsWith(m.id));
+        if (matches.length === 0) return new PrioritizeMessage(m.id, 0, m.first, `no build or deploy with id ${m.id} is in line`);
+        if (matches.length > 1) {
+            return new PrioritizeMessage(m.id, 0, m.first,
+                `${m.id} matches ${String(matches.length)} entries (${matches.map((e: DaemonEntry): string => e.id).join(', ')})`);
+        }
+        const entry = matches[0];
+        if (entry.running()) {
+            return new PrioritizeMessage(entry.id, 0, m.first, `${entry.id} is already running — priority only ` +
+                'orders the WAITING line, and nothing running is ever stopped for it');
+        }
+        const others = this.waiting().filter((e: DaemonEntry): boolean => e !== entry);
+        const front = Math.min(entry.effectivePriority, ...others.map((e: DaemonEntry): number => e.effectivePriority)) - 1;
+        entry.manualPriority = m.first ? front : Math.trunc(m.priority);
+        this.log(`prioritize ${entry.id} → ${String(entry.manualPriority)}${m.first ? ' (first)' : ''}`);
+        this.reconcile();
+        return new PrioritizeMessage(entry.id, entry.effectivePriority, m.first, '');
     }
 
     // A client's connection closed: its process is gone (or restarting), so is its build's claim.
@@ -223,7 +272,7 @@ export class BuildDaemon {
     private reconcile(): void {
         if (this.stopping) return;
         const limits = this.limits();
-        const decision = this.policy.admit(this.usedMb(), limits, this.running().length, this.waiting());
+        const decision = this.policy.admit(this.usedMb(), limits, this.runningSlots(), this.waiting());
         for (const entry of decision.admit) {
             entry.admitted = true;
             entry.startedMs = this.timer.now();
@@ -356,27 +405,42 @@ export class BuildDaemon {
         const low = config?.buildMemoryLowMarkGb ?? null;
         const highMb = high === null ? Math.round(totalMb * DEFAULT_HIGH_MARK_FRACTION) : Math.round(high * MB_PER_GB);
         const lowMb = low === null ? Math.round(totalMb * DEFAULT_LOW_MARK_FRACTION) : Math.round(low * MB_PER_GB);
-        return new DaemonLimits(config?.maxConcurrentBuilds ?? DEFAULT_MAX_CONCURRENT_BUILDS, highMb, Math.min(lowMb, highMb));
+        return new DaemonLimits(config?.maxConcurrentBuilds ?? DEFAULT_MAX_CONCURRENT_BUILDS, highMb, Math.min(lowMb, highMb),
+            config?.maxWaitingBuilds ?? DEFAULT_MAX_WAITING_BUILDS);
+    }
+
+    // The slots everything running occupies (#1504) — a deploy counts 2.
+    private runningSlots(): number {
+        return this.running().reduce((sum: number, e: DaemonEntry): number => sum + e.weight, 0);
     }
 
     private running(): DaemonEntry[] {
         return [...this.entries.values()].filter((e: DaemonEntry): boolean => e.running());
     }
 
-    // Pre-empted builds first (requeued at the FRONT), then hotfixes, then `priorityRepos`, then everyone else
-    // — each lane in arrival order (#1495). Priority only ORDERS the line; the band still decides admission.
+    // The waiting line, lowest `effectivePriority` first, FIFO among equals (#1495, #1504). Precedence, highest
+    // first: a priority set by hand, pre-empted builds (requeued at the FRONT), hotfixes, `kindPriority`, then
+    // `priorityRepos` within a kind. Priority only ORDERS the line; the band still decides admission.
     private waiting(): DaemonEntry[] {
         const priority = this.lastConfig?.priorityRepos ?? [];
-        for (const e of this.entries.values()) e.priority = this.isPriority(e.announced.repo, priority);
-        const rank = (e: DaemonEntry): number => {
-            if (e.preemptions > 0) return 0;
-            if (e.announced.hotfix) return 1;
-            return e.priority ? 2 : 3;
-        };
+        const kinds = this.lastConfig?.kindPriority ?? DEFAULT_KIND_PRIORITY;
+        for (const e of this.entries.values()) {
+            e.priority = this.isPriority(e.announced.repo, priority);
+            e.effectivePriority = e.manualPriority ?? this.lanePriority(e, kinds);
+        }
         return [...this.entries.values()]
             .filter((e: DaemonEntry): boolean => !e.running())
             .sort((a: DaemonEntry, b: DaemonEntry): number =>
-                rank(a) - rank(b) || a.announced.enqueuedMs - b.announced.enqueuedMs);
+                a.effectivePriority - b.effectivePriority || a.announced.enqueuedMs - b.announced.enqueuedMs);
+    }
+
+    // 1 pre-empted, 2 hotfix, then 10 per `kindPriority` place (an unlisted kind after every listed one), and +5
+    // within a kind for a repo NOT in `priorityRepos`: with the default, deploy 10/15, terraform 20/25, build 30/35.
+    private lanePriority(e: DaemonEntry, kinds: readonly string[]): number {
+        if (e.preemptions > 0) return 1;
+        if (e.announced.hotfix) return 2;
+        const place = kinds.indexOf(e.kind);
+        return 10 * ((place === -1 ? kinds.length : place) + 1) + (e.priority ? 0 : 5);
     }
 
     // `repo` is the build's MAIN repo root, so a worktree of a priority repo matches too.

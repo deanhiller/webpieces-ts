@@ -261,6 +261,27 @@ describe('PRESENT ~/.webpieces/config.json — rejected shapes', () => {
         }
     });
 
+    // #1504: the backlog refusal and the kind order are optional, with the defaults Dean chose.
+    it('reads maxWaitingBuilds and kindPriority, defaulting to 1 and deploy → terraform → build', () => {
+        const absent = new HomeConfigService().load(fakeHome());
+        expect(absent.maxWaitingBuilds).toBe(1);
+        expect(absent.kindPriority).toEqual(['deploy', 'terraform', 'build']);
+        const home = fakeHome();
+        writeConfig(home, JSON.stringify({ maxWaitingBuilds: 4, kindPriority: ['build', 'deploy'] }));
+        const loaded = new HomeConfigService().load(home);
+        expect(loaded.maxWaitingBuilds).toBe(4);
+        expect(loaded.kindPriority).toEqual(['build', 'deploy']);
+    });
+
+    it('rejects a kindPriority that is not a list of kinds, naming the default as the example', () => {
+        const home = fakeHome();
+        writeConfig(home, JSON.stringify({ kindPriority: 'deploy' }));
+        expect(loadError(home).message).toContain('"kindPriority" must be a JSON ARRAY of kinds of work');
+        expect(loadError(home).message).toContain('["deploy","terraform","build"]');
+        writeConfig(home, JSON.stringify({ maxWaitingBuilds: 0 }));
+        expect(loadError(home).message).toContain('"maxWaitingBuilds" must be a POSITIVE WHOLE NUMBER');
+    });
+
     it('rejects a non-object experimental section', () => {
         const home = fakeHome();
         writeConfig(home, JSON.stringify({ experimental: [true] }));

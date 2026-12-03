@@ -1,5 +1,7 @@
 import { DaemonConnection } from './build-daemon-host-api';
-import { AcquireMessage } from './build-daemon-protocol';
+import { AcquireMessage, WORK_KIND_BUILD, WorkPricing } from './build-daemon-protocol';
+
+const PRICING = new WorkPricing();
 
 /** After this many pre-emptions a build is never chosen as the victim again (anti-starvation, #1495). */
 export const MAX_PREEMPTIONS = 3;
@@ -24,6 +26,10 @@ export class DaemonEntry {
     observedMb = 0;
     /** In a `priorityRepos` repo (#1495) — decided by the daemon from `~/.webpieces/config.json` on every decision. */
     priority = false;
+    /** (#1504) A priority set by hand (`wp-build-queue --first` / `--priority`), or null. Lower starts sooner. */
+    manualPriority: number | null = null;
+    /** (#1504) Where it stands in the waiting line — the hand-set priority, else its lane's; lower starts sooner. */
+    effectivePriority = 0;
     /** The `wait` last sent, so an unchanged one is not sent again. */
     lastWaitSent = '';
 
@@ -37,6 +43,21 @@ export class DaemonEntry {
         return this.announced.id;
     }
 
+    /** `build`, `deploy` or `terraform` (#1504) — an older client's acquire, which names none, is a build. */
+    get kind(): string {
+        return PRICING.kindOf(this.announced.kind);
+    }
+
+    /** How many of the `max` slots it occupies (#1504): a deploy 2, everything else 1, unless it named its own. */
+    get weight(): number {
+        return PRICING.slotsOf(this.announced.kind, this.announced.weight);
+    }
+
+    /** Only a build is ever pre-empted (#1504). A deploy stopped half way can leave a stack half shipped. */
+    preemptible(): boolean {
+        return this.kind === WORK_KIND_BUILD;
+    }
+
     running(): boolean {
         return this.admitted;
     }
@@ -44,7 +65,15 @@ export class DaemonEntry {
 
 /** The limits one decision is made with. Data-only. MB throughout. */
 export class DaemonLimits {
-    constructor(readonly max: number, readonly highMb: number, readonly lowMb: number) {}
+    // eslint-disable-next-line @typescript-eslint/max-params
+    constructor(
+        /** Slots (#1504): a deploy occupies 2 of them, anything else 1. */
+        readonly max: number,
+        readonly highMb: number,
+        readonly lowMb: number,
+        /** `maxWaitingBuilds` (#1504): with this many waiting, a new rejectable build is refused. */
+        readonly maxWaiting: number,
+    ) {}
 }
 
 /** Who to admit now, and why the next waiter (if any) was not. Data-only. */
@@ -60,7 +89,12 @@ export class PreemptDecision {
 /**
  * THE POLICY (#1495, Dean's design): a band of USED memory with hysteresis.
  *
- *   used > high   pre-empt the most recently started build — never the last one running, never one already
+ * SLOTS (#1504): `max` counts slots, not entries — a deploy occupies 2, anything else 1. The head of the line
+ * waits until its whole weight fits (it is never skipped for a lighter waiter behind it, which would starve
+ * deploys), except that with NOTHING running it is admitted whatever its weight.
+ *
+ *   used > high   pre-empt the most recently started BUILD — never a deploy or terraform run (#1504), never the
+ *                 last one running, never one already
  *                 pre-empted MAX_PREEMPTIONS times, and never when killing it would not get used memory
  *                 back under the high mark (the memory is a browser or a VM, not a build): hold and notify.
  *   low..high     hold: admit nothing, kill nothing.
@@ -79,17 +113,21 @@ export class BuildDaemonPolicy {
         return BAND_LOW;
     }
 
-    admit(usedMb: number | null, limits: DaemonLimits, running: number, waiting: readonly DaemonEntry[]): AdmitDecision {
+    /** `runningSlots` is the summed weight of everything running — not how many entries run. */
+    admit(usedMb: number | null, limits: DaemonLimits, runningSlots: number, waiting: readonly DaemonEntry[]): AdmitDecision {
         const admitted: DaemonEntry[] = [];
         let projected = usedMb;
+        let busy = runningSlots;
         for (const entry of waiting) {
-            const busy = running + admitted.length;
-            if (busy >= limits.max) return new AdmitDecision(admitted, `all ${String(limits.max)} build slots are busy`);
+            const full = this.slotReason(busy, limits, entry);
+            if (full !== '') return new AdmitDecision(admitted, full);
+            const idle = busy === 0;
+            busy += entry.weight;
             if (projected === null) {
                 admitted.push(entry);
                 continue;
             }
-            if (busy === 0 && projected <= limits.highMb) {
+            if (idle && projected <= limits.highMb) {
                 admitted.push(entry);
                 projected += entry.observedMb;
                 continue;
@@ -108,7 +146,12 @@ export class BuildDaemonPolicy {
             return new PreemptDecision(null, `used memory ${this.gb(usedMb)} is above the ${this.gb(limits.highMb)} ` +
                 'high mark, but the only build running is never pre-empted');
         }
-        const newestFirst = [...running].sort((a: DaemonEntry, b: DaemonEntry): number => b.startedMs - a.startedMs);
+        const builds = running.filter((e: DaemonEntry): boolean => e.preemptible());
+        if (builds.length === 0) {
+            return new PreemptDecision(null, `used memory ${this.gb(usedMb)} is above the ${this.gb(limits.highMb)} ` +
+                'high mark, but only deploy / terraform work is running, and that is never pre-empted');
+        }
+        const newestFirst = [...builds].sort((a: DaemonEntry, b: DaemonEntry): number => b.startedMs - a.startedMs);
         const victim = newestFirst.find((e: DaemonEntry): boolean => e.preemptions < MAX_PREEMPTIONS);
         if (victim === undefined) {
             return new PreemptDecision(null, `used memory ${this.gb(usedMb)} is above the high mark, but every ` +
@@ -124,6 +167,14 @@ export class BuildDaemonPolicy {
 
     gb(mb: number): string {
         return `${(mb / 1024).toFixed(1)} GB`;
+    }
+
+    // '' when `entry` fits in the free slots — or nothing runs at all, so even an oversize deploy makes progress.
+    private slotReason(busy: number, limits: DaemonLimits, entry: DaemonEntry): string {
+        if (busy === 0 || busy + entry.weight <= limits.max) return '';
+        if (busy >= limits.max) return `all ${String(limits.max)} build slots are busy`;
+        return `the next in line is a ${entry.kind} that needs ${String(entry.weight)} slots, and only ` +
+            `${String(limits.max - busy)} of ${String(limits.max)} are free`;
     }
 
     private memoryReason(usedMb: number, limits: DaemonLimits, entry: DaemonEntry): string {

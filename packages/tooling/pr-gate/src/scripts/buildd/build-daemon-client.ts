@@ -7,7 +7,8 @@ import { toError } from '@webpieces/tooling-common/to-error';
 import { BuildDaemonHostApi, DaemonConnection } from './build-daemon-host-api';
 import {
     AcquireMessage, AdmitMessage, BUILDD_LOG_FILE, BUILDD_PROTOCOL, BUILDD_SOCKET_FILE, DaemonMessage, HelloMessage,
-    PreemptMessage, ReleaseMessage, ReleaseVersion, StatusMessage, WaitMessage,
+    PreemptMessage, PrioritizeMessage, RejectMessage, ReleaseMessage, ReleaseVersion, StatusMessage, WaitMessage, WORK_KIND_BUILD, WorkKind,
+    WorkPricing,
 } from './build-daemon-protocol';
 
 /** How long between attempts to reach a daemon that is starting, restarting or being upgraded. */
@@ -30,6 +31,8 @@ export class DaemonBuildRequest {
         readonly hotfix: boolean,
         /** The tracker ticket (`gh 1495`), or '' while no caller passes one. */
         readonly ticket: string,
+        /** (#1504) `build` for every `wp-*` build; `deploy` / `terraform` from the public `BuildDaemonQueue`. */
+        readonly kind: WorkKind,
     ) {}
 }
 
@@ -58,6 +61,8 @@ export class DaemonLease {
     /** The daemon could not be reached again; the build runs on unqueued, never killed for it. */
     detached = false;
     connection: DaemonConnection | null = null;
+    /** Its first `acquire` has been sent; every later one is a RE-announce, which is never refused. */
+    private joined = false;
     private waitingSince: number;
     private preemptedFlag = false;
     private lastWaitLine = '';
@@ -111,8 +116,16 @@ export class DaemonLease {
 
     acquireMessage(pid: number, tree: string, branch: string): AcquireMessage {
         const r = this.request;
+        const firstJoin = !this.joined;
+        this.joined = true;
         return new AcquireMessage(r.id, r.repo, r.ticket, pid, r.stage, tree, branch, r.hotfix, this.enqueuedMs,
-            this.running, this.startedMs, this.preemptions);
+            this.running, this.startedMs, this.preemptions, r.kind, new WorkPricing().weightOf(r.kind), firstJoin);
+    }
+
+    /** (#1504) The daemon refused this work at admission — its line is past `maxWaitingBuilds`. It never ran. */
+    onReject(m: RejectMessage): void {
+        if (this.running) return;
+        this.fail(new CliExitError(1, `\n❌ Build daemon: this build was REFUSED — ${m.reason}. It did NOT run.\n`));
     }
 
     onWait(m: WaitMessage): void {
@@ -148,6 +161,12 @@ export class DaemonLease {
 
     onPreemptMessage(m: PreemptMessage, nowMs: number): void {
         if (!this.running) return;
+        // Only an OLDER daemon, which predates kinds, can ask (#1504): a deploy is never stopped half way.
+        if (this.request.kind !== WORK_KIND_BUILD) {
+            this.say(`Build daemon: an older wp-buildd asked to pre-empt this ${this.request.kind} (${m.reason}); ` +
+                `a ${this.request.kind} is never stopped half way, so it continues.\n`);
+            return;
+        }
         this.preemptions += 1;
         this.running = false;
         this.waitingSince = nowMs;
@@ -160,17 +179,21 @@ export class DaemonLease {
     /** The daemon is gone for good: a waiting build fails; a running one carries on unqueued. */
     lose(why: string): void {
         this.detached = true;
-        const fail = this.failWaiter;
-        this.admitWaiter = null;
-        this.failWaiter = null;
         if (!this.running) {
-            const failure = new CliExitError(1, `\n❌ Build daemon: ${why}. This build did NOT run — webpieces never ` +
-                'runs a build the daemon has not admitted.\n');
-            if (fail === null) this.pendingFailure = failure;
-            else fail(failure);
+            this.fail(new CliExitError(1, `\n❌ Build daemon: ${why}. This build did NOT run — webpieces never ` +
+                'runs a build the daemon has not admitted.\n'));
             return;
         }
         this.say(`Build daemon: ${why}. This build is already running and continues unqueued.\n`);
+    }
+
+    // A waiting build that will never be admitted: reject whoever awaits `admitted()`, or the next to await it.
+    private fail(failure: Error): void {
+        const fail = this.failWaiter;
+        this.admitWaiter = null;
+        this.failWaiter = null;
+        if (fail === null) this.pendingFailure = failure;
+        else fail(failure);
     }
 }
 
@@ -251,6 +274,18 @@ export class BuildDaemonClient {
         const reply = await this.request(link, new StatusMessage(''));
         link.connection.close();
         return reply instanceof StatusMessage ? reply.text : null;
+    }
+
+    /**
+     * (#1504) Reorder one waiting entry by hand: `first` sends it to the front, else it gets `priority` (lower
+     * starts sooner). The daemon's answer, or null when no daemon is running. Never starts one.
+     */
+    async prioritize(id: string, priority: number, first: boolean): Promise<PrioritizeMessage | null> {
+        const link = await this.connect();
+        if (link === null) return null;
+        const reply = await this.request(link, new PrioritizeMessage(id, priority, first, ''));
+        link.connection.close();
+        return reply instanceof PrioritizeMessage ? reply : null;
     }
 
     socketPath(): string {
@@ -378,6 +413,7 @@ export class BuildDaemonClient {
         if (m instanceof WaitMessage) lease.onWait(m);
         else if (m instanceof AdmitMessage) lease.onAdmit(this.timer.now());
         else if (m instanceof PreemptMessage) lease.onPreemptMessage(m, this.timer.now());
+        else if (m instanceof RejectMessage) lease.onReject(m);
     }
 
     // Send `m` and wait for the reply of the same type; null on timeout or a closed connection.

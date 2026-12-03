@@ -1,4 +1,13 @@
 /**
+ * What one piece of work weighs in the build daemon's line (#1504): its kind (`build`, `deploy`, `terraform`)
+ * and how many of the daemon's slots it occupies. Recorded as `kind=` and `weight=` on the QUEUED and START
+ * rows of work that went through the daemon. Data-only.
+ */
+export class WorkSize {
+    constructor(readonly kind: string, readonly weight: number) {}
+}
+
+/**
  * The handle a START row hands back, and the ONLY thing `finish()` accepts. Data-only (a class, per
  * CLAUDE.md), carrying exactly the fields the DONE row needs to pair itself with its START: the uuid,
  * the caller, the repo, and when it began (so `took=` is computed from one clock, not two).
@@ -24,8 +33,15 @@ export class BuildTicket {
     /** Process-tree peak in MB, as the build daemon observed it (#1495); null if never sampled. Adds `peakMb=` to DONE. */
     peakMb: number | null = null;
 
+    /**
+     * Its kind and slot weight in the build daemon's line (#1504), or null for work that never went through the
+     * daemon (`wp-build --force`, a bare `start()`). Non-null adds `kind=` and `weight=` to QUEUED and START.
+     */
+    work: WorkSize | null;
+
     // eslint-disable-next-line @typescript-eslint/max-params
-    constructor(id: string, by: string, repo: string, startedMs: number, workTicket: string) {
+    constructor(id: string, by: string, repo: string, startedMs: number, workTicket: string, work: WorkSize | null) {
+        this.work = work;
         this.id = id;
         this.by = by;
         this.repo = repo;

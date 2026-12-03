@@ -46,6 +46,8 @@ const ABORT = '--abort';
 const CHECK = '--check';
 const CHECKLIST = '--checklist';
 const FILE = '--file';
+const FIRST = '--first';
+const PRIORITY = '--priority';
 const FORCE = '--force';
 const LIST = '--list';
 const PR = '--pr';
@@ -183,7 +185,7 @@ export class PrGateCliApp {
         }
         if (binName === 'wp-build-queue') {
             const args = this.parse(invocation, this.buildQueueUsage());
-            const options = new BuildQueueOptions(args.has(RELEASE), args.value(RELEASE));
+            const options = new BuildQueueOptions(args.has(RELEASE), args.value(RELEASE), args.value(FIRST), args.value(PRIORITY));
             await this.app.buildQueue(options, (text: string): void => invocation.stdout.write(text));
             return true;
         }
@@ -338,6 +340,18 @@ export class PrGateCliApp {
                     RELEASE,
                     'Free the slot of a build that died without finishing: write its DONE-FAIL row (exit=137) and ' +
                         'refresh the status file. Refused for a build that is still running.',
+                    true,
+                ),
+                new CliFlag(
+                    FIRST,
+                    'Move ONE waiting build or deploy (its id, or a unique prefix) to the very front of the line. ' +
+                        'Only changes who starts next; nothing running is stopped.',
+                    true,
+                ),
+                new CliFlag(
+                    PRIORITY,
+                    'Set ONE waiting build or deploy\'s priority: <id>:<n>, lower starts sooner (the status view shows ' +
+                        'each entry\'s priority=). Only changes who starts next; nothing running is stopped.',
                     true,
                 ),
             ],
