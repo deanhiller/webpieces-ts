@@ -23,6 +23,7 @@ const BYTES_PER_MB = 1024 * 1024;
  *   • Linux — `cat /proc/meminfo /proc/pressure/memory`: MemTotal, MemAvailable, SwapTotal, SwapFree, and
  *     the PSI averages when the kernel has them (an older kernel without PSI is pressure UNKNOWN).
  *   • anything else, or any answer that does not parse — null. A broken probe never fails a build.
+ *   • one build's own process tree (#1482) — `ps -A -o pid=,ppid=,rss=` on both, see `processTreeRssMb`.
  */
 @injectable(bindingScopeValues.Singleton)
 export class MemoryProbeClient extends MemoryProbeApi {
@@ -32,6 +33,37 @@ export class MemoryProbeClient extends MemoryProbeApi {
 
     override sample(): Promise<MemorySampleDto | null> {
         return this.sampleOn(process.platform);
+    }
+
+    /**
+     * ONE `ps -A -o pid=,ppid=,rss=` (the same flags on macOS and Linux; `rss` is in KB), then the tree
+     * under `rootPid` walked in memory. A few milliseconds — cheap enough to run every ten seconds.
+     */
+    override async processTreeRssMb(rootPid: number): Promise<number | null> {
+        const ps = await this.native.run('ps', ['-A', '-o', 'pid=,ppid=,rss=']);
+        if (!ps.ok) return null;
+        const children = new Map<number, number[]>();
+        const rssKb = new Map<number, number>();
+        for (const line of ps.stdout.split('\n')) {
+            const parts = line.trim().split(/\s+/).map((p: string): number => Number.parseInt(p, 10));
+            if (parts.length < 3 || parts.some((n: number): boolean => !Number.isFinite(n))) continue;
+            const pid = parts[0];
+            const ppid = parts[1];
+            rssKb.set(pid, parts[2]);
+            children.set(ppid, [...(children.get(ppid) ?? []), pid]);
+        }
+        if (!rssKb.has(rootPid)) return null;
+        let totalKb = 0;
+        const seen = new Set<number>();
+        const pending = [rootPid];
+        while (pending.length > 0) {
+            const pid = pending.pop() ?? rootPid;
+            if (seen.has(pid)) continue;
+            seen.add(pid);
+            totalKb += rssKb.get(pid) ?? 0;
+            pending.push(...(children.get(pid) ?? []));
+        }
+        return Math.round(totalKb / 1024);
     }
 
     /** The probe for one platform — `sample()` passes the running one. */

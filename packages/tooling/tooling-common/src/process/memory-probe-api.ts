@@ -44,5 +44,13 @@ export abstract class MemoryProbeApi {
      * cannot read memory must not fail a build, and null is never a reason to hold one.
      */
     abstract sample(): Promise<MemorySampleDto | null>;
+
+    /**
+     * The resident memory (MB) of `rootPid` and every process descended from it, summed (#1482) — what ONE
+     * build is using right now, as opposed to the whole machine. RSS counts shared pages once per process, so
+     * the sum reads high; that is acceptable for a safety check. Null when the process is gone or this OS
+     * gave no usable answer. Never throws, for the same reason as `sample()`.
+     */
+    abstract processTreeRssMb(rootPid: number): Promise<number | null>;
 }
 new ProcessEdgeCopies().register(MemoryProbeApi);

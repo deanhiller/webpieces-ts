@@ -152,6 +152,12 @@ export class BuildTicket {
      */
     waitedMs: number | null = null;
 
+    /**
+     * The build's process-tree RSS peak in MB (#1482) — the running max of the queue's ~10s samples, set when
+     * the build ends — or null when it never queued or no sample was taken. Non-null adds `peakMb=` to DONE.
+     */
+    peakMb: number | null = null;
+
     constructor(id: string, by: string, repo: string, startedMs: number) {
         this.id = id;
         this.by = by;
@@ -609,6 +615,8 @@ export class BuildsLog {
         fields.push(`pid=${String(this.machine.pid())}`);
         // A queued build's wall time from joining the queue to its end; `took=` above stays build-only.
         if (ticket.waitedMs !== null) fields.push(`total=${String(ticket.waitedMs + now - ticket.startedMs)}`);
+        // The one number its ~10s memory samples are summarised into (#1482); the samples themselves are not kept.
+        if (ticket.peakMb !== null) fields.push(`peakMb=${String(ticket.peakMb)}`);
         return fields.join('\t');
     }
 

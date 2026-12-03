@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { BranchIdentity } from '@webpieces/repo-workflow-core';
-import { BuildQueueSnapshot, BuildQueueView, BuildsLog, ChecklistInstructionsService, QueueEntry, RequiredChecklist, ReviewerAgentPolicy, ReviewerBriefing, ReviewerInstructionsService, ReviewJsonService } from '@webpieces/rules-config';
-import { DotWebpieces } from '@webpieces/tooling-common';
+import { BuildMemoryProfiles, BuildQueueSnapshot, BuildQueueView, BuildsLog, ChecklistInstructionsService, QueueEntry, RequiredChecklist, ReviewerAgentPolicy, ReviewerBriefing, ReviewerInstructionsService, ReviewJsonService } from '@webpieces/rules-config';
+import { AtomicFile, DotWebpieces } from '@webpieces/tooling-common';
 import { MockMachineApi } from '@webpieces/tooling-testkit';
 import { ChecklistNotice } from './checklist-notice';
 import { ReviewReport, ReviewReportInput } from './review-report';
@@ -119,9 +119,10 @@ const emitted = (): Map<string, string> => {
         rendered.set(`hotfix-redirect: ${stage}`, redirect.message(stage, 'dean/hotfix/fix-timeout'));
     }
     // Issue #1474: what a build WAITING in the machine-wide queue prints every ~30s, and the full view.
-    const queueView = new BuildQueueView(new BuildsLog(new DotWebpieces(), new MockMachineApi('/no-such-home')));
-    const running = new QueueEntry('r1', 1, 'review', '/repo', 'primary', 'dean/a', false, 0, 1_000, '');
-    const waiting = new QueueEntry('w1', 2, 'build', '/repo', 'wt', 'dean/b', false, 2_000, 0, '');
+    const queueView = new BuildQueueView(
+        new BuildsLog(new DotWebpieces(), new MockMachineApi('/no-such-home')), new BuildMemoryProfiles(new AtomicFile()));
+    const running = new QueueEntry('r1', 1, 'review', '/repo', 'primary', 'dean/a', false, 0, 1_000, '', 6_000, 1_500);
+    const waiting = new QueueEntry('w1', 2, 'build', '/repo', 'wt', 'dean/b', false, 2_000, 0, '', 4_000, 0);
     const snapshot = new BuildQueueSnapshot(60_000, 1, [running], [], [waiting]);
     rendered.set('build-queue: waiting line', queueView.waitingLine(snapshot, waiting, '/status.md', '/no-such-home', ''));
     rendered.set('build-queue: waiting line held for memory', queueView.waitingLine(

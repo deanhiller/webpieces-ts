@@ -97,17 +97,23 @@ one append-only file:
 ```
 QUEUED        id=<uuid>  t=<iso>  ms=<epoch>  by=…  repo=…  tree=…  branch=…  position=<n>  length=<n>  pid=…  detail=<file>  ahead=<ids>
 START         id=<uuid>  t=<iso>  ms=<epoch>  by=<build|review|finish|…>  repo=…  tree=…  cwd=…  branch=…  pid=…  wp=<version>  waited=<ms>
-DONE-SUCCESS  id=<uuid>  …  took=<ms>  pid=…  total=<ms>
-DONE-FAIL     id=<uuid>  …  took=<ms>  exit=<n>  signal=<name>  reason=<why>  pid=…  total=<ms>
+DONE-SUCCESS  id=<uuid>  …  took=<ms>  pid=…  total=<ms>  peakMb=<n>
+DONE-FAIL     id=<uuid>  …  took=<ms>  exit=<n>  signal=<name>  reason=<why>  pid=…  total=<ms>  peakMb=<n>
 MEM           t=<iso>  ms=<epoch>  event=<START|DONE|TICK>  id=<uuid|->  running=<n>  queued=<n>  max=<n>  totalMb=…  availMb=…  swapUsedMb=…  swapTotalMb=…  pressure=<NORMAL|WARN|CRITICAL|UNKNOWN>  pid=…  ids=<running ids>
 HOLD          t=<iso>  ms=<epoch>  id=<uuid>  running=<n>  queued=<n>  max=<n>  totalMb=…  availMb=…  swapUsedMb=…  swapTotalMb=…  pressure=…  pid=…  reason=<why>  ids=<running ids>
 ```
 
 Tab-separated, one line each, deliberately short. `id` is what pairs the rows of one build; `pid` is what
 says whether an unpaired START is a build still running or one that died without writing its DONE row.
-`QUEUED`, `MEM`, `waited=` and `total=` appear only while the build queue below is ON, and `HOLD` only
-while its memory guard is ON too; `took=` is always the BUILD's time alone, never the wait. A `MEM` row
-whose probe gave no answer carries `probe=unavailable` instead of the memory fields.
+`QUEUED`, `MEM`, `waited=`, `total=` and `peakMb=` appear only while the build queue below is ON, and
+`HOLD` only while its memory guard is ON too; `took=` is always the BUILD's time alone, never the wait. A
+`MEM` row whose probe gave no answer carries `probe=unavailable` instead of the memory fields.
+
+`peakMb=` is the build's OWN peak memory: the resident memory of the build process and every process under
+it (nx, its workers, vitest/tsc/eslint), sampled every ~10 seconds while it ran, of which only the maximum
+is kept. The samples themselves are never written anywhere. It is missing when no sample was taken — a
+build shorter than ten seconds, or a machine whose `ps` gave no answer. RSS counts shared pages once per
+process, so it reads high; that is fine for what it is used for, below.
 
 **`exit=` is the build process's raw exit code, and it does NOT tell you whether the build was
 interrupted.** Read `reason=` for that. `nx` exits **130** — the shell's "terminated by SIGINT" number —
@@ -135,6 +141,8 @@ grep QUEUED     ~/.webpieces/builds.log     # every build that joined the queue,
 grep '^MEM'     ~/.webpieces/builds.log     # machine memory at every queued START/DONE, and once a minute while full
 grep '^MEM' ~/.webpieces/builds.log | grep -w 'running=4'   # memory and swap whenever exactly 4 builds ran
 grep '^HOLD'    ~/.webpieces/builds.log     # every free slot the memory guard left untaken, and why
+grep -o 'peakMb=[0-9]*' ~/.webpieces/builds.log   # every queued build's own peak memory
+cat ~/.webpieces/build-memory.json          # the per-repo+stage memory profiles admission uses (below)
 ```
 
 `pnpm wp-build-queue` prints the MEM rows already grouped by `running=` — median and worst available
@@ -200,6 +208,14 @@ and a pointer to its `build.log`. The newest 200 are kept.
 and at most one a minute machine-wide while every slot is busy or a build waits (whichever queued build
 finds the last sample a minute old takes it; the others do not). Nothing else about the queue changes.
 
+**The limits are read LIVE.** Every waiting build re-reads `maxConcurrentBuilds` and
+`buildQueueMemoryGuard` from `~/.webpieces/config.json` on every poll (cheaply: only when the file's
+modification time or size changed), under the queue's lock, so every build decides with the same values.
+Raising or lowering the limit, or turning the guard on or off, applies to builds that are already waiting,
+on their next poll — no build has to finish first. A waiting build that sees a change prints
+`Build queue: ~/.webpieces/config.json changed while this build waited — …` and writes it to its detail
+file. `maxConcurrentBuilds` is always a hard ceiling; memory only ever decides whether a free slot is used.
+
 **The memory guard is a SECOND opt-in, OFF unless written** — a minimum available MB:
 
 ```json
@@ -208,8 +224,24 @@ finds the last sample a minute old takes it; the others do not). Nothing else ab
 
 With it, a build that could take a free slot first reads memory and, while the machine is under memory
 pressure (WARN or CRITICAL), while swap in use has risen 256 MB or more since the last `MEM` row, or while
-available memory is below that many MB, **leaves the slot untaken and keeps its place** — its status line
-reads `slot free but holding: <reason>`, and a `HOLD` row records it. A hotfix keeps its place at the head
+the PROJECTED available memory would not stay above that many MB, **leaves the slot untaken and keeps its
+place** — its status line reads `slot free but holding: <reason>`, and a `HOLD` row records it. The
+projection is
+
+```
+projected = available now
+          − Σ over running builds of max(0, expectedPeak − its current memory)
+          − this build's expectedPeak
+```
+
+so a build admitted seconds ago counts at its full expected size before it has grown, and several builds
+can no longer each see the same free memory and all start. A build's `expectedPeak` comes from
+`~/.webpieces/build-memory.json`: per repo and stage, the last 20 `peakMb=` values, and the MAXIMUM of
+them — deliberately the max, as a buffer, and a window, so one unusually large branch stops counting once
+20 newer builds have run. A repo and stage with no history yet is expected to be as large as the LARGEST
+known profile; with no profile at all the expectation is 0. `pnpm wp-build-queue` and the status file show
+each running build's current and expected memory, each waiting build's expected memory, and the profile
+table. A hotfix keeps its place at the head
 and obeys the same hold. **With no build running, a build always starts**, whatever the memory, so a box
 that is simply short of RAM still makes progress.
 

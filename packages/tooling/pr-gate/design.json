@@ -46,7 +46,7 @@
                     "kind": "class",
                     "scope": "singleton",
                     "file": "packages/tooling/tooling-common/src/atomic-file.ts",
-                    "level": 7
+                    "level": 8
                 },
                 {
                     "id": "AuthorIdentityResolver",
@@ -153,6 +153,14 @@
                     "level": 5
                 },
                 {
+                    "id": "BuildMemoryProfiles",
+                    "className": "BuildMemoryProfiles",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/rules-config/src/build-memory-profiles.ts",
+                    "level": 7
+                },
+                {
                     "id": "BuildProcessName",
                     "className": "BuildProcessName",
                     "kind": "class",
@@ -190,6 +198,14 @@
                     "kind": "class",
                     "scope": "singleton",
                     "file": "packages/tooling/rules-config/src/build-queue-file.ts",
+                    "level": 6
+                },
+                {
+                    "id": "BuildQueueLimits",
+                    "className": "BuildQueueLimits",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/rules-config/src/build-queue-limits.ts",
                     "level": 6
                 },
                 {
@@ -518,7 +534,7 @@
                     "kind": "class",
                     "scope": "singleton",
                     "file": "packages/tooling/rules-config/src/home-config.ts",
-                    "level": 5
+                    "level": 7
                 },
                 {
                     "id": "HomeDocKeys",
@@ -526,7 +542,7 @@
                     "kind": "class",
                     "scope": "singleton",
                     "file": "packages/tooling/rules-config/src/home-config-doc-keys.ts",
-                    "level": 6
+                    "level": 8
                 },
                 {
                     "id": "HotfixPrPublisher",
@@ -1500,6 +1516,15 @@
                     "paramType": "StageOutputLog"
                 },
                 {
+                    "from": "BuildMemoryProfiles",
+                    "to": "AtomicFile",
+                    "injection": "type",
+                    "token": "AtomicFile",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/atomic-file.ts#AtomicFile",
+                    "paramName": "atomic",
+                    "paramType": "AtomicFile"
+                },
+                {
                     "from": "BuildProcessName",
                     "to": "AtomicFile",
                     "injection": "type",
@@ -1645,12 +1670,30 @@
                 },
                 {
                     "from": "BuildQueue",
+                    "to": "BuildMemoryProfiles",
+                    "injection": "type",
+                    "token": "BuildMemoryProfiles",
+                    "tokenKey": "class:packages/tooling/rules-config/src/build-memory-profiles.ts#BuildMemoryProfiles",
+                    "paramName": "profiles",
+                    "paramType": "BuildMemoryProfiles"
+                },
+                {
+                    "from": "BuildQueue",
                     "to": "BuildQueueFile",
                     "injection": "type",
                     "token": "BuildQueueFile",
                     "tokenKey": "class:packages/tooling/rules-config/src/build-queue-file.ts#BuildQueueFile",
                     "paramName": "file",
                     "paramType": "BuildQueueFile"
+                },
+                {
+                    "from": "BuildQueue",
+                    "to": "BuildQueueLimits",
+                    "injection": "type",
+                    "token": "BuildQueueLimits",
+                    "tokenKey": "class:packages/tooling/rules-config/src/build-queue-limits.ts#BuildQueueLimits",
+                    "paramName": "limits",
+                    "paramType": "BuildQueueLimits"
                 },
                 {
                     "from": "BuildQueue",
@@ -1788,6 +1831,15 @@
                     "paramType": "MachineApi"
                 },
                 {
+                    "from": "BuildQueueLimits",
+                    "to": "HomeConfigService",
+                    "injection": "type",
+                    "token": "HomeConfigService",
+                    "tokenKey": "class:packages/tooling/rules-config/src/home-config.ts#HomeConfigService",
+                    "paramName": "homeConfig",
+                    "paramType": "HomeConfigService"
+                },
+                {
                     "from": "BuildQueueMemory",
                     "to": "MemoryProbeApi",
                     "injection": "type",
@@ -1795,6 +1847,15 @@
                     "tokenKey": "class:packages/tooling/tooling-common/src/process/memory-probe-api.ts#MemoryProbeApi",
                     "paramName": "probe",
                     "paramType": "MemoryProbeApi"
+                },
+                {
+                    "from": "BuildQueueView",
+                    "to": "BuildMemoryProfiles",
+                    "injection": "type",
+                    "token": "BuildMemoryProfiles",
+                    "tokenKey": "class:packages/tooling/rules-config/src/build-memory-profiles.ts#BuildMemoryProfiles",
+                    "paramName": "profiles",
+                    "paramType": "BuildMemoryProfiles"
                 },
                 {
                     "from": "BuildQueueView",

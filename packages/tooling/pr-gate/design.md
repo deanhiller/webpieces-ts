@@ -30,11 +30,13 @@ graph TD
     BuildArtifactGate["BuildArtifactGate"]
     BuildCommand["BuildCommand"]
     BuildGateLog["BuildGateLog"]
+    BuildMemoryProfiles["BuildMemoryProfiles"]
     BuildProcessName["BuildProcessName"]
     BuildPushDevCommand["BuildPushDevCommand"]
     BuildQueue["BuildQueue"]
     BuildQueueCommand["BuildQueueCommand"]
     BuildQueueFile["BuildQueueFile"]
+    BuildQueueLimits["BuildQueueLimits"]
     BuildQueueMemory["BuildQueueMemory"]
     BuildQueueView["BuildQueueView"]
     BuildsLog["BuildsLog"]
@@ -193,6 +195,7 @@ graph TD
     BuildGateLog --> GitProcessApi
     BuildGateLog --> NativeProcessApi
     BuildGateLog --> StageOutputLog
+    BuildMemoryProfiles --> AtomicFile
     BuildProcessName --> AtomicFile
     BuildProcessName --> DotWebpieces
     BuildProcessName --> MachineApi
@@ -209,7 +212,9 @@ graph TD
     BuildPushDevCommand --> RepoRootFinder
     BuildPushDevCommand --> VerifiedDevCopyStore
     BuildQueue --> AtomicFile
+    BuildQueue --> BuildMemoryProfiles
     BuildQueue --> BuildQueueFile
+    BuildQueue --> BuildQueueLimits
     BuildQueue --> BuildQueueMemory
     BuildQueue --> BuildQueueView
     BuildQueue --> BuildsLog
@@ -225,7 +230,9 @@ graph TD
     BuildQueueCommand --> TimerApi
     BuildQueueFile --> AtomicFile
     BuildQueueFile --> MachineApi
+    BuildQueueLimits --> HomeConfigService
     BuildQueueMemory --> MemoryProbeApi
+    BuildQueueView --> BuildMemoryProfiles
     BuildQueueView --> BuildsLog
     BuildsLog --> DotWebpieces
     BuildsLog --> MachineApi

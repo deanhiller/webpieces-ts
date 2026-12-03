@@ -38,13 +38,39 @@ export class BuildQueueMemory {
     }
 
     /**
+     * One build's process tree's resident memory (MB) now (#1482), or null — like `sample()`, a probe that
+     * fails is an unknown reading, never a failed build.
+     */
+    async processTreeRssMb(rootPid: number): Promise<number | null> {
+        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
+        try {
+            return await this.probe.processTreeRssMb(rootPid);
+            // webpieces-disable catch-must-propagate -- memory is evidence for admission; a broken probe must never fail or stall a build
+        } catch (err: unknown) {
+            const error = toError(err);
+            void error;
+            return null;
+        }
+    }
+
+    /**
      * Why a free slot should NOT be taken now, or '' to take it. Every reason that applies, joined with
      * ` / `: memory pressure WARN or CRITICAL; swap in use up `MEMORY_GUARD_SWAP_RISE_MB` or more since the
-     * last MEM row (`baselineSwapMb`); available memory below `minAvailableMb`. An unknown reading never
-     * holds — the guard only ever acts on evidence. The caller has already admitted any build that would run
-     * ALONE: never-starve is decided there, not here.
+     * last MEM row (`baselineSwapMb`); and the PROJECTED available memory (#1482) at or below `minAvailableMb`:
+     *
+     *     projected = available now − `runningGrowthMb` − `expectedPeakMb`
+     *
+     * where `runningGrowthMb` is how much more the running builds are still expected to take (each one's
+     * expected peak less its current RSS, never below 0) and `expectedPeakMb` is this build's own expected
+     * peak. The middle term is what stops several builds admitted seconds apart from each seeing the same
+     * free memory. An unknown reading never holds — the guard only ever acts on evidence. The caller has
+     * already admitted any build that would run ALONE: never-starve is decided there, not here.
      */
-    holdReason(sample: MemorySampleDto | null, baselineSwapMb: number, minAvailableMb: number): string {
+    // eslint-disable-next-line @typescript-eslint/max-params
+    holdReason(
+        sample: MemorySampleDto | null, baselineSwapMb: number, minAvailableMb: number, runningGrowthMb: number,
+        expectedPeakMb: number,
+    ): string {
         if (sample === null) return '';
         const reasons: string[] = [];
         if (sample.pressure === MEMORY_PRESSURE_WARN || sample.pressure === MEMORY_PRESSURE_CRITICAL) {
@@ -54,8 +80,11 @@ export class BuildQueueMemory {
         if (baselineSwapMb !== NO_SWAP_BASELINE && rise >= MEMORY_GUARD_SWAP_RISE_MB) {
             reasons.push(`swap used ${this.gb(sample.swapUsedMb)} rising (+${String(rise)} MB since the last MEM row)`);
         }
-        if (sample.availableMb < minAvailableMb) {
-            reasons.push(`available ${this.gb(sample.availableMb)} below the ${this.gb(minAvailableMb)} guard`);
+        const projected = sample.availableMb - runningGrowthMb - expectedPeakMb;
+        if (projected <= minAvailableMb) {
+            reasons.push(`projected ${this.gb(projected)} available (${this.gb(sample.availableMb)} now − ` +
+                `${this.gb(runningGrowthMb)} still expected by running builds − ${this.gb(expectedPeakMb)} ` +
+                `this build's expected peak) not above the ${this.gb(minAvailableMb)} guard`);
         }
         return reasons.join(' / ');
     }
