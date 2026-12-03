@@ -284,8 +284,8 @@ importers:
         specifier: 1.1.5
         version: 1.1.5(inversify@7.10.4(reflect-metadata@0.2.2))(reflect-metadata@0.2.2)
       '@webpieces/core-util':
-        specifier: '*'
-        version: 0.2.104
+        specifier: workspace:*
+        version: link:../core-util
       inversify:
         specifier: 7.10.4
         version: 7.10.4(reflect-metadata@0.2.2)
@@ -3564,9 +3564,6 @@ packages:
   '@webpieces/code-rules@0.4.1018':
     resolution: {integrity: sha512-3uenMAZxbhJCVaKZtn8OKdkenHluwj1b5NPNf4qn2pRKvsl9IFc6+FXq0evWeKNSTJvRhq/yAsTecMm8yCfs5A==}
     hasBin: true
-
-  '@webpieces/core-util@0.2.104':
-    resolution: {integrity: sha512-F9kWVtKNFAzVPl0r9cp6FttJpdTXH/+ybvDgZhAXHLuxkccOjokmRTuoNBDQggcNxKyspUX8RTGydJfiAJSdDw==}
 
   '@webpieces/core-util@0.4.1018':
     resolution: {integrity: sha512-8di4XmzzsvEfKCwjbEeGmVqwFF2njVzbw5CEBBq4EwobRI9ibLVNBn2d7URAqvK7/5ILVZOHXJhJQzFLEDYcAA==}
@@ -11245,8 +11242,6 @@ snapshots:
       '@webpieces/tooling-common': 0.4.1018
       inversify: 7.10.4(reflect-metadata@0.2.2)
       reflect-metadata: 0.2.2
-
-  '@webpieces/core-util@0.2.104': {}
 
   '@webpieces/core-util@0.4.1018': {}
 
