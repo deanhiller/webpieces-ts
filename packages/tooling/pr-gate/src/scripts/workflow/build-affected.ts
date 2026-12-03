@@ -1,5 +1,6 @@
 import {
     loadAndValidate, CliExitError, DEFAULT_BUILD_COMMAND, BuildsLog, BuildTermination, BuildTicket, BuildQueue,
+    REASON_NOT_STARTED,
     HomeConfigService, HOTFIX_BUILD_COMMAND, QueuePlace, QueueRequest, QUEUE_PLACE_HOTFIX_FIRST, QUEUE_PLACE_SKIP,
 } from '@webpieces/rules-config';
 import { BranchIdentity } from '@webpieces/repo-workflow-core';
@@ -127,7 +128,9 @@ export class BuildAffected {
             ? this.buildsLog.reserve(opts.stage, repoRoot)
             : this.buildsLog.start(opts.stage, repoRoot);
         let preamble = '';
-        let termination = new BuildTermination(1, null);
+        // Stays this only when something threw BEFORE the build command ran (the queue, the spawn), so the
+        // DONE row then says `reason=not-started` rather than blaming a build that never existed.
+        let termination = new BuildTermination(1, null, REASON_NOT_STARTED);
         // webpieces-disable no-unmanaged-exceptions -- chokepoint: the DONE row must be written, and the queue
         // slot given back, whether the build passed, failed, or the spawn itself blew up; the throw is
         // re-raised untouched below

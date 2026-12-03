@@ -16,11 +16,14 @@ import { RepoConfigFixture } from './repo-config-testkit';
 const dirs: string[] = [];
 let written = '';
 let feature: PrGateFeature;
+/** The throwaway HOME this test's ledger writes `.webpieces/builds.log` under. */
+let ledgerHome = '';
 
 beforeEach(async () => {
     feature = await PrGateFeature.create();
     // The REAL ledger code, writing to a throwaway HOME (see TempHomeBuildsLog below).
-    (await feature.container.rebind(BuildsLog)).toConstantValue(builds());
+    ledgerHome = tempHome();
+    (await feature.container.rebind(BuildsLog)).toConstantValue(new TempHomeBuildsLog(ledgerHome));
 });
 
 afterEach(() => {
@@ -77,8 +80,12 @@ class TempHomeBuildsLog extends BuildsLog {
     }
 }
 
-function builds(): TempHomeBuildsLog {
-    return new TempHomeBuildsLog(tempHome());
+/** The one DONE row the gate wrote to this test's machine ledger. */
+function doneRow(): string[] {
+    const rows = fs.readFileSync(path.join(ledgerHome, '.webpieces', 'builds.log'), 'utf8').split('\n');
+    const done = rows.filter((row: string): boolean => row.startsWith('DONE-'));
+    expect(done).toHaveLength(1);
+    return done[0].split('\t');
 }
 
 function buildLog(): BuildGateLog {
@@ -167,8 +174,8 @@ describe('the build gate always captures, whatever is on the machine', () => {
         const dir = repoWithBuild('kill -TERM $$', feature.processes.killed('SIGTERM'));
         const err = await runExpectingFailure(gate(), dir);
         expect(err.exitCode).toBe(1);
-        expect(err.message).toContain('Build process termination: exit code null; signal SIGTERM.');
-        expect(fs.readFileSync((await buildLog().existingLogFor(dir, REVIEW_STAGE)), 'utf8')).toContain('Build process termination: exit code null; signal SIGTERM.');
+        expect(err.message).toContain('Build process termination: exit code null; signal SIGTERM; reason signal.');
+        expect(fs.readFileSync((await buildLog().existingLogFor(dir, REVIEW_STAGE)), 'utf8')).toContain('Build process termination: exit code null; signal SIGTERM; reason signal.');
     });
 
     it('on SUCCESS says so and names the log, rather than reprinting the build', async () => {
@@ -194,6 +201,55 @@ describe('the build gate always captures, whatever is on the machine', () => {
             await gate().runBuildGate(dir, opts());
         });
         expect((await buildLog().existingLogFor(dir, REVIEW_STAGE))).not.toBe('');
+    });
+});
+
+/**
+ * ══ A FAILED CHECK IS NOT AN INTERRUPT (#1480) ═════════════════════════════════════════════════════
+ *
+ * Measured: `nx affected` exits 130 — the shell's SIGINT number — on an ordinary red build whenever a
+ * failed task leaves a dependent task unrun, and pnpm and sh pass it through. The ledger recorded those as
+ * `DONE-FAIL exit=130`, and a reader concluded six builds had been Ctrl-C'd. The row must say which it was.
+ */
+describe('the machine ledger tells a failed check from an interrupt', () => {
+    const NX_RED_SUMMARY =
+        ' NX   Running target ci for 3 projects failed\n\n' +
+        'Tasks not run because their dependencies failed or --nx-bail=true:\n\n- b:ci\n\n' +
+        'Failed tasks:\n\n- a:ci\n';
+
+    it('records nx exiting 130 on a failed task as reason=tasks-failed, with no signal', async () => {
+        const dir = repoWithBuild('pnpm wp-ci', feature.processes.exited(130, NX_RED_SUMMARY));
+        const err = await runExpectingFailure(gate(), dir);
+        // The gate still fails with the build's own code — only the EXPLANATION is new.
+        expect(err.exitCode).toBe(130);
+        expect(err.message).toContain('Build process termination: exit code 130; signal none; reason tasks-failed.');
+        const row = doneRow();
+        expect(row[0]).toBe('DONE-FAIL');
+        expect(row).toEqual(expect.arrayContaining(['exit=130', 'reason=tasks-failed']));
+        expect(row.some((field: string): boolean => field.startsWith('signal='))).toBe(false);
+    });
+
+    it('still records a real SIGINT as signal=SIGINT, reason=signal', async () => {
+        const dir = repoWithBuild('pnpm wp-ci', feature.processes.killed('SIGINT'));
+        const err = await runExpectingFailure(gate(), dir);
+        expect(err.exitCode).toBe(1);
+        expect(doneRow()).toEqual(expect.arrayContaining(['DONE-FAIL', 'exit=null', 'signal=SIGINT', 'reason=signal']));
+    });
+
+    it('does not claim a failed check when the log has no Failed tasks block', async () => {
+        const dir = repoWithBuild('pnpm wp-ci', feature.processes.exited(130, 'something exited 130 by itself\n'));
+        await runExpectingFailure(gate(), dir);
+        expect(doneRow()).toEqual(expect.arrayContaining(['exit=130', 'reason=exit-code']));
+    });
+
+    it('writes DONE-SUCCESS with no reason on a green build', async () => {
+        const dir = repoWithBuild('pnpm wp-ci', feature.processes.exited(0, 'ok\n'));
+        await captureStdout(async (): Promise<void> => {
+            await gate().runBuildGate(dir, opts());
+        });
+        const row = doneRow();
+        expect(row[0]).toBe('DONE-SUCCESS');
+        expect(row.some((field: string): boolean => field.startsWith('reason='))).toBe(false);
     });
 });
 

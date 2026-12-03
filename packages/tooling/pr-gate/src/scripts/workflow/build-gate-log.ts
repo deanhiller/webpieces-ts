@@ -1,5 +1,13 @@
 import * as fs from 'fs';
-import { BuildTermination } from '@webpieces/rules-config';
+import {
+    BuildTermination,
+    REASON_EXIT_CODE,
+    REASON_NOT_STARTED,
+    REASON_SIGNAL,
+    REASON_SUCCESS,
+    REASON_TASKS_FAILED,
+    TerminationReason,
+} from '@webpieces/rules-config';
 import { gitCheckout, GitProcessApi, NativeProcessApi, ShellTerminationDto } from '@webpieces/tooling-common';
 import { injectable, bindingScopeValues } from 'inversify';
 
@@ -41,6 +49,13 @@ export const HEARTBEAT_MS = 10_000;
  * second command. Small on purpose — the FULL log is one grep away and the message must not become the
  * transcript it exists to replace. */
 export const FAILURE_TAIL_LINES = 20;
+
+/**
+ * nx's end-of-run summary heading for the tasks that FAILED. Its presence is the evidence that a non-zero,
+ * unsignalled exit was a failed check (#1480) — nx returns 130 for that whenever a dependent task was left
+ * unrun, which without this would read as a Ctrl-C.
+ */
+const NX_FAILED_TASKS = /^\s*Failed tasks:\s*$/m;
 
 /**
  * Which stage's gate is being captured. The value decides the log FILENAME.
@@ -166,7 +181,7 @@ export class BuildGateLog {
         // the one CliExitError.
         // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
         try {
-            return this.recordTermination(await this.processes.runShellToFile(buildCommand, repoRoot, fd), fd);
+            return this.recordTermination(await this.processes.runShellToFile(buildCommand, repoRoot, fd), fd, logPath);
         } finally {
             clearInterval(timer);
             fs.closeSync(fd);
@@ -223,22 +238,32 @@ export class BuildGateLog {
     // vanished) fails CLOSED to 1 — calling a build that never ran green is the one outcome that must be
     // impossible — and the reason is APPENDED TO THE LOG, so the failure message's pointer still leads to
     // it rather than to an empty file.
-    private recordTermination(ended: ShellTerminationDto, fd: number): BuildTermination {
+    private recordTermination(ended: ShellTerminationDto, fd: number, logPath: string): BuildTermination {
         if (ended.startError !== null) {
             fs.writeSync(fd, `\nThe build command could not be started: ${ended.startError}\n`);
-            return new BuildTermination(1, null);
+            return new BuildTermination(1, null, REASON_NOT_STARTED);
         }
-        const termination = new BuildTermination(ended.code, ended.signal);
+        const termination = new BuildTermination(ended.code, ended.signal, this.reasonFor(ended, logPath));
         if (ended.code === null || ended.signal !== null)
             fs.writeSync(fd, `\n${this.terminationRecord(termination)}\n`);
         return termination;
+    }
+
+    // WHY it ended, from evidence rather than from the number (#1480). Only a delivered signal means
+    // "interrupted"; an unsignalled non-zero exit whose log carries nx's `Failed tasks:` block is a failed
+    // check, whatever code nx chose for it. The log is read once, after the child has closed it.
+    private reasonFor(ended: ShellTerminationDto, logPath: string): TerminationReason {
+        if (ended.signal !== null) return REASON_SIGNAL;
+        if (ended.code === 0) return REASON_SUCCESS;
+        if (ended.code !== null && NX_FAILED_TASKS.test(fs.readFileSync(logPath, 'utf8'))) return REASON_TASKS_FAILED;
+        return REASON_EXIT_CODE;
     }
 
     /** One stable, human-readable spelling shared by the FullLog and the immediate failure output. */
     private terminationRecord(termination: BuildTermination): string {
         const code = termination.code === null ? 'null' : String(termination.code);
         const signal = termination.signal === null ? 'none' : termination.signal;
-        return `Build process termination: exit code ${code}; signal ${signal}.`;
+        return `Build process termination: exit code ${code}; signal ${signal}; reason ${termination.reason}.`;
     }
 
     private async resolvePath(repoRoot: string, stage: string): Promise<string> {
