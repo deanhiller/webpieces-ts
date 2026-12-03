@@ -434,6 +434,7 @@ export function sessionEnvStaleAt(root: string | null): boolean {
     // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
     try {
         return CLAUDE_REGISTRATION.settingsPaths(root).some((p: string): boolean => sessionEnvStale(readSettings(p)));
+        // webpieces-disable catch-must-propagate -- a drift check on every tool call must never wedge on unreadable settings; invalid JSON is reported by the registration check's own cure
     } catch (err: unknown) {
         const error = toError(err);
         void error; // best-effort: unreadable/invalid settings counts as "not stale" so it never wedges a call
