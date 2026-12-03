@@ -152,10 +152,7 @@ export class BuildTicket {
      */
     waitedMs: number | null = null;
 
-    /**
-     * The build's process-tree RSS peak in MB (#1482) — the running max of the queue's ~10s samples, set when
-     * the build ends — or null when it never queued or no sample was taken. Non-null adds `peakMb=` to DONE.
-     */
+    /** Process-tree RSS peak in MB (#1482): max of the ~10s samples, null if never sampled. Adds `peakMb=` to DONE. */
     peakMb: number | null = null;
 
     constructor(id: string, by: string, repo: string, startedMs: number) {
