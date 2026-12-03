@@ -393,8 +393,7 @@ than policed, and `cd` into a subdirectory is no longer denied. The relative for
 each tree would run its own release; measured 2026-08-10, it never did — a linked worktree has no
 `node_modules`, so the shim's upward walk always ran the MAIN tree's binary. The MAIN tree governs every
 tree, and when a worktree PINS a different `@webpieces`, L1 row 8 (`trinary-version-skew`) blocks and
-names the fix. `LEGACY_GUARANTEE_ROOT_MARKER` survives in `hook-registration.ts` as a one-way
-RECOGNISER — nothing emits it; it exists so `repairRegistration()` can find and DELETE a retired entry.
+names the fix.
 
 The `env.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1` surface is no longer load-bearing
 for hook RESOLUTION — an absolute hook always resolves. It is kept for VERDICT STABILITY: pinning the
