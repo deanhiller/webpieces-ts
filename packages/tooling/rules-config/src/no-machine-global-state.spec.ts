@@ -35,9 +35,9 @@ import * as rulesConfig from './index';
  * the disk. The rule 0004 recorded and 0005 upheld is *key an artifact by the scope of the fact it
  * describes*; this is that rule applied, not an exception to it.
  *
- * The opt-in machine-wide build QUEUE (`~/.webpieces/build-queue.json`, its lock, its status file and the
- * per-build detail files under `~/.webpieces/logs/builds/`, issue #1474) is the same carve-out, for the same
- * four reasons — see § 8a of that decision. It too takes its home from a parameter (the `MachineApi` edge),
+ * The machine-wide build daemon (`~/.webpieces/buildd.sock`, `buildd.lock`, its status file
+ * `build-queue.status.md` and `logs/buildd.log`, issue #1495 — which replaced #1474's file-lock queue) is the
+ * same carve-out, for the same four reasons. It too takes its home from a parameter (the `MachineApi` edge),
  * never from an environment override.
  *
  * NOTHING BELOW IS WEAKENED BY THAT. Every assertion here is about the RETIRED SYMBOLS and about

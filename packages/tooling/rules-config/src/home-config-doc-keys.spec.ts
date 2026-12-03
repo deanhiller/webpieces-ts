@@ -88,7 +88,7 @@ describe('_doc / _aiDoc are understood documentation keys, not unknown ones', ()
     it.each(DOCUMENTATION_KEYS)('%s inside experimental is accepted with NO warning', (key: string): void => {
         const home = fakeHome();
         writeConfig(home, JSON.stringify({
-            [HOME_EXPERIMENTAL_SECTION]: { [key]: 'why this machine opted in', [HOME_KEY_MAX_CONCURRENT_BUILDS]: 2 },
+            [HOME_EXPERIMENTAL_SECTION]: { [key]: 'why this machine opted in' }, [HOME_KEY_MAX_CONCURRENT_BUILDS]: 2,
         }));
 
         let loaded: HomeConfig | null = null;
@@ -104,7 +104,7 @@ describe('_doc / _aiDoc are understood documentation keys, not unknown ones', ()
 
         const loaded = new HomeConfigService().load(home);
 
-        expect(loaded.buildQueue).toBe(false);
+        expect(loaded.priorityRepos).toEqual([]);
         expect(loaded.maxConcurrentBuilds).toBe(DEFAULT_MAX_CONCURRENT_BUILDS);
     });
 

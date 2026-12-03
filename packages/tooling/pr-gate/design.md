@@ -29,16 +29,13 @@ graph TD
     BuildAffected["BuildAffected"]
     BuildArtifactGate["BuildArtifactGate"]
     BuildCommand["BuildCommand"]
+    BuildDaemonClient["BuildDaemonClient"]
+    BuildDaemonHostApi["BuildDaemonHostApi"]
+    BuildDaemonVersion["BuildDaemonVersion"]
     BuildGateLog["BuildGateLog"]
-    BuildMemoryProfiles["BuildMemoryProfiles"]
     BuildProcessName["BuildProcessName"]
     BuildPushDevCommand["BuildPushDevCommand"]
-    BuildQueue["BuildQueue"]
     BuildQueueCommand["BuildQueueCommand"]
-    BuildQueueFile["BuildQueueFile"]
-    BuildQueueLimits["BuildQueueLimits"]
-    BuildQueueMemory["BuildQueueMemory"]
-    BuildQueueView["BuildQueueView"]
     BuildsLog["BuildsLog"]
     CheckPrCommand["CheckPrCommand"]
     ChecklistCommentRenderer["ChecklistCommentRenderer"]
@@ -77,8 +74,6 @@ graph TD
     GitProcessApi["GitProcessApi"]
     GitStatusParser["GitStatusParser"]
     HarnessAgentActivityReader["HarnessAgentActivityReader"]
-    HomeConfigService["HomeConfigService"]
-    HomeDocKeys["HomeDocKeys"]
     HotfixPrPublisher["HotfixPrPublisher"]
     HotfixRedirect["HotfixRedirect"]
     HumanPostPrCommand["HumanPostPrCommand"]
@@ -92,7 +87,6 @@ graph TD
     MainFreshness["MainFreshness"]
     MainSyncFileStore["MainSyncFileStore"]
     MainSyncStatusService["MainSyncStatusService"]
-    MemoryProbeApi["MemoryProbeApi"]
     MergeBodyTempFile["MergeBodyTempFile"]
     MergeEnd["MergeEnd"]
     MergeInfoIndex["MergeInfoIndex"]
@@ -178,26 +172,26 @@ graph TD
     BranchReaper --> GitProcessApi
     BranchReaper --> MergedBranchesService
     BuildAffected --> BranchIdentity
+    BuildAffected --> BuildDaemonClient
     BuildAffected --> BuildGateLog
     BuildAffected --> BuildProcessName
-    BuildAffected --> BuildQueue
     BuildAffected --> BuildsLog
-    BuildAffected --> HomeConfigService
-    BuildAffected --> MachineApi
     BuildAffected --> StageOutputLog
     BuildArtifactGate --> BuildAffected
     BuildArtifactGate --> GeneratedArtifactRegistry
     BuildArtifactGate --> GitExec
     BuildCommand --> BuildAffected
-    BuildCommand --> BuildsLog
-    BuildCommand --> HomeConfigService
-    BuildCommand --> MachineApi
     BuildCommand --> RepoRootFinder
+    BuildDaemonClient --> BuildDaemonHostApi
+    BuildDaemonClient --> BuildDaemonVersion
+    BuildDaemonClient --> DotWebpieces
+    BuildDaemonClient --> MachineApi
+    BuildDaemonClient --> TimerApi
+    BuildDaemonVersion --> BuildsLog
     BuildGateLog --> GateLogFile
     BuildGateLog --> GitProcessApi
     BuildGateLog --> NativeProcessApi
     BuildGateLog --> StageOutputLog
-    BuildMemoryProfiles --> AtomicFile
     BuildProcessName --> NodeProcessName
     BuildProcessName --> TimerApi
     BuildPushDevCommand --> AiBranchName
@@ -212,29 +206,10 @@ graph TD
     BuildPushDevCommand --> PushDevStateStore
     BuildPushDevCommand --> RepoRootFinder
     BuildPushDevCommand --> VerifiedDevCopyStore
-    BuildQueue --> AtomicFile
-    BuildQueue --> BuildMemoryProfiles
-    BuildQueue --> BuildQueueFile
-    BuildQueue --> BuildQueueLimits
-    BuildQueue --> BuildQueueMemory
-    BuildQueue --> BuildQueueView
-    BuildQueue --> BuildsLog
-    BuildQueue --> DotWebpieces
-    BuildQueue --> MachineApi
-    BuildQueue --> TimerApi
-    BuildQueueCommand --> BuildQueue
-    BuildQueueCommand --> BuildQueueMemory
-    BuildQueueCommand --> BuildQueueView
+    BuildQueueCommand --> BuildDaemonClient
     BuildQueueCommand --> BuildsLog
-    BuildQueueCommand --> HomeConfigService
     BuildQueueCommand --> MachineApi
     BuildQueueCommand --> TimerApi
-    BuildQueueFile --> AtomicFile
-    BuildQueueFile --> MachineApi
-    BuildQueueLimits --> HomeConfigService
-    BuildQueueMemory --> MemoryProbeApi
-    BuildQueueView --> BuildMemoryProfiles
-    BuildQueueView --> BuildsLog
     BuildsLog --> DotWebpieces
     BuildsLog --> MachineApi
     CheckPrCommand --> GateTokenService
@@ -342,7 +317,6 @@ graph TD
     GitExec --> GitProcessApi
     GitExec --> GitStatusParser
     GitExec --> RepoRootFinder
-    HomeConfigService --> HomeDocKeys
     HotfixPrPublisher --> GitExec
     HotfixPrPublisher --> NativeProcessApi
     HotfixPrPublisher --> PrNumberPredictor

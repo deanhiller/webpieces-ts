@@ -1,14 +1,12 @@
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import {
-    BUILD_QUEUE_STATUS_FILE, PID_START_TOLERANCE_MS, QUEUE_PLACE_FIFO, RuleFailError,
-} from '@webpieces/rules-config';
+import { PID_START_TOLERANCE_MS, RuleFailError } from '@webpieces/rules-config';
 import { ShellTerminationDto } from '@webpieces/tooling-common';
-import { CheckoutLayout, MockScheduledTask, ScriptedShellRun, specTempDirs } from '@webpieces/tooling-testkit';
+import { CheckoutLayout, ScriptedShellRun, specTempDirs } from '@webpieces/tooling-testkit';
 
 import { CapturedOutput, PrGateFeature } from '../../__tests__/feature-harness';
-import { BuildAffected, BuildGateOptions } from './build-affected';
+import { BuildAffected, BuildGateOptions, QUEUE_PLACE_FIFO } from './build-affected';
 import { BUILD_STAGE, REVIEW_STAGE } from './build-gate-log';
 import { MAX_PROCESS_NAME } from '@webpieces/rules-config';
 import { RepoConfigFixture } from './repo-config-testkit';
@@ -16,13 +14,14 @@ import { BuildQueueCommand, BuildQueueOptions } from '../commands/build-queue-co
 import { WorkTicket } from './work-ticket';
 
 /**
- * ══ BUILD QUEUE VISIBILITY (#1483) ══════════════════════════════════════════════════════════════════
+ * ══ BUILD QUEUE VISIBILITY (#1483, on the build daemon since #1495) ═════════════════════════════════
  *
  * Feature tests through the ONE build runner (`BuildAffected`) and `wp-build-queue` (`BuildQueueCommand`),
- * resolved from the shipped container with only the edges mocked: the build command, the clock, and the
- * MACHINE — a throwaway HOME, a process table the test edits (dead pids, and when the process holding a pid
- * was STARTED, which is how a recycled pid is staged), and the hard-link call. No process is started, no
- * file is linked, and no real time passes.
+ * resolved from the shipped container with only the edges mocked: the build command, the clock, the build
+ * daemon's socket (an in-memory one, with the REAL daemon running in this process), and the MACHINE — a
+ * throwaway HOME, a process table the test edits (dead pids, and when the process holding a pid was
+ * STARTED, which is how a recycled pid is staged), and the hard-link call. No process is started, no file is
+ * linked, and no real time passes.
  */
 
 let feature: PrGateFeature;
@@ -79,9 +78,9 @@ function dotWebpieces(...parts: string[]): string {
     return path.join(feature.machine.homeDir(), '.webpieces', ...parts);
 }
 
-function optIn(max: number): void {
+function maxBuilds(max: number): void {
     fs.mkdirSync(dotWebpieces(), { recursive: true });
-    fs.writeFileSync(dotWebpieces('config.json'), JSON.stringify({ experimental: { maxConcurrentBuilds: max } }));
+    fs.writeFileSync(dotWebpieces('config.json'), JSON.stringify({ maxConcurrentBuilds: max }));
 }
 
 /** Write this repo's config into `dir` (build command `build-<name>`) and script its short sha. */
@@ -109,13 +108,6 @@ function build(name: string, dir: string = repo(name)): HeldBuild {
 
 async function settle(): Promise<void> {
     for (let i = 0; i < 50; i += 1) await new Promise<void>((resolve: () => void): void => void setImmediate(resolve));
-}
-
-async function runPolls(): Promise<void> {
-    const polls = feature.timer.getScheduledTasks()
-        .filter((t: MockScheduledTask): boolean => t.task.description === 'build-queue poll');
-    for (const task of polls) task.run();
-    await settle();
 }
 
 function ledger(): string[] {
@@ -161,83 +153,45 @@ async function refusal(id: string): Promise<RuleFailError> {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** `wp-build-queue` with no daemon running lists the LEDGER's live builds — which is where a pid is judged. */
+async function ledgerListing(): Promise<string> {
+    return queueCommand(new BuildQueueOptions(false, ''));
+}
+
 describe('a recycled pid is not a running build', () => {
-    it('a START whose pid now names a process started AFTER the row holds no slot', async () => {
-        optIn(1);
-        const rowMs = Date.now() - 6 * DAY_MS;
-        startRow('f6a6159d-dead-build', 87927, rowMs);
+    it('a START whose pid now names a process started AFTER the row is not listed', async () => {
+        startRow('f6a6159d-dead-build', 87927, Date.now() - 6 * DAY_MS);
         // pid 87927 is alive — but the kernel gave it to a node process started a minute ago.
         feature.machine.startedAt(87927, Date.now() - 60_000);
-        const a = build('a');
-        await settle();
-        expect(a.started()).toBe(true);
-        await a.end();
-        expect(a.error).toBeNull();
-        expect(await queueCommand(new BuildQueueOptions(false, ''))).not.toContain('f6a6159d-dead-build');
+        const text = await ledgerListing();
+        expect(text).toContain('No build daemon (wp-buildd) is running');
+        expect(text).not.toContain('f6a6159d-dead-build');
     });
 
-    it('a START whose pid was started before the row IS that build, and still holds its slot', async () => {
-        optIn(1);
+    it('a START whose pid was started before the row IS that build, and is listed', async () => {
         const rowMs = Date.now() - 60_000;
         startRow('live-build', 555, rowMs);
         feature.machine.startedAt(555, rowMs - 2_000);
-        const a = build('a');
-        await settle();
-        expect(a.started()).toBe(false);
-        expect(fs.readFileSync(dotWebpieces(BUILD_QUEUE_STATUS_FILE), 'utf8')).toContain('id=live-build');
+        expect(await ledgerListing()).toContain('id=live-build');
         feature.machine.kill(555);
-        await runPolls();
-        expect(a.started()).toBe(true);
-        await a.end();
+        expect(await ledgerListing()).not.toContain('id=live-build');
     });
 
     it('a process started within the tolerance after the row (ps rounds to whole seconds) is still that build', async () => {
-        optIn(1);
         const rowMs = Date.now() - 60_000;
         startRow('rounded', 556, rowMs);
         feature.machine.startedAt(556, rowMs + PID_START_TOLERANCE_MS);
-        const a = build('a');
-        await settle();
-        expect(a.started()).toBe(false);
-        feature.machine.kill(556);
-        await runPolls();
-        await a.end();
+        expect(await ledgerListing()).toContain('id=rounded');
     });
 
     it('when the OS cannot say when a pid started, an alive pid is live — the behaviour before the fix', async () => {
-        optIn(1);
         startRow('unknown-start', 557, Date.now() - 6 * DAY_MS);
-        const a = build('a');
-        await settle();
-        expect(a.started()).toBe(false);
-        feature.machine.kill(557);
-        await runPolls();
-        await a.end();
-    });
-
-    it('a queue entry whose pid was recycled is dropped like a dead one', async () => {
-        optIn(1);
-        feature.timer.setNow(Date.now());
-        fs.writeFileSync(dotWebpieces('build-queue.json'), JSON.stringify({
-            max: 1,
-            running: [{
-                id: 'ghost', pid: 23876, by: 'build', repo: '/elsewhere', tree: 'primary', branch: 'x',
-                hotfix: false, enqueuedMs: Date.now() - DAY_MS, startedMs: Date.now() - DAY_MS, detail: '',
-            }],
-            waiting: [],
-        }));
-        feature.machine.startedAt(23876, Date.now() - 60_000);
-        const a = build('a');
-        await settle();
-        expect(a.started()).toBe(true);
-        await a.end();
-        expect(fs.readFileSync(dotWebpieces('build-queue.json'), 'utf8')).not.toContain('ghost');
+        expect(await ledgerListing()).toContain('id=unknown-start');
     });
 });
 
 describe('pnpm wp-build-queue --release <id>', () => {
-    it('closes a dead build with DONE-FAIL exit=137, took/total from its START, and refreshes the status file', async () => {
-        optIn(2);
+    it('closes a dead build with DONE-FAIL exit=137, took/total from its START', async () => {
         const rowMs = Date.now() - 10 * 60_000;
         startRow('0cc58687-dead', 23876, rowMs, 90_000);
         // The ledger cannot tell this one from a live build (no start time) until its pid dies.
@@ -254,11 +208,10 @@ describe('pnpm wp-build-queue --release <id>', () => {
         expect(took).toBeGreaterThanOrEqual(10 * 60_000);
         expect(took).toBeLessThan(11 * 60_000);
         expect(Number(field(done[0], 'total'))).toBe(took + 90_000);
-        expect(fs.readFileSync(dotWebpieces(BUILD_QUEUE_STATUS_FILE), 'utf8')).toContain('Slots: 0 of 2 busy');
     });
 
-    it('frees the slot a recycled-pid build was holding, and a second release says it is already done', async () => {
-        optIn(1);
+    it('closes a recycled-pid build, a second release says it is already done, and builds still run', async () => {
+        maxBuilds(1);
         const rowMs = Date.now() - DAY_MS;
         startRow('stuck', 87927, rowMs);
         feature.machine.startedAt(87927, Date.now() - 1_000);
@@ -274,7 +227,6 @@ describe('pnpm wp-build-queue --release <id>', () => {
     });
 
     it('REFUSES a build that is genuinely still running, and writes nothing', async () => {
-        optIn(1);
         const rowMs = Date.now() - 60_000;
         startRow('running-now', 4321, rowMs);
         feature.machine.startedAt(4321, rowMs - 500);
@@ -296,7 +248,7 @@ describe('pnpm wp-build-queue --release <id>', () => {
         expect(rowsFor('DONE-FAIL')).toEqual([]);
     });
 
-    it('says so, instead of claiming the slot is free, when the row could not be written', async () => {
+    it('says so when the row could not be written', async () => {
         startRow('readonly', 14, Date.now() - 60_000);
         feature.machine.kill(14);
         fs.chmodSync(dotWebpieces('builds.log'), 0o444);
@@ -316,36 +268,37 @@ describe('pnpm wp-build-queue --release <id>', () => {
 });
 
 describe('queue WAIT and BUILD time are two numbers', () => {
-    it('running builds show waited and building separately; queued builds show waiting', async () => {
-        optIn(1);
+    it('running builds show waited and building separately; waiting builds show waiting', async () => {
+        maxBuilds(1);
         const t0 = 1_800_000_000_000;
         feature.timer.setNow(t0);
         const a = build('a');
         await settle();
         const b = build('b');
         await settle();
+        expect(b.started()).toBe(false);
         feature.timer.setNow(t0 + 90_000);
         await a.end();
-        await runPolls();
+        await settle();
         expect(b.started()).toBe(true);
         const c = build('c');
         await settle();
         feature.timer.setNow(t0 + 90_000 + 45_000);
 
         const text = await queueCommand(new BuildQueueOptions(false, ''));
-        expect(text).toContain('branch=dean/b ticket=none stage=build running — waited 1m 30s, building 0m 45s');
-        expect(text).toContain('branch=dean/c ticket=none stage=build queued — waiting 0m 45s');
+        expect(text).toContain('branch=dean/b ticket=none stage=build — waited 1m 30s, building 0m 45s');
+        expect(text).toContain('branch=dean/c ticket=none stage=build — waiting 0m 45s');
         await b.end();
-        await runPolls();
+        await settle();
         await c.end();
+        expect([a.error, b.error, c.error]).toEqual([null, null, null]);
     });
 
-    it('a build outside the queue shows its build time only', async () => {
-        optIn(2);
+    it('with no daemon running, a ledger build shows its build time only', async () => {
         startRow('outside', 777, Date.now() - 125_000);
         feature.timer.setNow(Date.now());
         const text = await queueCommand(new BuildQueueOptions(false, ''));
-        expect(text).toMatch(/stage=review running — building 2m 0[45]s \(outside the queue\) id=outside/);
+        expect(text).toMatch(/stage=review pid=777 building 2m 0[45]s id=outside/);
     });
 });
 
@@ -423,14 +376,20 @@ describe('build processes are named after the TICKET they build for (#1491)', ()
     });
 
     it('records the ticket on the ledger rows, and wp-build-queue shows it', async () => {
-        optIn(2);
+        maxBuilds(1);
         const a = new HeldBuild('a', repo('a', 'monorepo6'), new WorkTicket('linear', 'one-5705'));
         await settle();
+        // b WAITS for the build daemon (one slot), so it writes a QUEUED row too — both carry the ticket.
+        const b = new HeldBuild('b', repo('b', 'monorepo7'), new WorkTicket('gh', '1491'));
+        await settle();
         expect(rowsFor('START').map((row: string): string => field(row, 'ticket'))).toEqual(['linear-one-5705']);
-        expect(rowsFor('QUEUED').map((row: string): string => field(row, 'ticket'))).toEqual(['linear-one-5705']);
+        expect(rowsFor('QUEUED').map((row: string): string => field(row, 'ticket'))).toEqual(['gh-1491']);
         const text = await queueCommand(new BuildQueueOptions(false, ''));
-        expect(text).toContain('ticket=linear-one-5705 stage=build running');
+        expect(text).toContain('ticket=linear-one-5705 stage=build — waited');
+        expect(text).toContain('ticket=gh-1491 stage=build — waiting');
         await a.end();
+        await settle();
+        await b.end();
     });
 
     it('cuts a long ticket name to the 32 characters macOS shows, never ending on a dash', async () => {

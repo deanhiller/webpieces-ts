@@ -1,7 +1,7 @@
 # Build verification
 
 Moved verbatim out of `CLAUDE.md`. Read this before you run a build, when a build failed and you need
-its log, when a build is REFUSED for contention, or when you are tempted to add a leg to the verify
+its log, when a build is WAITING for the machine-wide build daemon, or when you are tempted to add a leg to the verify
 chain.
 
 ## Build Verification (CRITICAL)
@@ -102,16 +102,14 @@ Practical consequence: a full `pnpm exec vitest run packages apps` sweep is expe
 contention. Run it **once**, before you post the PR — not after every edit. During the edit loop, run
 the one spec file you are changing.
 
-**Contention is now MEASURED, not guessed at, and `wp-build` acts on it.** Every build on this machine
-— `wp-build` and both PR-gate stages — writes a row to one machine-wide ledger, and `wp-build` REFUSES
-when the box is already at its limit rather than making a fourth build everybody's problem. The gate
-stages are never refused. When you meet that refusal, take its first cure: run the gate you were going
-to run anyway, which runs the same `buildCommand`. A machine that opts into the machine-wide build QUEUE
-(issue #1474) gets no refusal at all: every `wp-*` build, the gate stages included, waits its turn for a
-slot and then runs — a waiting build is not a hung one, so keep waiting on the same command.
-`ci:local` and a hand-typed `nx affected` bypass that queue entirely; they neither wait nor count. **`.webpieces/instruct-ai/webpieces.buildlog.md` has
-the ledger's location, its row format, the grep recipes, the limit's config key and the `--force`
-escape** — read it there, not here, for the reason in the corollary in
+**Contention is now MEASURED, not guessed at, and one machine-wide build daemon acts on it** (issue
+#1495). Every `wp-*` build — `wp-build`, both PR-gate stages, the dev and hotfix builds — is admitted by
+`wp-buildd` against the machine's used memory: it admits freely under a low mark, holds between the marks,
+and above the high mark stops the newest build, which then re-runs by itself, first in line. Nothing
+refuses; a waiting build is not a hung one, and it starts by itself in the same command — waiting on that
+one call is the efficient option. `ci:local` and a hand-typed `nx affected` bypass the daemon; they
+neither wait nor count. **`.webpieces/instruct-ai/webpieces.buildlog.md` has the ledger's location, its
+row format, the grep recipes, the daemon's settings and status file, and the `--force` escape** — read it there, not here, for the reason in the corollary in
 `.claude/rules/no-backwards-compat.md`: a path copied into this hand-written file is exactly what goes
 stale on the next release.
 

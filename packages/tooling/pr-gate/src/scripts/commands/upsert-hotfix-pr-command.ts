@@ -1,12 +1,12 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { BranchIdentity } from '@webpieces/repo-workflow-core';
-import { CliExitError, GateTokenService, QUEUE_PLACE_HOTFIX_FIRST, PrGateConfig, PrSummary, RepoRootFinder, ReviewJsonService, loadAndValidate, writeTemplate, TICKET_ARGS } from '@webpieces/rules-config';
+import { CliExitError, GateTokenService, PrGateConfig, PrSummary, RepoRootFinder, ReviewJsonService, loadAndValidate, writeTemplate, TICKET_ARGS } from '@webpieces/rules-config';
 import { NativeProcessApi } from '@webpieces/tooling-common';
 import { injectable, bindingScopeValues } from 'inversify';
 import { AiBranchName } from '../workflow/git-readAiBranchName';
 import { GitExec } from '../workflow/git-exec';
-import { BuildAffected, BuildGateOptions } from '../workflow/build-affected';
+import { BuildAffected, BuildGateOptions, QUEUE_PLACE_HOTFIX_FIRST } from '../workflow/build-affected';
 import { WorkTicket } from '../workflow/work-ticket';
 import { BuildArtifactGate } from '../workflow/build-artifact-gate';
 import { FINISH_STAGE } from '../workflow/build-gate-log';

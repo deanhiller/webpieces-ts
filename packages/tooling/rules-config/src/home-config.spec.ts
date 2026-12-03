@@ -8,8 +8,8 @@ import {
     DEFAULT_MAX_CONCURRENT_BUILDS, HomeConfig, HomeConfigService, RETIRED_HOME_CONFIG_KEYS, ENDED_EXPERIMENTS,
     HOME_EXPERIMENTAL_SECTION,
     HOME_KEY_MAX_CONCURRENT_BUILDS,
-    HOME_KEY_BUILD_QUEUE_MEMORY_GUARD,
-    ALLOWED_EXPERIMENTAL, ALLOWED_EXPERIMENTAL_NUMBERS, ALLOWED_TOP_LEVEL,
+    HOME_KEY_BUILD_MEMORY_HIGH_MARK_GB, HOME_KEY_BUILD_MEMORY_LOW_MARK_GB, HOME_KEY_PRIORITY_REPOS,
+    ALLOWED_EXPERIMENTAL, ALLOWED_TOP_LEVEL, ALLOWED_TOP_LEVEL_NUMBERS, ALLOWED_TOP_LEVEL_STRING_LISTS,
     HOME_KEY_DOC, HOME_KEY_AI_DOC, DOCUMENTATION_KEYS,
 } from './home-config';
 
@@ -28,19 +28,26 @@ function fakeHome(): string {
 }
 
 /**
- * A sample value of the RIGHT TYPE for `key`, chosen off the exported type lists rather than hardcoded per
- * key — which is what keeps the two cross-version invariants below covering a NEW key automatically.
- *
- * Two variants, because the invariants need both: `defaultValueFor` writes what the loader would have read
- * anyway (so "present" and "absent" must agree), and `nonDefaultValueFor` writes something the loader
- * cannot be reading by accident (so a key read correctly beside an unknown one is actually proven).
+ * A sample value for an understood `experimental.*` key that the loader cannot be reading by accident, so a
+ * key read correctly beside an unknown one is actually proven. There is no such key today (#1494, #1495);
+ * a future one walks through here automatically.
  */
-function defaultValueFor(key: string): boolean | number {
-    return ALLOWED_EXPERIMENTAL_NUMBERS.includes(key) ? DEFAULT_MAX_CONCURRENT_BUILDS : false;
+function nonDefaultValueFor(key: string): boolean {
+    void key;
+    return true;
 }
 
-function nonDefaultValueFor(key: string): boolean | number {
-    return ALLOWED_EXPERIMENTAL_NUMBERS.includes(key) ? DEFAULT_MAX_CONCURRENT_BUILDS + 4 : true;
+/**
+ * A sample of the right type for every TOP-LEVEL setting (#1495) — walked off the exported lists, so a new
+ * top-level key is covered by the cross-version invariants the moment it is added.
+ */
+// webpieces-disable no-any-unknown -- a JSON document under construction
+function topLevelSample(omit = ''): Record<string, unknown> {
+    // webpieces-disable no-any-unknown -- ditto
+    const doc: Record<string, unknown> = {};
+    for (const key of ALLOWED_TOP_LEVEL_NUMBERS) if (key !== omit) doc[key] = 7;
+    for (const key of ALLOWED_TOP_LEVEL_STRING_LISTS) if (key !== omit) doc[key] = ['some-repo'];
+    return doc;
 }
 
 function writeConfig(home: string, contents: string): string {
@@ -146,7 +153,7 @@ describe('ABSENT ~/.webpieces/config.json — the default state, and never an er
         expect((): HomeConfig => new HomeConfigService().load(home)).not.toThrow();
         const loaded = new HomeConfigService().load(home);
         expect(loaded.maxConcurrentBuilds).toBe(DEFAULT_MAX_CONCURRENT_BUILDS);
-        expect(loaded.buildQueue).toBe(false);
+        expect(loaded.priorityRepos).toEqual([]);
     });
 });
 
@@ -174,9 +181,11 @@ describe('ENDED experiments (#1494) — a file still carrying them loads, with a
     it('loads a file carrying every ended key, in BOTH values, PLUS unknown future keys — no rejection', () => {
         for (const value of [true, false]) {
             const home = fakeHome();
-            const experimental: Record<string, unknown> = { someFutureFlag: true, [HOME_KEY_MAX_CONCURRENT_BUILDS]: 5 };
+            const experimental: Record<string, unknown> = { someFutureFlag: true };
             for (const key of ENDED_1494) experimental[key] = value;
-            writeConfig(home, JSON.stringify({ futureSection: { anything: 1 }, experimental }));
+            writeConfig(home, JSON.stringify({
+                futureSection: { anything: 1 }, [HOME_KEY_MAX_CONCURRENT_BUILDS]: 5, experimental,
+            }));
             let loaded: HomeConfig | null = null;
             const warnings = captureWarnings((): void => { loaded = new HomeConfigService().load(home); });
             // It LOADED, and the one key this release still reads was read — the ended keys changed nothing.
@@ -214,31 +223,26 @@ describe('PRESENT ~/.webpieces/config.json — rejected shapes', () => {
      * required key makes the set of valid files EMPTY: omit it and the new release rejects the file,
      * add it and every older release rejects it as unknown. Both rejections block.
      *
-     * So every key must load from a file that does not mention it. This test enumerates the accepted
-     * keys one at a time and asserts each is independently omittable — it goes red the moment somebody
-     * reintroduces a required read, which is the mistake this suite exists to prevent.
-     *
-     * IT WALKS `ALLOWED_EXPERIMENTAL` ITSELF, not a hand-written copy of it. That is the point of the
-     * export: a list restated here would cover the keys that existed the day it was written, so the NEXT
-     * key added to the loader would silently escape the invariant — and nobody would find out until an
-     * older release on somebody else's repo started rejecting the file. Walking the real constant makes a
-     * new key covered the moment it appears.
+     * So every key must load from a file that does not mention it. The test below enumerates the accepted
+     * TOP-LEVEL keys one at a time and asserts each is independently omittable. There is no understood
+     * `experimental.*` key left to walk (#1494 and #1495 ended them all); this pins that, so the day one is
+     * added again it gets its own walked omit-any-key test rather than escaping the invariant.
      */
-    it('accepts a file that omits ANY given key — a required key would be unsatisfiable across versions', () => {
-        const everyKey: readonly string[] = ALLOWED_EXPERIMENTAL;
-        // A guard on the guard: an empty (or accidentally emptied) list would make the loop vacuous and
-        // this test green for the wrong reason.
-        expect(everyKey.length).toBeGreaterThan(0);
+    it('has no understood experimental key today, so the top-level walk below carries the invariant', () => {
+        expect(ALLOWED_EXPERIMENTAL).toEqual([]);
+        expect(ALLOWED_TOP_LEVEL).toContain(HOME_EXPERIMENTAL_SECTION);
+    });
+
+    // The same invariant for the TOP-LEVEL settings the build daemon reads (#1495).
+    it('accepts a file that omits ANY top-level setting', () => {
+        const everyKey = [...ALLOWED_TOP_LEVEL_NUMBERS, ...ALLOWED_TOP_LEVEL_STRING_LISTS];
+        expect(everyKey.length).toBeGreaterThan(3);
         for (const omitted of everyKey) {
-            const experimental: Record<string, boolean | number> = {};
-            for (const key of everyKey) if (key !== omitted) experimental[key] = defaultValueFor(key);
             const home = fakeHome();
-            writeConfig(home, JSON.stringify({ experimental }));
+            writeConfig(home, JSON.stringify(topLevelSample(omitted)));
             const loaded = new HomeConfigService().load(home);
-            // Every PRESENT key was written its OWN declared default, and every ABSENT key reads that same
-            // default, so the loaded config is identical whichever key was omitted. That is the policy —
-            // "present at its default" and "absent" are one state, per key, with no exception to keep in step.
-            expect(loaded.maxConcurrentBuilds).toBe(DEFAULT_MAX_CONCURRENT_BUILDS);
+            expect(loaded.maxConcurrentBuilds).toBe(omitted === HOME_KEY_MAX_CONCURRENT_BUILDS ? DEFAULT_MAX_CONCURRENT_BUILDS : 7);
+            expect(loaded.priorityRepos).toEqual(omitted === HOME_KEY_PRIORITY_REPOS ? [] : ['some-repo']);
         }
     });
 
@@ -253,7 +257,7 @@ describe('PRESENT ~/.webpieces/config.json — rejected shapes', () => {
             writeConfig(home, body);
             const loaded = new HomeConfigService().load(home);
             expect(loaded.maxConcurrentBuilds).toBe(DEFAULT_MAX_CONCURRENT_BUILDS);
-            expect(loaded.buildQueue).toBe(false);
+            expect(loaded.priorityRepos).toEqual([]);
         }
     });
 
@@ -282,7 +286,7 @@ describe('PRESENT ~/.webpieces/config.json — rejected shapes', () => {
     // agent that cannot work out the right shape has no exit.
     it('always names the file and says deleting it is a valid fix', () => {
         const home = fakeHome();
-        const p = writeConfig(home, JSON.stringify({ experimental: { [HOME_KEY_MAX_CONCURRENT_BUILDS]: 0 } }));
+        const p = writeConfig(home, JSON.stringify({ [HOME_KEY_MAX_CONCURRENT_BUILDS]: 0 }));
         const msg = loadError(home).message;
         expect(msg).toContain(p);
         expect(msg).toContain('deleting it outright is a valid fix');
@@ -290,10 +294,12 @@ describe('PRESENT ~/.webpieces/config.json — rejected shapes', () => {
 });
 
 /**
- * THE POLICY GUARD, mirroring `retired-config-keys.spec.ts`: a retired key must FAIL the load with an
- * instruction naming its destination. If someone re-adds a fallback that quietly accepts one, this goes red.
+ * RETIRED KEYS ARE IGNORED WITH A NOTICE, NEVER REJECTED (#1495). Dean, on #1495: "Retired keys are
+ * ignored, with at most a notice — never rejected." One machine-global file is read by old AND new releases
+ * at once, so a key one release retired may be exactly what another release on the same machine still reads.
+ * The notice carries the key's migration, so nothing is lost by not throwing.
  */
-describe('RETIRED_HOME_CONFIG_KEYS — the no-back-compat guard', () => {
+describe('RETIRED_HOME_CONFIG_KEYS — ignored with a notice naming the migration', () => {
     it('has at least one entry (an empty table would make every case below vacuous)', () => {
         expect(RETIRED_HOME_CONFIG_KEYS.length).toBeGreaterThan(0);
     });
@@ -305,43 +311,76 @@ describe('RETIRED_HOME_CONFIG_KEYS — the no-back-compat guard', () => {
         }
     });
 
-    it('actually FAILS the load, naming the destination and the mechanical edit', () => {
+    it('LOADS a file carrying any retired key, and the notice names its destination and the edit', () => {
         for (const entry of RETIRED_HOME_CONFIG_KEYS) {
             const home = fakeHome();
             const parts = entry.key.split('.');
+            // webpieces-disable no-any-unknown -- a JSON document under construction
             const doc: Record<string, unknown> = parts.length === 1
                 ? { [parts[0]]: true }
                 : { [parts[0]]: { [parts[1]]: true } };
             writeConfig(home, JSON.stringify(doc));
-            const msg = loadError(home).message;
-            expect(msg).toContain(`"${entry.key}" is RETIRED`);
-            if (entry.movedTo === '') expect(msg).toContain('removed with no replacement');
-            else expect(msg).toContain(entry.movedTo);
-            expect(msg).toContain(entry.instruction);
+            let loaded: HomeConfig | null = null;
+            const warnings = captureWarnings((): void => { loaded = new HomeConfigService().load(home); });
+            expect(loaded, entry.key).not.toBeNull();
+            expect(warnings, entry.key).toContain(`"${entry.key}"`);
+            expect(warnings, entry.key).toContain('RETIRED');
+            if (entry.movedTo === '') expect(warnings).toContain('removed with no replacement');
+            else expect(warnings).toContain(entry.movedTo);
+            expect(warnings).toContain(entry.instruction);
         }
     });
 
-    /**
-     * RETIRED IS NOT "UNKNOWN", AND THIS IS THE ASSERTION THAT KEEPS THE TWO APART.
-     *
-     * Since an unrecognised key is now IGNORED with a warning, a retirement that fell through to the
-     * unknown path would not merely print the wrong words — it would silently drop a value the user
-     * wanted, while telling them their spelling might be off. The retirement table exists precisely
-     * because these keys carry a MIGRATION, so they must throw, and they must throw first.
-     */
-    it('reports a retired key as retired, and never as a merely-unrecognised one', () => {
+    it('reports a retired key as retired, and never as a possible typo or newer key', () => {
         const home = fakeHome();
         writeConfig(home, JSON.stringify({ experimental: { captureBuildGateLog: true } }));
-        const msg = loadError(home).message;
-        expect(msg).toContain('is RETIRED');
-        expect(msg).not.toContain('was IGNORED');
+        const warnings = captureWarnings((): void => { new HomeConfigService().load(home); });
+        expect(warnings).toContain('That key is RETIRED');
+        expect(warnings).not.toContain('If it is a typo');
+    });
+});
+
+/**
+ * THE #1495 FEATURE TEST: a file mixing RETIRED keys, ENDED experiments, the new top-level settings and keys
+ * from a FUTURE release still loads, and every setting this release understands is read correctly.
+ */
+describe('a config with retired, ended, current and future keys all at once still loads', () => {
+    it('loads, reads what it knows, and only warns about the rest', () => {
+        const home = fakeHome();
+        writeConfig(home, JSON.stringify({
+            maxConcurrentBuilds: 6,
+            buildMemoryHighMarkGb: 50,
+            buildMemoryLowMarkGb: 40,
+            priorityRepos: ['monorepo-nx1', '/abs/repo'],
+            buildMemoryPercentHigh: 80,
+            experimental: {
+                captureBuildGateLog: true,
+                maxConcurrentBuilds: 3,
+                buildQueueMemoryGuard: 2048,
+                'orphan-dir-sweep': true,
+                'a-flag-from-2027': true,
+            },
+        }));
+        let loaded: HomeConfig | null = null;
+        const warnings = captureWarnings((): void => { loaded = new HomeConfigService().load(home); });
+        const config = loaded as unknown as HomeConfig;
+        expect(config.maxConcurrentBuilds).toBe(6);
+        expect(config.buildMemoryHighMarkGb).toBe(50);
+        expect(config.buildMemoryLowMarkGb).toBe(40);
+        expect(config.priorityRepos).toEqual(['monorepo-nx1', '/abs/repo']);
+        expect(warnings).toContain('That key is RETIRED');
+        expect(warnings).toContain('"experimental.maxConcurrentBuilds"');
+        expect(warnings).toContain('"experimental.buildQueueMemoryGuard"');
+        expect(warnings).toContain('ENDED');
+        expect(warnings).toContain('"buildMemoryPercentHigh"');
+        expect(warnings).toContain('"experimental.a-flag-from-2027"');
     });
 
-    it('emits no unknown-key warning for a retired key — it throws before reaching that path', () => {
-        const home = fakeHome();
-        writeConfig(home, JSON.stringify({ experimental: { captureBuildGateLog: true } }));
-        const warnings = captureWarnings((): void => { loadError(home); });
-        expect(warnings).toBe('');
+    it('both ended build-queue experiments are recorded, each with a note on where its setting went', () => {
+        const keys = ENDED_EXPERIMENTS.map((e): string => e.key);
+        expect(keys).toEqual(expect.arrayContaining(['experimental.maxConcurrentBuilds', 'experimental.buildQueueMemoryGuard']));
+        const moved = ENDED_EXPERIMENTS.find((e): boolean => e.key === 'experimental.maxConcurrentBuilds');
+        expect(moved?.note).toContain('maxConcurrentBuilds');
     });
 });
 
@@ -369,13 +408,14 @@ describe('an UNKNOWN key is ignored, not rejected — because older releases sha
      * automatically cover any key added to the loader later.
      */
     it('loads every known key correctly even when an unknown key sits beside them', () => {
-        expect(ALLOWED_EXPERIMENTAL.length).toBeGreaterThan(0);
         const experimental: Record<string, boolean | number> = { 'a-key-from-the-future': true };
         for (const key of ALLOWED_EXPERIMENTAL) experimental[key] = nonDefaultValueFor(key);
         const home = fakeHome();
-        writeConfig(home, JSON.stringify({ experimental, aSectionFromTheFuture: { nested: 1 } }));
+        writeConfig(home, JSON.stringify({ ...topLevelSample(), experimental, aSectionFromTheFuture: { nested: 1 } }));
         const loaded = new HomeConfigService().load(home);
-        expect(loaded.maxConcurrentBuilds).toBe(DEFAULT_MAX_CONCURRENT_BUILDS + 4);
+        expect(loaded.maxConcurrentBuilds).toBe(7);
+        expect(loaded.buildMemoryHighMarkGb).toBe(7);
+        expect(loaded.priorityRepos).toEqual(['some-repo']);
         // …and the section that IS known is still the only one read, so a future sibling section cannot
         // change what this release does.
         expect(ALLOWED_TOP_LEVEL).toContain(HOME_EXPERIMENTAL_SECTION);
@@ -384,7 +424,7 @@ describe('an UNKNOWN key is ignored, not rejected — because older releases sha
     it('loads a file carrying a key from a hypothetical newer release', () => {
         const home = fakeHome();
         writeConfig(home, JSON.stringify({
-            experimental: { [HOME_KEY_MAX_CONCURRENT_BUILDS]: 2, 'some-future-flag': true },
+            [HOME_KEY_MAX_CONCURRENT_BUILDS]: 2, experimental: { 'some-future-flag': true },
         }));
         const loaded = new HomeConfigService().load(home);
         expect(loaded.maxConcurrentBuilds).toBe(2);
@@ -394,7 +434,7 @@ describe('an UNKNOWN key is ignored, not rejected — because older releases sha
         const home = fakeHome();
         writeConfig(home, JSON.stringify({
             preferences: { theme: 'dark' },
-            experimental: { [HOME_KEY_MAX_CONCURRENT_BUILDS]: 2 },
+            [HOME_KEY_MAX_CONCURRENT_BUILDS]: 2,
         }));
         const loaded = new HomeConfigService().load(home);
         expect(loaded.maxConcurrentBuilds).toBe(2);
@@ -410,7 +450,8 @@ describe('an UNKNOWN key is ignored, not rejected — because older releases sha
         const warnings = captureWarnings((): void => { new HomeConfigService().load(home); });
         expect(warnings).toContain('experimental.some-future-flag');
         expect(warnings).toContain('IGNORED');
-        expect(warnings).toContain(`"${HOME_EXPERIMENTAL_SECTION}.${HOME_KEY_MAX_CONCURRENT_BUILDS}"`);
+        // No experimental key is understood any more, and the warning says so rather than listing nothing.
+        expect(warnings).toContain('Understood here: nothing.');
     });
 
     // The "understood here" list is rendered at the LEVEL the bad key was found, so a mistyped section
@@ -421,7 +462,7 @@ describe('an UNKNOWN key is ignored, not rejected — because older releases sha
         const warnings = captureWarnings((): void => { new HomeConfigService().load(home); });
         expect(warnings).toContain('"experimentl"');
         expect(warnings).toContain(`Did you mean "${HOME_EXPERIMENTAL_SECTION}"?`);
-        expect(warnings).toContain(`Understood here: "${HOME_EXPERIMENTAL_SECTION}".`);
+        expect(warnings).toContain(`Understood here: "${HOME_EXPERIMENTAL_SECTION}", "${HOME_KEY_MAX_CONCURRENT_BUILDS}"`);
     });
 
     // The did-you-mean is what separates "you mistyped" from "this is newer than me", and it has to be
@@ -429,16 +470,16 @@ describe('an UNKNOWN key is ignored, not rejected — because older releases sha
     // now the suggestion is.
     it('suggests the near match for a one-character typo', () => {
         const home = fakeHome();
-        writeConfig(home, JSON.stringify({ experimental: { maxConcurrentBuildss: 2 } }));
+        writeConfig(home, JSON.stringify({ maxConcurrentBuildss: 2 }));
         const warnings = captureWarnings((): void => { new HomeConfigService().load(home); });
-        expect(warnings).toContain(`Did you mean "${HOME_EXPERIMENTAL_SECTION}.${HOME_KEY_MAX_CONCURRENT_BUILDS}"?`);
+        expect(warnings).toContain(`Did you mean "${HOME_KEY_MAX_CONCURRENT_BUILDS}"?`);
     });
 
     it('suggests the near match for a case-only typo, as it always did', () => {
         const home = fakeHome();
-        writeConfig(home, JSON.stringify({ experimental: { MAXCONCURRENTBUILDS: 2 } }));
+        writeConfig(home, JSON.stringify({ MAXCONCURRENTBUILDS: 2 }));
         const warnings = captureWarnings((): void => { new HomeConfigService().load(home); });
-        expect(warnings).toContain(`Did you mean "${HOME_EXPERIMENTAL_SECTION}.${HOME_KEY_MAX_CONCURRENT_BUILDS}"?`);
+        expect(warnings).toContain(`Did you mean "${HOME_KEY_MAX_CONCURRENT_BUILDS}"?`);
     });
 
     /**
@@ -464,9 +505,9 @@ describe('an UNKNOWN key is ignored, not rejected — because older releases sha
     // answered with a dead key's migration.
     it('prefers a near KNOWN key over a near RETIRED one', () => {
         const home = fakeHome();
-        writeConfig(home, JSON.stringify({ experimental: { maxConcurrentBuild: 2 } }));
+        writeConfig(home, JSON.stringify({ maxConcurrentBuild: 2 }));
         const warnings = captureWarnings((): void => { new HomeConfigService().load(home); });
-        expect(warnings).toContain(`Did you mean "${HOME_EXPERIMENTAL_SECTION}.${HOME_KEY_MAX_CONCURRENT_BUILDS}"?`);
+        expect(warnings).toContain(`Did you mean "${HOME_KEY_MAX_CONCURRENT_BUILDS}"?`);
         expect(warnings).not.toContain('RETIRED');
     });
 
@@ -483,7 +524,7 @@ describe('an UNKNOWN key is ignored, not rejected — because older releases sha
     /** An understood file stays completely silent — the absent-file promise extended to a valid one. */
     it('says nothing at all when every key is understood', () => {
         const home = fakeHome();
-        writeConfig(home, JSON.stringify({ experimental: { [HOME_KEY_MAX_CONCURRENT_BUILDS]: 2 } }));
+        writeConfig(home, JSON.stringify({ [HOME_KEY_MAX_CONCURRENT_BUILDS]: 2 }));
         const warnings = captureWarnings((): void => { new HomeConfigService().load(home); });
         expect(warnings).toBe('');
     });
@@ -505,18 +546,13 @@ describe('an UNKNOWN key is ignored, not rejected — because older releases sha
 });
 
 /**
- * `maxConcurrentBuilds` is the FIRST numeric key in this file, so it gets the same three-part treatment
- * every boolean key has: absent reads the declared default, a well-formed value is read through, and a
- * PRESENT value this release cannot make sense of is REJECTED rather than guessed at.
- *
- * The rejection line is the one worth pinning. "Known key, wrong type → REJECT" is the rule the boolean
- * reader already enforces, and it does NOT soften for a number: the values excluded here (a string, a
- * float, zero, a negative) are not "a newer release's spelling" — no release of webpieces has ever given
- * this key a meaning outside the positive integers — so ignoring them would silently disable the
- * concurrency check on a machine whose owner thought they had configured it.
+ * `maxConcurrentBuilds` (#1495: a normal TOP-LEVEL key, no longer an experiment): absent reads the declared
+ * default, a well-formed value is read through, and a PRESENT value this release cannot make sense of is
+ * REJECTED rather than guessed at — known key, wrong type.
  */
-describe('experimental.maxConcurrentBuilds — the first NUMERIC key', () => {
-    it('defaults to DEFAULT_MAX_CONCURRENT_BUILDS when the file is absent or does not name it', () => {
+describe('maxConcurrentBuilds — a top-level setting, default 20', () => {
+    it('defaults to DEFAULT_MAX_CONCURRENT_BUILDS (20) when the file is absent or does not name it', () => {
+        expect(DEFAULT_MAX_CONCURRENT_BUILDS).toBe(20);
         expect(new HomeConfigService().load(fakeHome()).maxConcurrentBuilds).toBe(DEFAULT_MAX_CONCURRENT_BUILDS);
         const home = fakeHome();
         writeConfig(home, JSON.stringify({ experimental: {} }));
@@ -525,50 +561,64 @@ describe('experimental.maxConcurrentBuilds — the first NUMERIC key', () => {
 
     it('reads a positive whole number through', () => {
         const home = fakeHome();
-        writeConfig(home, JSON.stringify({ experimental: { [HOME_KEY_MAX_CONCURRENT_BUILDS]: 7 } }));
+        writeConfig(home, JSON.stringify({ [HOME_KEY_MAX_CONCURRENT_BUILDS]: 7 }));
         expect(new HomeConfigService().load(home).maxConcurrentBuilds).toBe(7);
     });
 
     it.each([['"5"'], ['true'], ['0'], ['-2'], ['2.5'], ['null'], ['[]']])(
         'REJECTS %s, naming the key and the value', (bad: string): void => {
             const home = fakeHome();
-            writeConfig(home, `{"experimental":{"${HOME_KEY_MAX_CONCURRENT_BUILDS}":${bad}}}`);
-            // loadError asserts the throw is an InformAiError, like every other rejection here.
+            writeConfig(home, `{"${HOME_KEY_MAX_CONCURRENT_BUILDS}":${bad}}`);
             const message = loadError(home).message;
             expect(message).toContain(HOME_KEY_MAX_CONCURRENT_BUILDS);
             expect(message).toContain('POSITIVE WHOLE NUMBER');
         });
 });
 
-/**
- * `buildQueueMemoryGuard` (#1477) is an EXPERIMENT, so absent is OFF — and unlike `maxConcurrentBuilds`
- * there is no default threshold standing in for an absent key: no file, an empty section and a section
- * without the key all read as null. A present value is a minimum available MB, rejected exactly like the
- * other numeric key when it is not a positive whole number.
- */
-describe('experimental.buildQueueMemoryGuard — OFF unless written', () => {
-    it('is null (OFF) with no file, and with a file that does not name it', () => {
-        expect(new HomeConfigService().load(fakeHome()).buildQueueMemoryGuardMb).toBeNull();
-        const home = fakeHome();
-        writeConfig(home, JSON.stringify({ experimental: { [HOME_KEY_MAX_CONCURRENT_BUILDS]: 5 } }));
-        expect(new HomeConfigService().load(home).buildQueueMemoryGuardMb).toBeNull();
+/** The build daemon's memory band marks (#1495): GB numbers; absent derives them from this machine's RAM. */
+describe('buildMemoryHighMarkGb / buildMemoryLowMarkGb', () => {
+    it('are null (derived from RAM) when absent', () => {
+        const loaded = new HomeConfigService().load(fakeHome());
+        expect(loaded.buildMemoryHighMarkGb).toBeNull();
+        expect(loaded.buildMemoryLowMarkGb).toBeNull();
     });
 
-    it('reads a positive whole number of MB through', () => {
+    it('read a positive number of GB through, fractions included', () => {
         const home = fakeHome();
-        writeConfig(home, JSON.stringify({ experimental: { [HOME_KEY_BUILD_QUEUE_MEMORY_GUARD]: 2048 } }));
-        expect(new HomeConfigService().load(home).buildQueueMemoryGuardMb).toBe(2048);
+        writeConfig(home, JSON.stringify({ [HOME_KEY_BUILD_MEMORY_HIGH_MARK_GB]: 56, [HOME_KEY_BUILD_MEMORY_LOW_MARK_GB]: 44.5 }));
+        const loaded = new HomeConfigService().load(home);
+        expect(loaded.buildMemoryHighMarkGb).toBe(56);
+        expect(loaded.buildMemoryLowMarkGb).toBe(44.5);
     });
 
-    it.each([['"2048"'], ['true'], ['0'], ['-1'], ['1.5']])(
-        'REJECTS %s, and says deleting the key turns the guard OFF', (bad: string): void => {
-            const home = fakeHome();
-            writeConfig(home, `{"experimental":{"${HOME_KEY_BUILD_QUEUE_MEMORY_GUARD}":${bad}}}`);
-            const message = loadError(home).message;
-            expect(message).toContain(HOME_KEY_BUILD_QUEUE_MEMORY_GUARD);
-            expect(message).toContain('POSITIVE WHOLE NUMBER');
-            expect(message).toContain('delete the key to turn the memory guard OFF');
-        });
+    it.each([['"56"'], ['true'], ['0'], ['-1'], ['null']])('REJECTS %s', (bad: string): void => {
+        const home = fakeHome();
+        writeConfig(home, `{"${HOME_KEY_BUILD_MEMORY_HIGH_MARK_GB}":${bad}}`);
+        const message = loadError(home).message;
+        expect(message).toContain(HOME_KEY_BUILD_MEMORY_HIGH_MARK_GB);
+        expect(message).toContain('POSITIVE NUMBER of GB');
+    });
+});
+
+/** `priorityRepos` (#1495, "Priority lanes"): repo basenames or absolute paths; absent is no priority lane. */
+describe('priorityRepos', () => {
+    it('is empty when absent', () => {
+        expect(new HomeConfigService().load(fakeHome()).priorityRepos).toEqual([]);
+    });
+
+    it('reads a list of names and absolute paths, trimmed', () => {
+        const home = fakeHome();
+        writeConfig(home, JSON.stringify({ [HOME_KEY_PRIORITY_REPOS]: [' monorepo-nx1 ', '/Users/me/ws/webpieces-ts30'] }));
+        expect(new HomeConfigService().load(home).priorityRepos).toEqual(['monorepo-nx1', '/Users/me/ws/webpieces-ts30']);
+    });
+
+    it.each([['"monorepo-nx1"'], ['[""]'], ['[1]'], ['{}'], ['true']])('REJECTS %s', (bad: string): void => {
+        const home = fakeHome();
+        writeConfig(home, `{"${HOME_KEY_PRIORITY_REPOS}":${bad}}`);
+        const message = loadError(home).message;
+        expect(message).toContain(HOME_KEY_PRIORITY_REPOS);
+        expect(message).toContain('JSON ARRAY');
+    });
 });
 
 /**

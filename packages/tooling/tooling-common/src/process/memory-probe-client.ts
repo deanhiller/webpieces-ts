@@ -2,7 +2,7 @@ import { bindingScopeValues, injectable } from 'inversify';
 
 import {
     MEMORY_PRESSURE_CRITICAL, MEMORY_PRESSURE_NORMAL, MEMORY_PRESSURE_UNKNOWN, MEMORY_PRESSURE_WARN,
-    MemoryPressure, MemoryProbeApi, MemorySampleDto,
+    MemoryPressure, MemoryProbeApi, MemorySampleDto, ProcessRowDto,
 } from './memory-probe-api';
 import { NativeProcessApi } from './native-process-api';
 
@@ -18,12 +18,13 @@ const BYTES_PER_MB = 1024 * 1024;
  *
  *   • macOS — ONE `sysctl -n hw.memsize vm.swapusage kern.memorystatus_vm_pressure_level` (total RAM,
  *     swap total/used, and the kernel's own pressure level 1/2/4 — the number `memory_pressure` prints,
- *     without that tool's slow sampling), plus `vm_stat`, whose free + inactive + speculative pages are
- *     what macOS can hand a new process without swapping.
+ *     without that tool's slow sampling), plus `vm_stat`, whose free + inactive + speculative + purgeable
+ *     pages are what macOS can reclaim for a new process without swapping. The build daemon's "used" (#1495)
+ *     is total minus exactly this — never swap.
  *   • Linux — `cat /proc/meminfo /proc/pressure/memory`: MemTotal, MemAvailable, SwapTotal, SwapFree, and
  *     the PSI averages when the kernel has them (an older kernel without PSI is pressure UNKNOWN).
  *   • anything else, or any answer that does not parse — null. A broken probe never fails a build.
- *   • one build's own process tree (#1482) — `ps -A -o pid=,ppid=,rss=` on both, see `processTreeRssMb`.
+ *   • the whole process table (#1495) — `ps -A -o pid=,ppid=,rss=,etime=,args=` on both, see `processes`.
  */
 @injectable(bindingScopeValues.Singleton)
 export class MemoryProbeClient extends MemoryProbeApi {
@@ -36,34 +37,34 @@ export class MemoryProbeClient extends MemoryProbeApi {
     }
 
     /**
-     * ONE `ps -A -o pid=,ppid=,rss=` (the same flags on macOS and Linux; `rss` is in KB), then the tree
-     * under `rootPid` walked in memory. A few milliseconds — cheap enough to run every ten seconds.
+     * ONE `ps -A -o pid=,ppid=,rss=,etime=,args=` (the same flags on macOS and Linux; `rss` is in KB, `etime`
+     * is `[[dd-]hh:]mm:ss`, and `args` comes last because it holds spaces). A few milliseconds — cheap enough
+     * for the build daemon's 10 s tick (#1495), which reads every build's tree from this one answer.
      */
-    override async processTreeRssMb(rootPid: number): Promise<number | null> {
-        const ps = await this.native.run('ps', ['-A', '-o', 'pid=,ppid=,rss=']);
+    override async processes(): Promise<ProcessRowDto[] | null> {
+        const ps = await this.native.run('ps', ['-A', '-o', 'pid=,ppid=,rss=,etime=,args=']);
         if (!ps.ok) return null;
-        const children = new Map<number, number[]>();
-        const rssKb = new Map<number, number>();
+        const rows: ProcessRowDto[] = [];
         for (const line of ps.stdout.split('\n')) {
-            const parts = line.trim().split(/\s+/).map((p: string): number => Number.parseInt(p, 10));
-            if (parts.length < 3 || parts.some((n: number): boolean => !Number.isFinite(n))) continue;
-            const pid = parts[0];
-            const ppid = parts[1];
-            rssKb.set(pid, parts[2]);
-            children.set(ppid, [...(children.get(ppid) ?? []), pid]);
+            const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/.exec(line);
+            if (match === null) continue;
+            rows.push(new ProcessRowDto(
+                Number.parseInt(match[1], 10), Number.parseInt(match[2], 10),
+                Math.round(Number.parseInt(match[3], 10) / 1024), this.elapsedSeconds(match[4]), match[5].trim()));
         }
-        if (!rssKb.has(rootPid)) return null;
-        let totalKb = 0;
-        const seen = new Set<number>();
-        const pending = [rootPid];
-        while (pending.length > 0) {
-            const pid = pending.pop() ?? rootPid;
-            if (seen.has(pid)) continue;
-            seen.add(pid);
-            totalKb += rssKb.get(pid) ?? 0;
-            pending.push(...(children.get(pid) ?? []));
-        }
-        return Math.round(totalKb / 1024);
+        return rows.length === 0 ? null : rows;
+    }
+
+    // `ps`'s etime: `mm:ss`, `hh:mm:ss` or `dd-hh:mm:ss`. 0 for anything else.
+    private elapsedSeconds(etime: string): number {
+        const dayMatch = /^(\d+)-(.*)$/.exec(etime);
+        const days = dayMatch === null ? 0 : Number.parseInt(dayMatch[1], 10);
+        const clock = (dayMatch === null ? etime : dayMatch[2]).split(':')
+            .map((part: string): number => Number.parseInt(part, 10));
+        if (clock.some((n: number): boolean => !Number.isFinite(n))) return 0;
+        let seconds = 0;
+        for (const part of clock) seconds = seconds * 60 + part;
+        return days * 86_400 + seconds;
     }
 
     /** The probe for one platform — `sample()` passes the running one. */
@@ -104,7 +105,7 @@ export class MemoryProbeClient extends MemoryProbeApi {
         const pageSize = /page size of (\d+) bytes/.exec(text);
         if (pageSize === null) return null;
         let pages = 0;
-        for (const name of ['free', 'inactive', 'speculative']) {
+        for (const name of ['free', 'inactive', 'speculative', 'purgeable']) {
             const match = new RegExp(`Pages ${name}:\\s*(\\d+)`).exec(text);
             if (match === null) return null;
             pages += Number.parseInt(match[1], 10);

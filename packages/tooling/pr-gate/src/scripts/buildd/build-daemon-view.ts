@@ -1,0 +1,132 @@
+import { MemorySampleDto, ProcessRowDto } from '@webpieces/tooling-common';
+
+import { BuildDaemonPolicy, DaemonEntry, DaemonLimits } from './build-daemon-policy';
+
+/** How many of the biggest memory users the alert and the status view name. */
+export const TOP_PROCESSES = 5;
+
+/** One named group of processes in the top-memory list. Mutable, local data. */
+class ProcessGroup {
+    mb = 0;
+    ageSec = 0;
+
+    constructor(readonly name: string) {}
+}
+
+/** Everything one view of the daemon shows. Data-only. */
+export class DaemonSnapshot {
+    // eslint-disable-next-line @typescript-eslint/max-params
+    constructor(
+        readonly nowMs: number,
+        readonly version: string,
+        readonly pid: number,
+        readonly sample: MemorySampleDto | null,
+        readonly band: string,
+        readonly limits: DaemonLimits,
+        readonly running: readonly DaemonEntry[],
+        readonly waiting: readonly DaemonEntry[],
+        readonly holdReason: string,
+        readonly top: readonly string[],
+    ) {}
+}
+
+/**
+ * The words the build daemon shows (#1495): `pnpm wp-build-queue`, `~/.webpieces/build-queue.status.md`, and
+ * the desktop alert. ONE renderer, so the file an agent watches and the command it runs never disagree.
+ */
+export class BuildDaemonView {
+    private readonly policy = new BuildDaemonPolicy();
+
+    /** `1m 05s`. */
+    duration(ms: number): string {
+        const total = Math.max(0, Math.round(ms / 1000));
+        return `${String(Math.floor(total / 60))}m ${String(total % 60).padStart(2, '0')}s`;
+    }
+
+    render(s: DaemonSnapshot): string {
+        const lines = [
+            `# Build queue — wp-buildd ${s.version || '(from source)'}, pid ${String(s.pid)}`,
+            `Updated ${new Date(s.nowMs).toISOString()}.`,
+            '',
+            `Memory: ${this.memoryLine(s)}`,
+            `Band: ${s.band} — admit below ${this.policy.gb(s.limits.lowMb)} used, hold up to ` +
+                `${this.policy.gb(s.limits.highMb)}, pre-empt the newest build above it.`,
+            `Builds: ${String(s.running.length)} running, ${String(s.waiting.length)} waiting ` +
+                `(max ${String(s.limits.max)} at once).`,
+            '',
+            '## Running',
+            ...(s.running.length === 0 ? ['- (none)'] : s.running.map((e: DaemonEntry): string => this.runningLine(e, s.nowMs))),
+            '',
+            '## Waiting',
+            ...(s.waiting.length === 0 ? ['- (none)'] : s.waiting.map(
+                (e: DaemonEntry, i: number): string => this.waitingLine(e, i + 1, s.nowMs))),
+        ];
+        if (s.waiting.length > 0 && s.holdReason !== '') lines.push('', `Why the next build is not admitted: ${s.holdReason}.`);
+        if (s.top.length > 0) lines.push('', `Biggest memory users: ${s.top.join(', ')}.`);
+        return `${lines.join('\n')}\n`;
+    }
+
+    /** The alert's text: used/total, who waits, and what is holding the memory. */
+    alertText(s: DaemonSnapshot, why: string): string {
+        return `${why}.\n\nMemory: ${this.memoryLine(s)}\n${String(s.waiting.length)} build(s) waiting, ` +
+            `${String(s.running.length)} running.\n\nBiggest memory users: ${s.top.join(', ') || '(unknown)'}.`;
+    }
+
+    /**
+     * The biggest memory users, grouped the way a person names them: every process of one macOS app
+     * (`…/Google Chrome.app/…` and all its helpers) as that app, anything else by its command line, with its
+     * age once it has run an hour — "nx serve lang-angular 3.5 GB (21 h old)".
+     */
+    topProcesses(rows: readonly ProcessRowDto[] | null): string[] {
+        if (rows === null) return [];
+        const groups = new Map<string, ProcessGroup>();
+        for (const row of rows) {
+            const name = this.nameOf(row.command);
+            const group = groups.get(name) ?? new ProcessGroup(name);
+            group.mb += row.rssMb;
+            group.ageSec = Math.max(group.ageSec, row.ageSec);
+            groups.set(name, group);
+        }
+        return [...groups.values()]
+            .sort((a: ProcessGroup, b: ProcessGroup): number => b.mb - a.mb)
+            .slice(0, TOP_PROCESSES)
+            .map((g: ProcessGroup): string =>
+                `${g.name} ${this.policy.gb(g.mb)}${g.ageSec >= 3600 ? ` (${String(Math.floor(g.ageSec / 3600))} h old)` : ''}`);
+    }
+
+    private nameOf(command: string): string {
+        const app = /([^/]+)\.app\//.exec(command);
+        if (app !== null) return app[1];
+        const words = command.split(/\s+/).filter((w: string): boolean => w !== '');
+        if (words.length === 0) return '(unknown)';
+        words[0] = words[0].split('/').pop() ?? words[0];
+        const name = words.slice(0, 4).join(' ');
+        return name.length > 48 ? `${name.slice(0, 47)}…` : name;
+    }
+
+    private memoryLine(s: DaemonSnapshot): string {
+        if (s.sample === null) return 'unknown — this OS gave no usable reading, so only the build count decides.';
+        const used = s.sample.totalMb - s.sample.availableMb;
+        return `used ${this.policy.gb(used)} of ${this.policy.gb(s.sample.totalMb)} (${this.policy.gb(s.sample.availableMb)} ` +
+            `reclaimable), swap ${this.policy.gb(s.sample.swapUsedMb)}, pressure ${s.sample.pressure}.`;
+    }
+
+    private who(e: DaemonEntry): string {
+        const a = e.announced;
+        // Same field order as the ledger listing: branch, ticket (#1491; '?' from a client that sent none), stage.
+        return `${a.repo} [tree=${a.tree || 'primary'}] branch=${a.branch || '?'} ticket=${a.ticket || '?'} ` +
+            `stage=${a.stage}${a.hotfix ? ' [HOTFIX]' : ''}${e.priority ? ' [PRIORITY]' : ''}`;
+    }
+
+    private runningLine(e: DaemonEntry, nowMs: number): string {
+        return `- ${this.who(e)} — waited ${this.duration(e.startedMs - e.announced.enqueuedMs)}, building ` +
+            `${this.duration(nowMs - e.startedMs)}, memory ${this.policy.gb(e.lastMb)} (peak ${this.policy.gb(e.peakMb)})` +
+            `, pre-empted ${String(e.preemptions)}x, pid ${String(e.announced.pid)}, id ${e.id}`;
+    }
+
+    private waitingLine(e: DaemonEntry, position: number, nowMs: number): string {
+        const needs = e.preemptions > 0 ? `, pre-empted ${String(e.preemptions)}x (needs ~${this.policy.gb(e.observedMb)})` : '';
+        return `${String(position)}. ${this.who(e)} — waiting ${this.duration(nowMs - e.announced.enqueuedMs)}${needs}, ` +
+            `pid ${String(e.announced.pid)}, id ${e.id}`;
+    }
+}

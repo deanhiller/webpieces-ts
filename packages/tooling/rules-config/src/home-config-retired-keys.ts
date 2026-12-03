@@ -25,8 +25,12 @@ export class RetiredHomeConfigKey {
  * Every retired home-config key — the ONE place in the codebase where a dead home-config key may be
  * named, exactly as `RETIRED_CONFIG_KEYS` is for webpieces.config.json. Newest at the bottom.
  *
- * When you retire a key here, DELETE its read path in the same change. `home-config.spec.ts` asserts
- * every entry below actually FAILS the load, so a fallback that quietly accepts one turns it red.
+ * When you retire a key here, DELETE its read path in the same change. Its value is then IGNORED, and the
+ * load prints the key's instruction as a one-line `[webpieces]` notice — it is NEVER rejected (#1495).
+ * Dean, on #1495: "`~/.webpieces/config.json` must ALWAYS be fully optional, because many webpieces
+ * versions run on one machine at once … a NEWER release seeing a retired key … ignores it and at most prints
+ * a one-line notice saying it can be deleted — it must NOT reject the file." `home-config.spec.ts` asserts
+ * every entry below loads, has no effect, and prints its instruction.
  */
 export const RETIRED_HOME_CONFIG_KEYS: readonly RetiredHomeConfigKey[] = [
     // `captureBuildGateLog` was the working name while the build-log feature was being built, and it
@@ -76,6 +80,11 @@ export class EndedExperiment {
  * the last release that still READ the keys rather than guess the next one.
  */
 const AFTER_ISSUE_1494_RELEASE = 'the release after 0.4.1025 (#1494)';
+/**
+ * The release line the build daemon (#1495) shipped after. The exact release number is assigned at publish,
+ * so the note names the last release that still READ the ended keys rather than guess the next one.
+ */
+const AFTER_BUILD_QUEUE_RELEASE = 'the release after 0.4.1025 (#1495)';
 
 export const ENDED_EXPERIMENTS: readonly EndedExperiment[] = [
     new EndedExperiment(
@@ -106,4 +115,19 @@ export const ENDED_EXPERIMENTS: readonly EndedExperiment[] = [
         'The reviewer kill switch is DELETED: reviewers can no longer be switched off machine-wide. For an ' +
         'emergency, use a /hotfix/ branch and pnpm wp-upsert-hotfix-pr <tracker> <number>, which never spawns reviewers. ' +
         'Delete the key once no repo on this machine pins 0.4.1025 or older.'),
+    // ENDED by a human on #1495 — "Remove (experiment ENDED — Dean's explicit decision, 2026-12-03):
+    // `experimental.buildQueueMemoryGuard`, the 0.4.1023 per-repo expected-peak admission … the per-process MEM
+    // sampling, and the file-lock queue's admission logic" and "`maxConcurrentBuilds` stops being experimental:
+    // a normal top-level `~/.webpieces/config.json` key, default 20 … Not an experiment (Dean): ships ON for
+    // everyone." The keys stay READABLE by older releases on the same machine, so they are notices, not errors.
+    new EndedExperiment(
+        'experimental.maxConcurrentBuilds', AFTER_BUILD_QUEUE_RELEASE,
+        'Every build now goes through the build daemon (wp-buildd), on for everyone, so this no longer turns ' +
+        'anything on. The emergency cap is the TOP-LEVEL "maxConcurrentBuilds" (default 20). Delete this key once ' +
+        'no repo on this machine pins 0.4.1025 or older — those releases still read it to turn their queue on.'),
+    new EndedExperiment(
+        'experimental.buildQueueMemoryGuard', AFTER_BUILD_QUEUE_RELEASE,
+        'The build daemon decides admission by a used-memory band instead (top-level "buildMemoryHighMarkGb" and ' +
+        '"buildMemoryLowMarkGb", defaulting to 7/8 and 45/64 of RAM). Delete this key once no repo on this machine ' +
+        'pins 0.4.1025 or older.'),
 ];

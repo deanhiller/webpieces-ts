@@ -1,0 +1,410 @@
+import * as fs from 'fs';
+import * as path from 'path';
+import { injectable } from 'inversify';
+import {
+    BuildMemoryDto, BuildsLog, DEFAULT_HIGH_MARK_FRACTION, DEFAULT_MAX_CONCURRENT_BUILDS, DEFAULT_LOW_MARK_FRACTION, HOME_CONFIG_DIR,
+    HomeConfig, HomeConfigService, MemoryReading,
+} from '@webpieces/rules-config';
+import {
+    AtomicFile, MachineApi, MemoryProbeApi, MemorySampleDto, ProcessRowDto, ScheduledTaskDto, TaskDto, TimerApi,
+} from '@webpieces/tooling-common';
+import { toError } from '@webpieces/tooling-common/to-error';
+
+import { BuildDaemonHostApi, DaemonConnection, DaemonServer } from './build-daemon-host-api';
+import { BuildDaemonLock } from './build-daemon-lock';
+import {
+    BAND_LOW, BAND_UNKNOWN, BuildDaemonPolicy, DaemonEntry, DaemonLimits,
+} from './build-daemon-policy';
+import {
+    AcquireMessage, AdmitMessage, BUILD_QUEUE_STATUS_FILE, BUILDD_LOG_FILE, BUILDD_PROTOCOL, BUILDD_SOCKET_FILE,
+    DaemonMessage, HelloMessage, PreemptMessage, ReleaseMessage, ReleaseVersion, StatusMessage, TakeoverMessage,
+    UpgradeAdvice, WaitMessage,
+} from './build-daemon-protocol';
+import { BuildDaemonView, DaemonSnapshot } from './build-daemon-view';
+
+/** The ONE memory sampler's cadence (#1495). */
+export const DAEMON_TICK_MS = 10_000;
+/** The daemon exits after this long with nothing running or waiting. */
+export const DAEMON_IDLE_EXIT_MS = 30 * 60_000;
+/** At most one desktop alert this often. */
+export const DAEMON_ALERT_EVERY_MS = 30 * 60_000;
+/** At most one pre-emption per this many ticks, so the last one's freed memory shows in a reading first. */
+export const PREEMPT_EVERY_TICKS = 2;
+/** How long a newer daemon waits for an older one to hand over before it gives up. */
+export const TAKEOVER_TIMEOUT_MS = 10_000;
+const MB_PER_GB = 1024;
+
+/**
+ * `wp-buildd` — THE machine-wide build daemon (#1495). It DECIDES, it never RUNS: every build stays a child
+ * of the `wp-*` command that asked for it, so restarting or upgrading the daemon never kills a build.
+ *
+ *   • EXACTLY ONE: `BuildDaemonLock` on start; a second starter sees a live holder and exits — unless it is
+ *     NEWER, in which case it asks the holder to hand over (`takeover`) and takes the lock and socket.
+ *   • STATELESS: everything it knows, its clients told it. A client that loses the daemon reconnects and
+ *     re-announces "running since T" or "waiting since T", so a crash or an upgrade loses nothing.
+ *   • ONE SAMPLER: every `DAEMON_TICK_MS`, one memory reading and one process table — every running build's
+ *     tree memory from it — and ONE `MEM` row in `~/.webpieces/builds.log` while anything runs or waits.
+ *   • THE POLICY is `BuildDaemonPolicy`'s used-memory band. The status view and the desktop alert render
+ *     through `BuildDaemonView`.
+ *   • IDLE EXIT after `DAEMON_IDLE_EXIT_MS` with nothing running or waiting.
+ */
+@injectable()
+export class BuildDaemon {
+    private readonly policy = new BuildDaemonPolicy();
+    private readonly view = new BuildDaemonView();
+    private readonly versions = new ReleaseVersion();
+    private readonly entries = new Map<string, DaemonEntry>();
+    private readonly connections = new Set<DaemonConnection>();
+    private version = '';
+    private home = '';
+    private server: DaemonServer | null = null;
+    private tickTask: ScheduledTaskDto | null = null;
+    private sample: MemorySampleDto | null = null;
+    private processes: ProcessRowDto[] | null = null;
+    private holdReason = '';
+    private ticks = 0;
+    private lastPreemptTick = Number.NEGATIVE_INFINITY;
+    private lastAlertMs = Number.NEGATIVE_INFINITY;
+    private lastBusyMs = 0;
+    private lastConfig: HomeConfig | null = null;
+    private stopping = false;
+    private stopped: (reason: string) => void = (): void => undefined;
+
+    // eslint-disable-next-line @typescript-eslint/max-params
+    constructor(
+        private readonly host: BuildDaemonHostApi,
+        private readonly lock: BuildDaemonLock,
+        private readonly machine: MachineApi,
+        private readonly timer: TimerApi,
+        private readonly memory: MemoryProbeApi,
+        private readonly homeConfig: HomeConfigService,
+        private readonly buildsLog: BuildsLog,
+        private readonly atomic: AtomicFile,
+    ) {}
+
+    socketPath(home: string): string {
+        return path.join(home, HOME_CONFIG_DIR, BUILDD_SOCKET_FILE);
+    }
+
+    statusPath(home: string): string {
+        return path.join(home, HOME_CONFIG_DIR, BUILD_QUEUE_STATUS_FILE);
+    }
+
+    logPath(home: string): string {
+        return path.join(home, HOME_CONFIG_DIR, BUILDD_LOG_FILE);
+    }
+
+    /** Run as the daemon of `version` until it stops; resolves with why it stopped. */
+    async run(version: string): Promise<string> {
+        this.version = version;
+        this.home = this.machine.homeDir();
+        const refused = await this.takeLock();
+        if (refused !== '') {
+            this.log(refused);
+            return refused;
+        }
+        const done = new Promise<string>((resolve: (reason: string) => void): void => {
+            this.stopped = resolve;
+        });
+        await this.sampleNow();
+        this.lastBusyMs = this.timer.now();
+        this.server = await this.host.listen(this.socketPath(this.home), (c: DaemonConnection): void => this.accept(c));
+        this.log(`started: wp-buildd ${version || '(from source)'} pid ${String(this.machine.pid())}`);
+        this.writeStatus();
+        this.scheduleTick();
+        return done;
+    }
+
+    // ─── ONE DAEMON ───────────────────────────────────────────────────────────────────────────────────
+
+    // '' once the lock is ours; else why this daemon does not run.
+    private async takeLock(): Promise<string> {
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+            const holder = this.lock.acquire(this.home, this.version, this.timer.now());
+            if (holder === null) return '';
+            if (!this.versions.isNewer(this.version, holder.version)) {
+                return `not started: wp-buildd ${holder.version || '(from source)'} (pid ${String(holder.pid)}) ` +
+                    'already runs and is not older than this one';
+            }
+            const handedOver = await this.askToHandOver(holder.version);
+            if (!handedOver) return `not started: wp-buildd ${holder.version} did not hand over to ${this.version}`;
+        }
+        return 'not started: the lock was not free after the older daemon handed over';
+    }
+
+    // Ask the running (older) daemon to hand over, and wait until it has closed its end.
+    private async askToHandOver(olderVersion: string): Promise<boolean> {
+        const connection = await this.host.connect(this.socketPath(this.home));
+        if (connection === null) return false;
+        this.log(`taking over from wp-buildd ${olderVersion}`);
+        return new Promise<boolean>((resolve: (ok: boolean) => void): void => {
+            let accepted = false;
+            const deadline = this.timer.scheduleHoldingProcess(TAKEOVER_TIMEOUT_MS, new TaskDto(
+                'buildd takeover deadline', (): void => resolve(false)));
+            connection.onMessage((m: DaemonMessage): void => {
+                if (m instanceof TakeoverMessage) accepted = m.accepted;
+            });
+            connection.onClose((): void => {
+                deadline.cancel();
+                resolve(accepted);
+            });
+            connection.send(new TakeoverMessage(this.version, false));
+        });
+    }
+
+    private stop(reason: string): void {
+        this.stopping = true;
+        this.tickTask?.cancel();
+        for (const connection of [...this.connections]) connection.close();
+        this.server?.close();
+        this.lock.release(this.home, this.version);
+        this.log(`stopped: ${reason}`);
+        this.stopped(reason);
+    }
+
+    // ─── MESSAGES ─────────────────────────────────────────────────────────────────────────────────────
+
+    private accept(connection: DaemonConnection): void {
+        this.connections.add(connection);
+        connection.onMessage((m: DaemonMessage): void => this.handle(connection, m));
+        connection.onClose((): void => this.drop(connection));
+    }
+
+    private handle(connection: DaemonConnection, m: DaemonMessage): void {
+        if (m instanceof HelloMessage) {
+            const advice = this.versions.isNewer(this.version, m.version) ? new UpgradeAdvice(this.version) : null;
+            connection.send(new HelloMessage(BUILDD_PROTOCOL, this.version, advice));
+        } else if (m instanceof AcquireMessage) {
+            this.acquire(connection, m);
+        } else if (m instanceof ReleaseMessage) {
+            const entry = this.entries.get(m.id);
+            this.entries.delete(m.id);
+            connection.send(new ReleaseMessage(m.id, entry === undefined ? 0 : entry.peakMb));
+            if (entry !== undefined) this.log(`release ${m.id} (peak ${String(entry.peakMb)} MB)`);
+            this.reconcile();
+        } else if (m instanceof StatusMessage) {
+            connection.send(new StatusMessage(this.view.render(this.snapshot())));
+        } else if (m instanceof TakeoverMessage) {
+            const accepted = this.versions.isNewer(m.version, this.version);
+            connection.send(new TakeoverMessage(this.version, accepted));
+            if (accepted) this.stop(`taken over by wp-buildd ${m.version}`);
+        }
+    }
+
+    private acquire(connection: DaemonConnection, m: AcquireMessage): void {
+        const entry = new DaemonEntry(m, connection);
+        const known = this.entries.get(m.id);
+        if (known !== undefined) {
+            entry.lastMb = known.lastMb;
+            entry.peakMb = known.peakMb;
+            entry.observedMb = known.observedMb;
+        }
+        this.entries.set(m.id, entry);
+        this.lastBusyMs = this.timer.now();
+        this.log(`acquire ${m.id} ${m.repo} stage=${m.stage}${m.running ? ' (re-announced, running)' : ''}`);
+        if (entry.running()) connection.send(new AdmitMessage(m.id));
+        this.reconcile();
+    }
+
+    // A client's connection closed: its process is gone (or restarting), so is its build's claim.
+    private drop(connection: DaemonConnection): void {
+        this.connections.delete(connection);
+        for (const entry of [...this.entries.values()]) {
+            if (entry.connection !== connection) continue;
+            this.entries.delete(entry.id);
+            this.log(`drop ${entry.id}: its client went away`);
+        }
+        this.reconcile();
+    }
+
+    // ─── DECISIONS ────────────────────────────────────────────────────────────────────────────────────
+
+    // Admit whoever the band allows, tell every waiter where it stands, and rewrite the status file.
+    private reconcile(): void {
+        if (this.stopping) return;
+        const limits = this.limits();
+        const decision = this.policy.admit(this.usedMb(), limits, this.running().length, this.waiting());
+        for (const entry of decision.admit) {
+            entry.admitted = true;
+            entry.startedMs = this.timer.now();
+            entry.connection.send(new AdmitMessage(entry.id));
+            this.log(`admit ${entry.id}`);
+        }
+        this.holdReason = decision.holdReason;
+        const waiting = this.waiting();
+        waiting.forEach((entry: DaemonEntry, index: number): void => {
+            const wait = new WaitMessage(entry.id, index + 1, waiting.length, this.holdReason);
+            const key = JSON.stringify(wait);
+            if (key === entry.lastWaitSent) return;
+            entry.lastWaitSent = key;
+            entry.connection.send(wait);
+        });
+        this.writeStatus();
+    }
+
+    private tick(): void {
+        void this.sampleNow().then((): void => {
+            this.ticks += 1;
+            this.measureBuilds();
+            this.considerPreempting();
+            this.reconcile();
+            if (this.entries.size > 0) this.writeMemRow();
+            if (this.entries.size > 0) this.lastBusyMs = this.timer.now();
+            if (this.timer.now() - this.lastBusyMs >= DAEMON_IDLE_EXIT_MS) {
+                this.stop(`idle for ${String(DAEMON_IDLE_EXIT_MS / 60_000)} minutes`);
+                return;
+            }
+            this.considerAlert();
+            this.scheduleTick();
+        }, (err: Error): void => {
+            this.log(`tick failed: ${toError(err).message}`);
+            this.scheduleTick();
+        });
+    }
+
+    private scheduleTick(): void {
+        this.tickTask = this.timer.schedule(DAEMON_TICK_MS, new TaskDto('buildd tick', (): void => this.tick()));
+    }
+
+    private considerPreempting(): void {
+        if (this.ticks - this.lastPreemptTick < PREEMPT_EVERY_TICKS) return;
+        const decision = this.policy.preempt(this.usedMb(), this.limits(), this.running());
+        const victim = decision.victim;
+        if (victim === null) return;
+        this.lastPreemptTick = this.ticks;
+        victim.observedMb = Math.max(victim.peakMb, victim.lastMb);
+        victim.preemptions += 1;
+        victim.admitted = false;
+        const reason = `used memory ${this.policy.gb(this.usedMb() ?? 0)} is above the ` +
+            `${this.policy.gb(this.limits().highMb)} high mark; this was the most recently started build`;
+        victim.connection.send(new PreemptMessage(victim.id, reason));
+        this.log(`preempt ${victim.id} (${String(victim.observedMb)} MB, preemption ${String(victim.preemptions)})`);
+    }
+
+    // The desktop alert: only while builds wait for memory (a pre-empted build waits too), at most once per
+    // DAEMON_ALERT_EVERY_MS, naming why — including that memory is held by something no pre-emption can free.
+    private considerAlert(): void {
+        const band = this.policy.band(this.usedMb(), this.limits());
+        if (this.waiting().length === 0 || band === BAND_LOW || band === BAND_UNKNOWN) return;
+        const blocked = this.policy.preempt(this.usedMb(), this.limits(), this.running()).blockedReason;
+        const why = blocked !== '' ? blocked : `Builds are waiting for memory: used memory is in the ${band} band`;
+        if (this.timer.now() - this.lastAlertMs < DAEMON_ALERT_EVERY_MS) return;
+        this.lastAlertMs = this.timer.now();
+        this.host.alert('webpieces build daemon', this.view.alertText(this.snapshot(), why));
+        this.log(`alert: ${why}`);
+    }
+
+    // ─── MEMORY ───────────────────────────────────────────────────────────────────────────────────────
+
+    private async sampleNow(): Promise<void> {
+        this.sample = await this.memory.sample();
+        this.processes = await this.memory.processes();
+    }
+
+    // Every running build's process tree, summed from the ONE process table this tick read.
+    private measureBuilds(): void {
+        const rows = this.processes ?? [];
+        const children = new Map<number, ProcessRowDto[]>();
+        const byPid = new Map<number, ProcessRowDto>();
+        for (const row of rows) {
+            byPid.set(row.pid, row);
+            children.set(row.ppid, [...(children.get(row.ppid) ?? []), row]);
+        }
+        for (const entry of this.running()) {
+            let mb = 0;
+            const pending = [entry.announced.pid];
+            const seen = new Set<number>();
+            while (pending.length > 0) {
+                const pid = pending.pop() ?? 0;
+                if (seen.has(pid)) continue;
+                seen.add(pid);
+                mb += byPid.get(pid)?.rssMb ?? 0;
+                pending.push(...(children.get(pid) ?? []).map((r: ProcessRowDto): number => r.pid));
+            }
+            entry.lastMb = mb;
+            entry.peakMb = Math.max(entry.peakMb, mb);
+        }
+    }
+
+    private usedMb(): number | null {
+        return this.sample === null ? null : this.sample.totalMb - this.sample.availableMb;
+    }
+
+    private writeMemRow(): void {
+        const limits = this.limits();
+        const builds = this.running().map((e: DaemonEntry): BuildMemoryDto => new BuildMemoryDto(e.id, e.lastMb));
+        this.buildsLog.memory(new MemoryReading(
+            this.timer.now(), this.sample, this.policy.band(this.usedMb(), limits), limits.highMb, limits.lowMb,
+            builds, this.waiting().length, limits.max), this.home);
+    }
+
+    // ─── STATE ────────────────────────────────────────────────────────────────────────────────────────
+
+    // The limits as ~/.webpieces/config.json says them NOW; a file that stops parsing keeps the last good one.
+    private limits(): DaemonLimits {
+        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
+        try {
+            this.lastConfig = this.homeConfig.load(this.home);
+            // webpieces-disable catch-must-propagate -- a half-saved edit must not stop the daemon; the next wp-* command reports the file
+        } catch (err: unknown) {
+            const error = toError(err);
+            this.log(`config not readable, keeping the last good limits: ${error.message}`);
+        }
+        const config = this.lastConfig;
+        const totalMb = this.sample === null ? 64 * MB_PER_GB : this.sample.totalMb;
+        const high = config?.buildMemoryHighMarkGb ?? null;
+        const low = config?.buildMemoryLowMarkGb ?? null;
+        const highMb = high === null ? Math.round(totalMb * DEFAULT_HIGH_MARK_FRACTION) : Math.round(high * MB_PER_GB);
+        const lowMb = low === null ? Math.round(totalMb * DEFAULT_LOW_MARK_FRACTION) : Math.round(low * MB_PER_GB);
+        return new DaemonLimits(config?.maxConcurrentBuilds ?? DEFAULT_MAX_CONCURRENT_BUILDS, highMb, Math.min(lowMb, highMb));
+    }
+
+    private running(): DaemonEntry[] {
+        return [...this.entries.values()].filter((e: DaemonEntry): boolean => e.running());
+    }
+
+    // Pre-empted builds first (requeued at the FRONT), then hotfixes, then `priorityRepos`, then everyone else
+    // — each lane in arrival order (#1495). Priority only ORDERS the line; the band still decides admission.
+    private waiting(): DaemonEntry[] {
+        const priority = this.lastConfig?.priorityRepos ?? [];
+        for (const e of this.entries.values()) e.priority = this.isPriority(e.announced.repo, priority);
+        const rank = (e: DaemonEntry): number => {
+            if (e.preemptions > 0) return 0;
+            if (e.announced.hotfix) return 1;
+            return e.priority ? 2 : 3;
+        };
+        return [...this.entries.values()]
+            .filter((e: DaemonEntry): boolean => !e.running())
+            .sort((a: DaemonEntry, b: DaemonEntry): number =>
+                rank(a) - rank(b) || a.announced.enqueuedMs - b.announced.enqueuedMs);
+    }
+
+    // `repo` is the build's MAIN repo root, so a worktree of a priority repo matches too.
+    private isPriority(repo: string, priority: readonly string[]): boolean {
+        return priority.some((p: string): boolean =>
+            (path.isAbsolute(p) ? path.resolve(p) === path.resolve(repo) : path.basename(repo) === p));
+    }
+
+    private snapshot(): DaemonSnapshot {
+        const limits = this.limits();
+        return new DaemonSnapshot(
+            this.timer.now(), this.version, this.machine.pid(), this.sample, this.policy.band(this.usedMb(), limits),
+            limits, this.running(), this.waiting(), this.holdReason, this.view.topProcesses(this.processes));
+    }
+
+    private writeStatus(): void {
+        this.atomic.writeAtomic(this.statusPath(this.home), this.view.render(this.snapshot()));
+    }
+
+    private log(line: string): void {
+        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
+        try {
+            fs.mkdirSync(path.dirname(this.logPath(this.home)), { recursive: true });
+            fs.appendFileSync(this.logPath(this.home), `${new Date(this.timer.now()).toISOString()} ${line}\n`);
+            // webpieces-disable catch-must-propagate -- the daemon's own log may never stop it deciding
+        } catch (err: unknown) {
+            const error = toError(err);
+            void error;
+        }
+    }
+}

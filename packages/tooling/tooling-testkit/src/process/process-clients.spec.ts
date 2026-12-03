@@ -101,7 +101,7 @@ describe('NativeProcessClient', () => {
         const fd = fs.openSync(file, 'w');
         const ended = await new NativeProcessClient().runShellToFile(
             'echo out-line $WP_SPEC_MARK; echo err-line 1>&2; awk \'BEGIN{for(i=0;i<5000;i++) print "line-" i}\'; exit 7 # a trailing comment',
-            dir, fd, { ...process.env, WP_SPEC_MARK: 'from-env' });
+            dir, fd, { ...process.env, WP_SPEC_MARK: 'from-env' }, null);
         fs.closeSync(fd);
 
         expect(ended.code).toBe(7);
@@ -116,7 +116,7 @@ describe('NativeProcessClient', () => {
     it('runShellToFile reports a command killed by a signal', async () => {
         const dir = scratch();
         const fd = fs.openSync(path.join(dir, 'build.log'), 'w');
-        const ended = await new NativeProcessClient().runShellToFile('kill -TERM $$', dir, fd, process.env);
+        const ended = await new NativeProcessClient().runShellToFile('kill -TERM $$', dir, fd, process.env, null);
         fs.closeSync(fd);
         expect(ended.code).toBeNull();
         expect(ended.signal).toBe('SIGTERM');
@@ -125,7 +125,7 @@ describe('NativeProcessClient', () => {
     it('runShellToFile reports a command that could not be started instead of throwing', async () => {
         const dir = scratch();
         const fd = fs.openSync(path.join(dir, 'build.log'), 'w');
-        const ended = await new NativeProcessClient().runShellToFile('echo never', path.join(dir, 'gone'), fd, process.env);
+        const ended = await new NativeProcessClient().runShellToFile('echo never', path.join(dir, 'gone'), fd, process.env, null);
         fs.closeSync(fd);
         expect(ended.startError).toContain('ENOENT');
     });

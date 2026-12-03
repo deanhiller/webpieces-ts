@@ -95,11 +95,15 @@ export class MockNativeProcessApi extends NativeProcessApi {
         return new ProcessResultDto(result.code, '', '');
     }
 
+    // eslint-disable-next-line @typescript-eslint/max-params
     override async runShellToFile(
-        command: string, cwd: string, outputFd: number, env: NodeJS.ProcessEnv,
+        command: string, cwd: string, outputFd: number, env: NodeJS.ProcessEnv, signal: AbortSignal | null,
     ): Promise<ShellTerminationDto> {
         this.shellEnvs.push(env);
-        const scripted = await this.shells.answer(new ProcessCallDto(SHELL, [command], cwd, 'shellToFile'));
+        const answer = this.shells.answer(new ProcessCallDto(SHELL, [command], cwd, 'shellToFile'));
+        // An abort ends the command at once, killed by SIGTERM: what production's tree kill reports (#1495).
+        const scripted = await this.abortable.settle(answer, signal ?? undefined,
+            (): ScriptedShellRun => new ScriptedShellRun('', new ShellTerminationDto(null, 'SIGTERM', null)));
         if (scripted.output !== '') fs.writeSync(outputFd, scripted.output);
         return scripted.termination;
     }

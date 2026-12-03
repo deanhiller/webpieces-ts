@@ -130,9 +130,9 @@ export class PrGateApp {
     }
 
     /**
-     * `wp-build-queue`: print the machine-wide build queue (#1474) — running builds with their age, then the
-     * queued ones in order with an estimated start. Read-only, so it is never blocked: not during a
-     * dev-deploy resolve, and not in any branch state.
+     * `wp-build-queue`: print the build daemon's view (#1495) — running builds with their wait and build time
+     * and live memory, then the waiting line in order. It never starts a daemon, so it is never blocked: not
+     * during a dev-deploy resolve, and not in any branch state.
      */
     buildQueue(options: BuildQueueOptions, write: (text: string) => void): Promise<void> {
         return this.buildQueueCommand.run(options, write);

@@ -63,9 +63,14 @@ export abstract class NativeProcessApi {
      * `outputFd`, resolving when it exits. For a long build whose full output belongs in a log file and
      * must not occupy this process's memory. `env` is the command's WHOLE environment — the build gate passes
      * its own so a build's node processes carry the repo's name (#1483).
+     *
+     * `signal` (#1495), when it aborts, ends the command AND every process descended from it with SIGTERM —
+     * the build daemon pre-empting a build under memory pressure. The command then ends with a signal like
+     * any other killed build. `null` for a command nothing will ever abort.
      */
+    // eslint-disable-next-line @typescript-eslint/max-params
     abstract runShellToFile(
-        command: string, cwd: string, outputFd: number, env: NodeJS.ProcessEnv,
+        command: string, cwd: string, outputFd: number, env: NodeJS.ProcessEnv, signal: AbortSignal | null,
     ): Promise<ShellTerminationDto>;
 }
 new ProcessEdgeCopies().register(NativeProcessApi);
