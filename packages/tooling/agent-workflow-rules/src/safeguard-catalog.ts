@@ -9,5 +9,5 @@ export const safeguardCatalog: readonly SafeguardDefinition[] = [
     new SafeguardDefinition('commit-message-substitution-guard', 'fixed', 'Reject shell substitution in commit messages.'),
     new SafeguardDefinition('build-output-pipe-guard', 'fixed', 'Preserve build evidence instead of piping away its output.'),
     new SafeguardDefinition('wait-spin-guard', 'fixed', 'Reject shell wait loops that spin without progress.'),
-    new SafeguardDefinition('whole-repo-build-guard', 'experimental', 'Opt in through experimental.whole-repo-build-guard in the optional machine-local config.'),
+    new SafeguardDefinition('whole-repo-build-guard', 'fixed', 'Refuse a whole-monorepo build and name the affected-scoped command instead.'),
 ];

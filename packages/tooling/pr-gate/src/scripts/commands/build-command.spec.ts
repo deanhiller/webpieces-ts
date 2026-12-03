@@ -68,7 +68,7 @@ function harness(alreadyRunning = 0, buildQueue = false): Harness {
     } as unknown as BuildsLog;
     // webpieces-disable no-any-unknown -- ditto
     const homeConfig = {
-        load: (): HomeConfig => new HomeConfig(false, false, DEFAULT_MAX_CONCURRENT_BUILDS, false, buildQueue, null),
+        load: (): HomeConfig => new HomeConfig(DEFAULT_MAX_CONCURRENT_BUILDS, buildQueue, null),
     } as unknown as HomeConfigService;
     return new Harness(new BuildCommand(gate, roots, buildsLog, homeConfig, new MockMachineApi('/no-home')), gate, calls);
 }

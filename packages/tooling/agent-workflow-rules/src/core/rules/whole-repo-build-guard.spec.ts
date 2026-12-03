@@ -1,8 +1,4 @@
-import { policyFixture } from '@webpieces/tooling-testkit';
-import { specTempDirs } from '@webpieces/tooling-testkit';
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import * as fs from 'fs';
-import * as path from 'path';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 
 // The guard shells out ONLY to expand `$(git …)` inside the configured build command. Pin it so the
 // resolved-command assertions are about the guard's substitution, not this checkout's sha.
@@ -21,26 +17,12 @@ vi.mock('../decision-log', async (importActual: () => Promise<DecisionLogModule>
     };
 });
 
-import { DEFAULT_MAX_CONCURRENT_BUILDS, HomeConfig, HomeConfigService } from '@webpieces/rules-config';
-import { InformAiError } from '@webpieces/tooling-common';
+import { HomeConfigService } from '@webpieces/rules-config';
 import { BashContext } from '@webpieces/hook-runtime';
 import { WholeRepoBuildGuardRule } from './whole-repo-build-guard';
 
 const GATE_COMMAND = 'pnpm nx affected --target=ci --base=$(git merge-base origin/main HEAD)';
 
-// The guard is OFF unless ~/.webpieces/config.json opts IN with an explicit `true`. Pinning the home
-// config here keeps the suite off the developer's real one — a test that reads personal preferences
-// passes or fails by accident, and a test that WRITES one destroys work — and makes each test state the
-// switch it is exercising rather than inheriting it. Nothing in this file touches a real HOME.
-// HomeConfig(wholeRepoBuildGuard, orphanDirSweep, maxConcurrentBuilds).
-function pinHomeConfig(wholeRepoBuildGuard: boolean): void {
-    vi.spyOn(HomeConfigService.prototype, 'load')
-        .mockReturnValue(new HomeConfig(wholeRepoBuildGuard, false, DEFAULT_MAX_CONCURRENT_BUILDS, false, false, null));
-}
-
-// Most of this suite is about WHICH commands the guard refuses, which is only observable on a machine
-// that opted in — so the opt-in is pinned here, out loud, rather than being anybody's default.
-beforeEach(() => { pinHomeConfig(true); });
 afterEach(() => { vi.restoreAllMocks(); });
 
 function ctx(command: string): BashContext {
@@ -290,7 +272,6 @@ describe('whole-repo-build-guard message', () => {
  */
 describe('whole-repo-build-guard names the log, and only for the command that writes one', () => {
     it('names the affected build AND the log to grep instead of a second build', () => {
-        pinHomeConfig(true);
         const message = guard().check(ctx('pnpm run build-all'))[0].message ?? '';
         expect(message).toContain('pnpm nx affected --target=ci --base=abc1234def');
         expect(message).toContain('FullLog');
@@ -303,7 +284,6 @@ describe('whole-repo-build-guard names the log, and only for the command that wr
      * rewrite that keeps the claim honest stays green and one that re-widens it goes red.
      */
     it('scopes the FullLog claim to the wp-build line, never to the narrower commands', () => {
-        pinHomeConfig(true);
         const message = guard().check(ctx('pnpm run build-all'))[0].message ?? '';
         const lines = message.split('\n');
         const buildLine = lines.findIndex((l: string): boolean => l.includes('pnpm wp-build'));
@@ -319,89 +299,27 @@ describe('whole-repo-build-guard names the log, and only for the command that wr
 });
 
 /**
- * ══ THE GATE — and the case that protects every consumer of these packages ══════════════════════════
+ * ══ ALWAYS ON — issue #1494 ═════════════════════════════════════════════════════════════════════════
  *
- * This guard is EXPERIMENTAL, and every `experimental.*` flag ships OFF and stays OFF for two years. Its
- * ONE switch is `experimental.whole-repo-build-guard` in the OPTIONAL machine-local
- * ~/.webpieces/config.json, and essentially nobody has that file. For all of them the guard must be
- * INERT — no block, no message, no log line — for every command, INCLUDING the ones it would otherwise
- * refuse. The first release of this guard got that wrong in the other direction (it shipped ON by
- * default AND demanded a webpieces.config.json entry, so upgrading blocked every Bash call), which is
- * what these tests exist to prevent recurring.
- *
- * ON requires the explicit boolean `true`. Absent file, absent section, absent key and an explicit
- * `false` are ONE state, and it is OFF — indistinguishable from "this guard does not exist".
+ * A human ended this guard's experiment (Dean, 2026-12-03, issue #1494): it is permanent and always ON.
+ * It reads no switch at all, so a machine with NO ~/.webpieces/config.json — essentially every machine —
+ * is refused exactly like one that used to opt in. The guard never consults HOME, so nothing here can
+ * read the developer's real one.
  */
-describe('whole-repo-build-guard honours the machine-local opt-in', () => {
-    it('allows a command it would otherwise refuse, on a machine that never opted in', () => {
-        pinHomeConfig(false);
+describe('whole-repo-build-guard is always on', () => {
+    it('refuses a whole-repo build with no home config consulted at all', () => {
+        const load = vi.spyOn(HomeConfigService.prototype, 'load');
         for (const command of ['pnpm run build-all', 'pnpm nx run-many --target=build', 'pnpm exec vitest run']) {
-            expect(guard().check(ctx(command))).toEqual([]);
+            expect(guard().check(ctx(command)).length, command).toBe(1);
         }
+        expect(load).not.toHaveBeenCalled();
     });
 
-    it('blocks the same command once a machine opts in', () => {
-        pinHomeConfig(true);
-        expect(guard().check(ctx('pnpm run build-all')).length).toBe(1);
-    });
-
-    /**
-     * END-TO-END, through the REAL loader, against an EMPTY temp HOME — the state of essentially every
-     * machine. Not a stubbed HomeConfig: this is the one test that proves the guard's default with the
-     * loader's own absent-file path in the loop, so a default restated in the wrong place cannot hide
-     * behind a spy that supplies the answer.
-     *
-     * `homeDir` is injected rather than mutated: the loader takes it as a parameter, and no test may
-     * read — let alone write — the developer's real ~/.webpieces/config.json.
-     */
-    it('is OFF end-to-end for a machine with NO ~/.webpieces/config.json, through the real loader', () => {
-        const tmpHome = policyFixture.makeRepo('wp-guard-home-');
-        // webpieces-disable no-unmanaged-exceptions -- chokepoint: the temp HOME is removed either way
-        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
-        try {
-            // Drop the suite-wide opt-in spy FIRST: capturing `load` while it is still mocked would
-            // capture the mock, and calling it back would recurse until the stack died.
-            vi.restoreAllMocks();
-            const realLoad = HomeConfigService.prototype.load;
-            vi.spyOn(HomeConfigService.prototype, 'load')
-                .mockImplementation(function (this: HomeConfigService): HomeConfig {
-                    return realLoad.call(this, tmpHome);
-                });
-            expect(fs.existsSync(path.join(tmpHome, '.webpieces', 'config.json'))).toBe(false);
-            for (const command of ['pnpm run build-all', 'pnpm nx affected --target=ci', 'pnpm exec vitest run']) {
-                expect(guard().check(ctx(command)), command).toEqual([]);
-            }
-            // And the load itself never threw — the shape of the original outage was a config-LOAD
-            // failure on machines that had no such file. Called through `realLoad` with the temp HOME
-            // passed explicitly, so this asserts the loader and not the spy, and still never looks at
-            // the developer's real HOME.
-            expect(realLoad.call(new HomeConfigService(), tmpHome).wholeRepoBuildGuard).toBe(false);
-        } finally {
-            fs.rmSync(tmpHome, { recursive: true, force: true });
-        }
-    });
-
-    /**
-     * A file that EXISTS was deliberately created, so a wrong one is a HARD FAILURE naming the fix —
-     * never a silent fallback. Editing ~/.webpieces/config.json is an unconditional PASS in the guards,
-     * so this block is always self-curable.
-     */
-    it('blocks with the loader’s own fix instruction when the home config is present but wrong', () => {
-        vi.spyOn(HomeConfigService.prototype, 'load').mockImplementation((): never => {
-            throw new InformAiError('[~/.webpieces/config.json] "experimental.whole-repo-build-guard" must be the boolean true or false, not "yes".');
-        });
-        const violations = guard().check(ctx('git status'));
-        expect(violations.length).toBe(1);
-        const message = violations[0].message ?? '';
-        expect(message).toContain('~/.webpieces/config.json is present but unusable');
-        expect(message).toContain('"experimental.whole-repo-build-guard" must be the boolean');
-    });
-
-    it('reports a non-InformAiError failure too, rather than judging the command on a guess', () => {
-        vi.spyOn(HomeConfigService.prototype, 'load').mockImplementation((): never => {
-            throw new Error('EIO: i/o error');
-        });
-        const message = guard().check(ctx('git status'))[0].message ?? '';
-        expect(message).toContain('could not be read');
+    it('never names the deleted experimental switch in its refusal or fix hint', () => {
+        const g = guard();
+        const message = g.check(ctx('pnpm run build-all'))[0].message ?? '';
+        expect(message).not.toContain('experimental');
+        expect(g.fixHint.mainMessage).not.toContain('experimental');
+        expect(g.fixHint.mainMessage).not.toContain('~/.webpieces/config.json');
     });
 });

@@ -104,9 +104,9 @@ the default that made the spec red. Read the spec change FIRST when both appear.
   branches".
 - **The `experimental.*` flags in `~/.webpieces/config.json`.** Those ship OFF and stay OFF by a
   different policy, enforced by `experiment-lifecycle-reviewer`. Do not duplicate its verdict, and do
-  not demand a `webpieces.config.json` entry for a machine-local flag — `whole-repo-build-guard` is
-  deliberately absent from `RULE_SCHEMAS` for exactly that reason, and putting it back is its own,
-  separate defect (fault Y: every Bash call blocked on upgrade).
+  not demand a `webpieces.config.json` entry for a machine-local flag. (`whole-repo-build-guard`, a
+  former one and always on since #1494, is deliberately absent from `RULE_SCHEMAS`; putting it back is
+  its own, separate defect — fault Y: every Bash call blocked on upgrade.)
 - **A default INSIDE a consumer's own repo config.** You review webpieces' source, not the values
   this repo chose.
 

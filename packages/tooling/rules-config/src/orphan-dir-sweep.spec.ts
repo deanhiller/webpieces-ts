@@ -9,7 +9,7 @@ import { RulesConfigFeature } from './__tests__/rules-config-feature';
 import { OrphanCandidate, OrphanDirScanner } from './orphan-dir-scan';
 import { ArchivedOrphan, OrphanDirArchiver, TRASH_MANIFEST_FILE } from './orphan-dir-archive';
 import { OrphanDirSweeper, OrphanSweepReport } from './orphan-dir-sweep';
-import { DEFAULT_MAX_CONCURRENT_BUILDS, HomeConfig, HomeConfigService } from './home-config';
+import { HomeConfigService } from './home-config';
 
 
 /**
@@ -93,18 +93,9 @@ class RepoFixture {
     }
 }
 
-class HomeConfigStub {
-    /** Pins the machine-local flag without touching a real HOME, which no spec may ever read or write. */
-    static withSweep(enabled: boolean): HomeConfigService {
-        const service = new HomeConfigService();
-        vi.spyOn(service, 'load').mockReturnValue(new HomeConfig(false, enabled, DEFAULT_MAX_CONCURRENT_BUILDS, false, false, null));
-        return service;
-    }
-}
-
-// The production sweeper, resolved from the program's container, with the machine-local flag pinned.
-function sweeperFor(repo: RepoFixture, enabled: boolean): OrphanDirSweeper {
-    repo.feature.container.bind(HomeConfigService).toConstantValue(HomeConfigStub.withSweep(enabled));
+// The production sweeper, resolved from the program's container. It reads no machine-local flag: the
+// sweep is always on (issue #1494), so nothing here needs to pin ~/.webpieces/config.json.
+function sweeperFor(repo: RepoFixture): OrphanDirSweeper {
     return repo.feature.container.get(OrphanDirSweeper);
 }
 
@@ -206,7 +197,7 @@ describe('OrphanDirArchiver — moves, never deletes', () => {
         const result = archiver.archive(repo.root, candidates, FIXED_NOW);
         expect(result.moved.length).toBeGreaterThan(0);
         expect(result.manifestError).not.toBeNull();
-        const rendered = new OrphanSweepReport(true, candidates, result, 0).render();
+        const rendered = new OrphanSweepReport(candidates, result, 0).render();
         expect(rendered).toContain('WARNING: the manifest could not be written');
         expect(rendered).toContain('only copy');
         expect(rendered).toContain('recover=');
@@ -235,22 +226,19 @@ describe('OrphanDirArchiver — moves, never deletes', () => {
     });
 });
 
-describe('OrphanDirSweeper — the required machine-local flag decides whether anything moves', () => {
-    it('REPORTS and moves nothing when the flag is false (every colleague, until they opt in)', async () => {
+describe('OrphanDirSweeper — always archives (issue #1494 ended the opt-in)', () => {
+    it('ARCHIVES with no ~/.webpieces/config.json consulted at all', async () => {
+        const load = vi.spyOn(HomeConfigService.prototype, 'load');
         const repo = (await RepoFixture.create()).seed();
-        const report = await sweeperFor(repo, false).sweep(repo.root, FIXED_NOW);
-        expect(report.found.length).toBeGreaterThan(0);
-        expect(report.archived()).toEqual([]);
-        expect(repo.exists('libraries/apis/moved-away-api')).toBe(true);
-        expect(report.render()).toContain('orphan-dir-sweep');
-    });
-
-    it('ARCHIVES when the flag is true', async () => {
-        const repo = (await RepoFixture.create()).seed();
-        const report = await sweeperFor(repo, true).sweep(repo.root, FIXED_NOW);
+        const report = await sweeperFor(repo).sweep(repo.root, FIXED_NOW);
         expect(report.archived().length).toBeGreaterThan(0);
         expect(repo.exists('libraries/apis/moved-away-api')).toBe(false);
         expect(report.render()).toContain('recover=');
+        // The deleted opt-in is never taught.
+        expect(report.render()).not.toContain('orphan-dir-sweep');
+        expect(report.render()).not.toContain('experimental');
+        expect(load).not.toHaveBeenCalled();
+        load.mockRestore();
     });
 
     /**
@@ -261,6 +249,6 @@ describe('OrphanDirSweeper — the required machine-local flag decides whether a
         const repo = await RepoFixture.create();
         repo.write('.gitignore', 'dist/\n');
         repo.write('libraries/live-api/src/index.ts', 'export const live = 1;\n');
-        expect((await sweeperFor(repo, true).sweep(repo.root, FIXED_NOW)).render()).toBe('');
+        expect((await sweeperFor(repo).sweep(repo.root, FIXED_NOW)).render()).toBe('');
     });
 });

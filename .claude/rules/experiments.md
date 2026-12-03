@@ -13,6 +13,14 @@ looks finished.
 
 ### ONLY A HUMAN ENDS AN EXPERIMENT
 
+**Every `experimental.*` flag ships OFF and stays OFF for two years.** A flag that defaults ON is not an
+experiment — it is a shipped behaviour that skipped its soak period, and it changes what every agent on
+every machine can do the moment they upgrade. Absent file, absent section, absent key and an explicit
+`false` are one state, and that state is OFF. The only way an experiment ends sooner is a human deciding
+it, for that specific flag — as Dean did on issue #1494 for `whole-repo-build-guard`, `orphan-dir-sweep`
+and `turnOffAllReviewers` (recorded in `ENDED_EXPERIMENTS`). That decision covered those three flags,
+not this policy.
+
 **RULE: an AI may ADD an `experimental.*` flag. It may NEVER delete one, and it may never make a
 flagged behaviour unconditional.** No matter how settled the behaviour looks, how long the flag has
 existed, or how good the reasoning is. Say the experiment looks finished, and leave the flag alone.

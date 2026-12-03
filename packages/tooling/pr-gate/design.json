@@ -1966,15 +1966,6 @@
                 },
                 {
                     "from": "ChecklistScanner",
-                    "to": "HomeConfigService",
-                    "injection": "type",
-                    "token": "HomeConfigService",
-                    "tokenKey": "class:packages/tooling/rules-config/src/home-config.ts#HomeConfigService",
-                    "paramName": "homeConfig",
-                    "paramType": "HomeConfigService"
-                },
-                {
-                    "from": "ChecklistScanner",
                     "to": "PrContextWriter",
                     "injection": "type",
                     "token": "PrContextWriter",
@@ -3493,15 +3484,6 @@
                     "tokenKey": "class:packages/tooling/tooling-common/src/process/git-process-api.ts#GitProcessApi",
                     "paramName": "gitProcess",
                     "paramType": "GitProcessApi"
-                },
-                {
-                    "from": "OrphanDirSweeper",
-                    "to": "HomeConfigService",
-                    "injection": "type",
-                    "token": "HomeConfigService",
-                    "tokenKey": "class:packages/tooling/rules-config/src/home-config.ts#HomeConfigService",
-                    "paramName": "homeConfigService",
-                    "paramType": "HomeConfigService"
                 },
                 {
                     "from": "OrphanDirSweeper",

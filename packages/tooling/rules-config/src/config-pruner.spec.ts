@@ -72,9 +72,11 @@ function errorFor(name: string, rawRules: Record<string, Record<string, unknown>
 describe('case 1 — retired key, validator knows the retirement', () => {
     const error = errorFor('whole-repo-build-guard', { 'whole-repo-build-guard': { mode: 'ON' } });
 
-    it('names where the setting WENT, by full path, not just that the key is dead', () => {
-        expect(error).toContain('~/.webpieces/config.json');
-        expect(error).toContain('experimental.whole-repo-build-guard');
+    // The guard's experiment was ENDED by a human on issue #1494: it is always on, so there is no
+    // destination to name — the message must say so rather than send the reader to a dead switch.
+    it('says the guard is always on, and names no switch to move the setting to', () => {
+        expect(error).toContain('always on');
+        expect(error).not.toContain('experimental.whole-repo-build-guard');
     });
 
     // The destination alone is not enough: the reader also has to be told the value does not move to
@@ -85,17 +87,11 @@ describe('case 1 — retired key, validator knows the retirement', () => {
         expect(error).toContain(PRUNE_UNKNOWN_COMMAND);
     });
 
-    it('says the machine-local file is optional and tracked by no repo', () => {
-        expect(error).toContain('that file is optional and is tracked by no repo');
-    });
-
-    // Deleting the entry must not read as "and now you have lost the guard": it is OFF by default for
-    // everyone, and the machine-local key is an OPT-IN. An instruction that got this backwards would
-    // send an agent writing a `false` that changes nothing — or believing it had armed something it had
-    // not.
-    it('says the guard is OFF by default, and names the opt-in rather than an opt-out', () => {
-        expect(error).toContain('OFF by default');
-        expect(error).toContain('"whole-repo-build-guard": true');
+    // Deleting the entry must not read as "and now you have lost the guard", nor teach an opt-in that
+    // no longer exists.
+    it('never teaches the deleted machine-local opt-in', () => {
+        expect(error).not.toContain('OFF by default');
+        expect(error).not.toContain('"whole-repo-build-guard": true');
     });
 
     it('prunes the key, and the config then validates', () => {
@@ -145,7 +141,7 @@ describe('case 1 — retired key, validator knows the retirement', () => {
         );
         const report = pruner().pruneFrom(dir).describeSelf();
         expect(report).toContain('.webpieces-config/rules/fixture-0.json.whole-repo-build-guard');
-        expect(report).toContain('~/.webpieces/config.json');
+        expect(report).toContain('always on');
     });
 });
 
@@ -225,7 +221,7 @@ describe('case 3 — the machine-local file is the one that is wrong', () => {
     // remaining rows are the ones that still reject.
     const cases: readonly string[] = [
         '{ not json', // unparseable
-        '{"experimental":{"whole-repo-build-guard":"yes"}}', // wrong TYPE for a known flag
+        '{"experimental":{"maxConcurrentBuilds":"yes"}}', // wrong TYPE for a known key
         '{"experimental":{"captureBuildGateLog":true}}', // retired flag
     ];
 

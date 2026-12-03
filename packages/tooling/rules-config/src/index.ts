@@ -126,8 +126,8 @@ export { validateChecklistDocs } from './checklist-docs-validator';
 // because the file is machine-global and the repos reading it pin different releases — rejecting a newer
 // release's key would hard-block every repo on the machine that is not yet on it. See home-config.ts.
 // `isHomeConfigPath` is what grants the file its unconditional Write/Edit PASS in the hook guards, which is
-// what keeps a rejection repairable. Every `experimental.*` key is an OPT-IN that defaults OFF, including
-// `whole-repo-build-guard`: ON requires an explicit `true`, and there is no per-key default to export.
+// what keeps a rejection repairable. An experiment a human ENDED (ENDED_EXPERIMENTS — issue #1494 ended
+// `whole-repo-build-guard`, `orphan-dir-sweep` and `turnOffAllReviewers`) is ignored with a one-line notice.
 export {
     HomeConfig,
     HomeConfigService,
@@ -136,11 +136,8 @@ export {
     HOME_CONFIG_DIR,
     HOME_CONFIG_FILE,
     HOME_EXPERIMENTAL_SECTION,
-    HOME_KEY_ORPHAN_DIR_SWEEP,
-    HOME_KEY_WHOLE_REPO_BUILD_GUARD,
     HOME_KEY_MAX_CONCURRENT_BUILDS,
     HOME_KEY_BUILD_QUEUE_MEMORY_GUARD,
-    HOME_KEY_TURN_OFF_ALL_REVIEWERS,
     DEFAULT_MAX_CONCURRENT_BUILDS,
     HOME_KEY_DOC,
     HOME_KEY_AI_DOC,

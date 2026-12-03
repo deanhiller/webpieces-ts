@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { AtomicFile } from '@webpieces/tooling-common';
 import { toError } from '@webpieces/tooling-common/to-error';
-import { CK_ORANGE_FIXED, CK_OVERRIDDEN, ChecklistDefinition, ChecklistInstructionsService, DEFAULT_MAX_CONCURRENT_BUILDS, DiffScope, HomeConfig, HomeConfigService, REVIEWER_AGENTS_PLACEHOLDER, RepoRootFinder, RequiredChecklist, ReviewJsonService, ReviewerAgentPolicy, toChecklist } from '@webpieces/rules-config';
+import { CK_ORANGE_FIXED, CK_OVERRIDDEN, ChecklistDefinition, ChecklistInstructionsService, DiffScope, REVIEWER_AGENTS_PLACEHOLDER, RepoRootFinder, RequiredChecklist, ReviewJsonService, ReviewerAgentPolicy, toChecklist } from '@webpieces/rules-config';
 import { AiBranchName } from './git-readAiBranchName';
 import { BranchNaming } from './branch-naming';
 import { ChecklistDetector } from './checklist-detector';
@@ -71,11 +71,9 @@ const CHECKLISTS: ChecklistDefinition[] = [
 
 function scanner(): ChecklistScanner {
     const c = feature.container;
-    const home = new HomeConfigService();
-    vi.spyOn(home, 'load').mockReturnValue(new HomeConfig(false, false, DEFAULT_MAX_CONCURRENT_BUILDS, false, false, null));
     return new ChecklistScanner(
         new FixedBranchName(), c.get(ChecklistDetector), c.get(DiffScope), c.get(DiffBasisResolver),
-        c.get(PrContextWriter), reviewJson, home, c.get(ChecklistScopeHasher), provenance, receipts, rounds,
+        c.get(PrContextWriter), reviewJson, c.get(ChecklistScopeHasher), provenance, receipts, rounds,
     );
 }
 

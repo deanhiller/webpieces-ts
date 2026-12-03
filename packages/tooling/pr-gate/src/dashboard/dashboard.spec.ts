@@ -30,8 +30,8 @@ const renderChecklistComment = (rows: ChecklistCommentRow[], verified: boolean, 
 function baseInput(
     reviewOverrides: Partial<PrSummary> = {},
     buildCommand = 'pnpm nx affected --target=ci',
-    // 0 = the kill switch is off and reviewers ran normally, which is what every pre-existing test here
-    // asserts about. A test that cares about `experimental.turnOffAllReviewers` passes a real count.
+    // 0 = reviewers ran normally, which is what every pre-existing test here asserts about. A test that
+    // cares about suppression (`reviewerAgents: 0`) passes a real count.
     suppressedChecklistCount = 0,
 ): DashboardInput {
     return new DashboardInput('My PR', computeGateResults([], []), countAddedDisables(''), true, 'aaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbb', 'cccccccccccccccc', review(reviewOverrides), [], buildCommand, suppressedChecklistCount, AUTHOR, false);
@@ -516,7 +516,7 @@ describe('renderDetailComment checklists — the detail still lives in the comme
  */
 
 /**
- * ══ turnOffAllReviewers in the COMMIT BODY ══════════════════════════════════════════════════════════
+ * ══ suppressed reviewers in the COMMIT BODY ═════════════════════════════════════════════════════════
  *
  * The PR description IS the squash-merge commit body, so this is the only record of the suppression that
  * outlives the branch. The defect being pinned is AMBIGUITY, not a false pass: with the reviewers killed
@@ -527,7 +527,7 @@ describe('renderDetailComment checklists — the detail still lives in the comme
  * ONE bullet, in the existing style, whatever the count. The verbose version belongs to stage ②'s output
  * and to the 1st comment.
  */
-describe('turnOffAllReviewers — one compact bullet in the commit body', () => {
+describe('suppressed reviewers — one compact bullet in the commit body', () => {
     const suppressedInput = (n = 4): DashboardInput => baseInput({}, 'pnpm nx affected --target=ci', n);
 
     it('renders exactly ONE suppression bullet, whatever the count', () => {
@@ -538,11 +538,12 @@ describe('turnOffAllReviewers — one compact bullet in the commit body', () => 
         }
     });
 
-    it('states required-included, and names both the flag and the file', () => {
+    it('states required-included, and names the project key — never the deleted machine-local switch', () => {
         const body = renderPrBody(suppressedInput(), '');
         expect(body).toContain('(required included)');
-        expect(body).toContain('turnOffAllReviewers');
-        expect(body).toContain('~/.webpieces/config.json');
+        expect(body).toContain('reviewerAgents: 0');
+        expect(body).not.toContain('turnOffAllReviewers');
+        expect(body).not.toContain('~/.webpieces/config.json');
     });
 
     // ⚫ is outside the verdict palette (🟢🟡🔴🟠⚪), so it cannot read as a verdict a reviewer returned.

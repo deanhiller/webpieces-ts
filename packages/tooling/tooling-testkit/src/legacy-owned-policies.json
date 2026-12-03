@@ -2240,8 +2240,8 @@
     {
       "scope": "rule",
       "key": "whole-repo-build-guard",
-      "movedTo": "~/.webpieces/config.json → experimental.whole-repo-build-guard",
-      "instruction": "DELETE this entry from webpieces.config.json — no repo config key controls this guard any more. The guard is OFF by default for everyone, with no file and no key required. To turn it ON for YOUR machine only, put {\"experimental\": {\"whole-repo-build-guard\": true}} in ~/.webpieces/config.json — that file is optional and is tracked by no repo.",
+      "movedTo": "nowhere — the guard is always on (issue #1494)",
+      "instruction": "DELETE this entry from webpieces.config.json — no config key controls this guard any more. It is permanent and always ON for everyone, with no file and no key required.",
       "label": "[whole-repo-build-guard]",
       "prunable": true
     },

@@ -10,10 +10,9 @@ import {
     RetiredHomeConfigKey, RETIRED_HOME_CONFIG_KEYS, EndedExperiment, ENDED_EXPERIMENTS,
 } from './home-config-retired-keys';
 import {
-    ALLOWED_EXPERIMENTAL, ALLOWED_TOP_LEVEL, DEFAULT_MAX_CONCURRENT_BUILDS, GUARD_OFF_WHEN_ABSENT,
+    ALLOWED_EXPERIMENTAL, ALLOWED_TOP_LEVEL, DEFAULT_MAX_CONCURRENT_BUILDS,
     HOME_CONFIG_DIR, HOME_CONFIG_FILE, HOME_EXPERIMENTAL_SECTION, HOME_KEY_BUILD_QUEUE_MEMORY_GUARD,
-    HOME_KEY_MAX_CONCURRENT_BUILDS, HOME_KEY_ORPHAN_DIR_SWEEP, HOME_KEY_TURN_OFF_ALL_REVIEWERS,
-    HOME_KEY_WHOLE_REPO_BUILD_GUARD,
+    HOME_KEY_MAX_CONCURRENT_BUILDS,
 } from './home-config-keys';
 
 export { DOCUMENTATION_KEYS, HOME_KEY_DOC, HOME_KEY_AI_DOC, HomeDocKeys };
@@ -35,8 +34,8 @@ export { RetiredHomeConfigKey, RETIRED_HOME_CONFIG_KEYS, EndedExperiment, ENDED_
  * This file is MACHINE-GLOBAL: ONE document on the disk, read by EVERY repo on the machine, and those
  * repos are pinned to DIFFERENT webpieces releases. Two rules follow, and they are not negotiable:
  *
- *   (a) NO KEY MAY EVER BE REQUIRED.  `readOptionalBoolean` and `readOptionalPositiveInteger` are the
- *       ONLY readers, and BOTH are optional-by-construction. There is no `readRequiredBoolean`, no
+ *   (a) NO KEY MAY EVER BE REQUIRED.  `readOptionalPositiveInteger` and `positiveIntegerOrAbsent` are
+ *       the ONLY readers, and BOTH are optional-by-construction. There is no `readRequiredBoolean`, no
  *       `RequiredHomeFlag`, no `REQUIRED_HOME_FLAGS` — those existed once and were deleted; do not
  *       reintroduce them under any name, in any type.
  *   (b) AN UNKNOWN KEY IS IGNORED, never rejected.  `warnUnknownKeys` warns; nothing throws.
@@ -63,9 +62,12 @@ export { RetiredHomeConfigKey, RETIRED_HOME_CONFIG_KEYS, EndedExperiment, ENDED_
  *   UNPARSEABLE   not JSON, or not a single JSON object          → REJECT
  *   RETIRED KEY   listed in RETIRED_HOME_CONFIG_KEYS             → REJECT, carrying the migration
  *   WRONG TYPE    a KNOWN key holding a value of the wrong type  → REJECT
- *                 (a non-boolean for a boolean key; anything but a positive whole number for a
- *                  numeric one — see `readOptionalPositiveInteger`)
+ *                 (anything but a positive whole number for a numeric key — see
+ *                  `readOptionalPositiveInteger`)
  *   UNKNOWN KEY   a key no version of this validator has heard of → IGNORED, with a warning
+ *   ENDED KEY     an experiment a human ended (ENDED_EXPERIMENTS) → IGNORED, with a one-line notice
+ *                 that it can be deleted — never rejected, because OLDER releases on the same machine
+ *                 may still read it (issue #1494's hard constraint)
  *
  * ─── WHY THE LAST ROW DIFFERS FROM webpieces.config.json, WHICH STAYS STRICT ──────────────────────────
  * The difference is not a softening of policy; it is that the two files have different CARDINALITY.
@@ -90,16 +92,15 @@ export { RetiredHomeConfigKey, RETIRED_HOME_CONFIG_KEYS, EndedExperiment, ENDED_
  * With only the first half, the set of valid files was still empty the moment a key was added.
  *
  * ─── WHAT THAT COSTS, AND WHAT PAYS FOR IT ────────────────────────────────────────────────────────────
- * The cost is real and worth stating plainly: a TYPO now silently does nothing. `"whole-repo-build-gaurd"`
- * used to be a loud rejection; it is now a key nothing reads, so the flag keeps its default and nothing
- * about the machine's behaviour reveals the mistake.
+ * The cost is real and worth stating plainly: a TYPO now silently does nothing. `"maxConcurentBuilds"`
+ * would once have been a loud rejection; it is now a key nothing reads, so the setting keeps its default
+ * and nothing about the machine's behaviour reveals the mistake.
  *
- * Every key here is an OPT-IN that defaults OFF, so a typo costs the author the feature they meant to
- * switch on: misspell `whole-repo-build-guard` and the guard stays inert while they believe they armed
- * it. That is the milder of the two failures — nothing they were doing stops working — but it is still
- * invisible without a signal, which is why the warning below is not optional decoration, and why
- * `nearestKnownKey` had to get fuzzier than the case-insensitive match it replaced: `gaurd` is a
- * transposition, exactly the class of typo an equality test cannot see.
+ * A typo therefore costs the author the setting they meant to change. That is the milder of the two
+ * failures — nothing they were doing stops working — but it is still invisible without a signal, which is
+ * why the warning below is not optional decoration, and why `nearestKnownKey` had to get fuzzier than the
+ * case-insensitive match it replaced: a transposition is exactly the class of typo an equality test
+ * cannot see.
  *
  * That is mitigated, not eliminated, by making the ignore VISIBLE: every unknown key is printed once per
  * load as a `[webpieces]` warning on stderr, and `nearestKnownKey` upgrades that line with a "did you
@@ -135,8 +136,8 @@ export { RetiredHomeConfigKey, RETIRED_HOME_CONFIG_KEYS, EndedExperiment, ENDED_
  * returns all-defaults silently.
  *
  * The DEFAULT is settled separately, by a standing policy this file does not get to re-litigate: EVERY
- * `experimental.*` flag ships OFF and stays OFF for two years. `whole-repo-build-guard` is one of them,
- * so it is OFF unless a machine writes `{"experimental": {"whole-repo-build-guard": true}}`. A flag that
+ * `experimental.*` flag ships OFF and stays OFF for two years, until a HUMAN ends the experiment — as
+ * Dean did on issue #1494 for `whole-repo-build-guard` (now always ON, with no key at all). A flag that
  * defaults ON is not an experiment — it is a shipped behaviour that skipped its soak period, and it
  * changes what every agent on every machine can do the moment they upgrade. Low uptake of an opt-in
  * experiment is information ABOUT the experiment; it is not a licence to force it on everybody.
@@ -150,9 +151,8 @@ export { RetiredHomeConfigKey, RETIRED_HOME_CONFIG_KEYS, EndedExperiment, ENDED_
  */
 export {
     HOME_CONFIG_DIR, HOME_CONFIG_FILE, HOME_EXPERIMENTAL_SECTION,
-    HOME_KEY_WHOLE_REPO_BUILD_GUARD, HOME_KEY_ORPHAN_DIR_SWEEP, HOME_KEY_TURN_OFF_ALL_REVIEWERS,
     HOME_KEY_MAX_CONCURRENT_BUILDS, DEFAULT_MAX_CONCURRENT_BUILDS, HOME_KEY_BUILD_QUEUE_MEMORY_GUARD,
-    ALLOWED_TOP_LEVEL, ALLOWED_EXPERIMENTAL_BOOLEANS, ALLOWED_EXPERIMENTAL_NUMBERS, ALLOWED_EXPERIMENTAL,
+    ALLOWED_TOP_LEVEL, ALLOWED_EXPERIMENTAL_NUMBERS, ALLOWED_EXPERIMENTAL,
 } from './home-config-keys';
 
 /**
@@ -164,13 +164,12 @@ export {
  *   • omit the new key  → the NEW release rejects the file ("REQUIRED and not set")
  *   • add the new key   → every OLDER release rejects the file ("not a known key")
  *
- * There is no third option, and both rejections block. `whole-repo-build-guard` was required for the
- * reason recorded in #627 — a flag that decides whether a command RUNS should not be inferred — and that
- * reasoning was sound for a single version and wrong for a shared file. It is optional now, along with
- * every other key.
+ * There is no third option, and both rejections block. `whole-repo-build-guard` was once required for
+ * the reason recorded in #627 — a flag that decides whether a command RUNS should not be inferred — and
+ * that reasoning was sound for a single version and wrong for a shared file. Every key is optional.
  *
- * Absent then reads as the ONE declared default, `GUARD_OFF_WHEN_ABSENT`: false, for every key without
- * exception, which is byte-for-byte the behaviour of having no file at all.
+ * Absent then reads as each key's declared default, which is byte-for-byte the behaviour of having no
+ * file at all.
  *
  * The other half of cross-version safety — an OLD release IGNORING a key a NEW one added, rather than
  * rejecting it — is solved by `warnUnknownKeys` below. The two halves are one invariant: for the set of
@@ -178,6 +177,8 @@ export {
  * nor adding one may be an error.
  */
 
+/** `HomeConfig.buildQueue` for no file: the queue is OFF (it is on only when the key is PRESENT). */
+const BUILD_QUEUE_OFF_WHEN_ABSENT = false;
 /** `HomeConfig.buildQueueMemoryGuardMb` for no file and for a file without the key: the guard is OFF. */
 const MEMORY_GUARD_OFF_WHEN_ABSENT = null;
 /** The value a rejection of `buildQueueMemoryGuard` shows as an EXAMPLE — never applied as a default. */
@@ -191,36 +192,6 @@ const ABSENT_ERROR_CODES: readonly string[] = ['ENOENT', 'ENOTDIR', 'EACCES', 'E
 
 /** The parsed `~/.webpieces/config.json`. Data-only (per CLAUDE.md — classes, not interfaces, for data). */
 export class HomeConfig {
-    /**
-     * EXPERIMENTAL, and OFF unless this machine opts IN with an explicit `true`. When true,
-     * `whole-repo-build-guard` BLOCKS a Bash command that would build the WHOLE monorepo and hands back
-     * the repo's own scoped build command (`pnpm wp-build`). False — and absent, and no file at all —
-     * makes the guard completely inert: no block, no log, no message.
-     *
-     * This is the guard's ONLY switch, and it is an OPT-IN. There is deliberately no
-     * webpieces.config.json entry for it (see RETIRED_CONFIG_KEYS): a guard that every consumer must
-     * ADD A KEY to avoid being blocked by is a guard that ships an outage on upgrade, which is exactly
-     * what happened once. Living here means the default state needs no file, no key and no edit.
-     */
-    wholeRepoBuildGuard: boolean;
-
-    /**
-     * EXPERIMENTAL. When true, `wp-sync-main` ARCHIVES the orphan directories it finds — the
-     * package directories left behind on every clone by an `nx g move`, which git cannot remove because
-     * an ignored `dist/` or `node_modules/` survives the deletion of every tracked file under them.
-     *
-     * False — and the all-defaults value for a machine with no such file — means the sweep only REPORTS
-     * what it found and moves nothing. That asymmetry is the point of shipping this behind the home
-     * config at all: the author can run it live across their own clones for a release while every
-     * colleague's repo is untouched, and neither state depends on a tracked key anybody must add.
-     *
-     * The sweep itself never deletes (see OrphanDirArchiver): directories move under `.webpieces/trash/`
-     * with a printed `recover=`, so the worst case for a false positive is a `mv` somebody undoes. The
-     * ARCHIVE is reaped after 30 days, which is a real deletion — of the second copy, on a timer long
-     * enough that anything still wanted has been noticed.
-     */
-    orphanDirSweep: boolean;
-
     /**
      * How many builds may be live on this MACHINE at once. Live is counted from `~/.webpieces/builds.log`
      * — see `builds-log.ts`, and `decisions/0006-the-build-ledger-is-machine-global.md` for why that file
@@ -247,25 +218,6 @@ export class HomeConfig {
     buildQueue: boolean;
 
     /**
-     * EXPERIMENTAL, and OFF unless this machine opts IN with an explicit `true`. When true, the PR gate
-     * spawns NO reviewer subagents AT ALL — the REQUIRED checklists included — and the dashboard becomes
-     * the entire review product. False, absent, and no file at all are byte-for-byte today's behaviour.
-     *
-     * THE FULL CONTRACT, AND THE REASONS IT MAY NOT MOVE, ARE ON
-     * {@link HOME_KEY_TURN_OFF_ALL_REVIEWERS}. Read that docblock before you delete, rename, narrow or
-     * re-home this field. The four things it says, in one line each:
-     *   • ONLY `~/.webpieces/config.json` — never a `webpieces.config.json` key, in any release;
-     *   • a KILL SWITCH, not a filter — required reviewers are suppressed too, deliberately;
-     *   • a tracked repo key would let a BRANCH switch off the reviewers judging that branch;
-     *   • it is an `experimental.*` flag, so only a HUMAN ever ends it.
-     *
-     * The suppression is never silent: stage ②'s output, the dashboard and the PR body (which is the
-     * squash-merge commit body) all name this flag, so a `git log` reader can tell that a commit's
-     * reviewers were switched off and by what.
-     */
-    turnOffAllReviewers: boolean;
-
-    /**
      * EXPERIMENTAL (#1477): the build queue's memory guard — the minimum available MB below which a free
      * slot is held — or NULL, meaning OFF. Null for no file and for a file without
      * `experimental.buildQueueMemoryGuard`; there is no default threshold. Full contract on
@@ -273,21 +225,14 @@ export class HomeConfig {
      */
     buildQueueMemoryGuardMb: number | null;
 
-    // ALL SIX required, no defaults. A defaulted parameter would leave `new HomeConfig(true)` compiling
-    // after this class grew a second flag, silently meaning "guard off" — an old spelling that still
-    // typechecks with a changed meaning is exactly the shim this repo does not ship. The 4-arg arity this
-    // class had before `buildQueue` is DELETED rather than overloaded, per
-    // `.claude/rules/no-backwards-compat.md`: the compile errors ARE the migration. The
-    // absent-file state is constructed in exactly one place — load()'s absent-file branch.
-    // eslint-disable-next-line @typescript-eslint/max-params
-    constructor(
-        wholeRepoBuildGuard: boolean, orphanDirSweep: boolean, maxConcurrentBuilds: number,
-        turnOffAllReviewers: boolean, buildQueue: boolean, buildQueueMemoryGuardMb: number | null,
-    ) {
-        this.wholeRepoBuildGuard = wholeRepoBuildGuard;
-        this.orphanDirSweep = orphanDirSweep;
+    // ALL THREE required, no defaults: a defaulted parameter is an old spelling that still typechecks with
+    // a changed meaning, which is exactly the shim this repo does not ship. The six-argument arity this
+    // class had before issue #1494 ended `whole-repo-build-guard`, `orphan-dir-sweep` and
+    // `turnOffAllReviewers` is DELETED rather than overloaded, per `.claude/rules/no-backwards-compat.md`:
+    // the compile errors ARE the migration. The absent-file state is constructed in exactly one place —
+    // load()'s absent-file branch.
+    constructor(maxConcurrentBuilds: number, buildQueue: boolean, buildQueueMemoryGuardMb: number | null) {
         this.maxConcurrentBuilds = maxConcurrentBuilds;
-        this.turnOffAllReviewers = turnOffAllReviewers;
         this.buildQueue = buildQueue;
         this.buildQueueMemoryGuardMb = buildQueueMemoryGuardMb;
     }
@@ -326,8 +271,7 @@ export class HomeConfigService {
         // on why a defaulted parameter is a shim.
         if (raw === null) {
             return new HomeConfig(
-                GUARD_OFF_WHEN_ABSENT, GUARD_OFF_WHEN_ABSENT, DEFAULT_MAX_CONCURRENT_BUILDS,
-                GUARD_OFF_WHEN_ABSENT, GUARD_OFF_WHEN_ABSENT, MEMORY_GUARD_OFF_WHEN_ABSENT);
+                DEFAULT_MAX_CONCURRENT_BUILDS, BUILD_QUEUE_OFF_WHEN_ABSENT, MEMORY_GUARD_OFF_WHEN_ABSENT);
         }
         return this.validate(this.parse(raw, this.configPath(homeDir)), this.configPath(homeDir));
     }
@@ -417,11 +361,8 @@ export class HomeConfigService {
             (m: string): string => this.error(file, m));
         this.warnUnknownKeys(Object.keys(experimental), ALLOWED_EXPERIMENTAL, `${HOME_EXPERIMENTAL_SECTION}.`);
         return new HomeConfig(
-            this.readOptionalBoolean(experimental, HOME_KEY_WHOLE_REPO_BUILD_GUARD, file, GUARD_OFF_WHEN_ABSENT),
-            this.readOptionalBoolean(experimental, HOME_KEY_ORPHAN_DIR_SWEEP, file, GUARD_OFF_WHEN_ABSENT),
             this.readOptionalPositiveInteger(
                 experimental, HOME_KEY_MAX_CONCURRENT_BUILDS, file, DEFAULT_MAX_CONCURRENT_BUILDS),
-            this.readOptionalBoolean(experimental, HOME_KEY_TURN_OFF_ALL_REVIEWERS, file, GUARD_OFF_WHEN_ABSENT),
             // The queue's opt-in IS the key's presence (#1474). Its value is validated by the integer read above.
             experimental[HOME_KEY_MAX_CONCURRENT_BUILDS] !== undefined,
             this.positiveIntegerOrAbsent(experimental, HOME_KEY_BUILD_QUEUE_MEMORY_GUARD, file,
@@ -430,7 +371,7 @@ export class HomeConfigService {
     }
 
     /**
-     * The NUMERIC sibling of {@link readOptionalBoolean}, and the same three rules apply unchanged: the
+     * The optional numeric reader, and three rules apply: the
      * key is OPTIONAL (absent → `whenAbsent`, stated out loud by the caller), a PRESENT value of the
      * wrong type is an ERROR, and nothing here ever guesses.
      *
@@ -438,7 +379,7 @@ export class HomeConfigService {
      * are as meaningless as the wrong types: `0` is a machine that may never build, `-1` and `2.5` are
      * not counts of anything, and `NaN` compares false against every threshold and would silently
      * disable the check. A positive integer is the only value that means something, so it is the only
-     * value accepted — and the rejection names the offending value, exactly as the boolean one does.
+     * value accepted — and the rejection names the offending value.
      *
      * This does NOT soften the machine-global forward-compatibility rule: an UNKNOWN key is still
      * ignored with a warning. Only a key THIS release understands is type-checked, and no release of
@@ -477,42 +418,6 @@ export class HomeConfigService {
 
     private exampleFor(key: string): number {
         return key === HOME_KEY_BUILD_QUEUE_MEMORY_GUARD ? MEMORY_GUARD_EXAMPLE_MB : DEFAULT_MAX_CONCURRENT_BUILDS;
-    }
-
-    /**
-     * An absent key falls back to `whenAbsent`, which every caller states OUT LOUD by passing
-     * `GUARD_OFF_WHEN_ABSENT` — an implicit "absent means false" buried in this method would put the
-     * default and the key that carries it in different places, free to drift apart.
-     *
-     * A PRESENT key of the wrong type is still an ERROR, and that is the line neither the unknown-key change
-     * nor this one moved: `"whole-repo-build-guard": "yes"` is a file somebody wrote wrongly, not
-     * a file written for a different release. No release of webpieces has ever given this key a string
-     * meaning, so there is no forward-compatibility story to protect and nothing is gained by guessing —
-     * whereas guessing would turn a typed value into a silent fallback to the default, which is the very
-     * cost the unknown-key warning exists to bound.
-     *
-     * This is the ONLY reader; see the every-key-is-optional note above for why there is no required
-     * variant.
-     */
-    // webpieces-disable no-any-unknown -- see parse()
-    // eslint-disable-next-line @typescript-eslint/max-params
-    private readOptionalBoolean(
-        experimental: Record<string, unknown>, key: string, file: string, whenAbsent: boolean,
-    ): boolean {
-        const value = experimental[key];
-        if (value === undefined) return whenAbsent;
-        return this.asBoolean(value, key, file, ' Remove the quotes, or delete the key.');
-    }
-
-    // webpieces-disable no-any-unknown -- see parse()
-    // eslint-disable-next-line @typescript-eslint/max-params
-    private asBoolean(value: unknown, key: string, file: string, fix: string): boolean {
-        if (typeof value !== 'boolean') {
-            throw new InformAiError(this.error(file,
-                `"${HOME_EXPERIMENTAL_SECTION}.${key}" must be the boolean ` +
-                `true or false, not ${JSON.stringify(value)}.${fix}`));
-        }
-        return value;
     }
 
     // Retired keys are checked BEFORE unknown-key reporting: "unknown key" would send an agent deleting a

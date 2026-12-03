@@ -1,5 +1,5 @@
 import { ReviewIdentityRenderer } from './review-identity-renderer';
-import { formatFileList, CK_PASS, CK_WARN, CK_OVERRIDDEN, CK_ORANGE_FIXED, CK_FAIL, CK_MISSING, HOME_CONFIG_DIR, HOME_CONFIG_FILE, HOME_KEY_TURN_OFF_ALL_REVIEWERS, HOTFIX_AUDIT_BANNER } from '@webpieces/rules-config';
+import { formatFileList, CK_PASS, CK_WARN, CK_OVERRIDDEN, CK_ORANGE_FIXED, CK_FAIL, CK_MISSING, HOTFIX_AUDIT_BANNER } from '@webpieces/rules-config';
 import { injectable, bindingScopeValues } from 'inversify';
 import { ChecklistCommentRow } from './checklist-comment-row';
 
@@ -56,11 +56,11 @@ export class ChecklistCommentRenderer {
         rows: readonly ChecklistCommentRow[],
         provenanceVerified: boolean,
         baseResolved: boolean,
-        // How many checklists `experimental.turnOffAllReviewers` killed. REQUIRED, no default: this comment
+        // How many checklists `reviewerAgents: 0` suppressed. REQUIRED, no default: this comment
         // renders a roster of checkboxes and a provenance ATTESTATION, and under suppression both are
         // false-by-omission — the boxes are unchecked because nothing ran, and "each reviewer ran as its own
         // independent subagent, verified" would be an outright untrue sentence under a PR nobody reviewed.
-        // A defaulted 0 would let every existing caller keep printing it. See HOME_KEY_TURN_OFF_ALL_REVIEWERS.
+        // A defaulted 0 would let every existing caller keep printing it.
         suppressedCount: number,
         hotfix: boolean,
     ): string {
@@ -120,9 +120,8 @@ export class ChecklistCommentRenderer {
             CHECKLIST_COMMENT_MARKER,
             `## 🔍 Company review checklists — ⚫ ALL SUPPRESSED (${suppressedCount} of ${rows.length} would have run)`,
             `_No reviewer subagent ran on this PR. Reviewer suppression is controlled by ` +
-                `\`commands.pr-gate.reviewerAgents: 0\` in \`webpieces.config.json\` or ` +
-                `\`experimental.${HOME_KEY_TURN_OFF_ALL_REVIEWERS}: true\` in the machine-local ` +
-                `\`~/${HOME_CONFIG_DIR}/${HOME_CONFIG_FILE}\`. **This is not an all-clear**, and ` +
+                `\`commands.pr-gate.reviewerAgents: 0\` in \`webpieces.config.json\`. ` +
+                `**This is not an all-clear**, and ` +
                 `${required.length} of the suppressed checklist(s) were REQUIRED._`,
             '',
             `### Checklists (all ${rows.length})`,

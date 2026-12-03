@@ -287,8 +287,8 @@ export class ReviewUpsertPrCommand {
         input.briefings = briefings.slice();
         input.refused = this.refusals(scan);
         input.reviewer = config.reviewer;
-        // Straight off the SCAN — the one place `experimental.turnOffAllReviewers` is read. This command
-        // deliberately does NOT consult the home config itself: a second read is a second answer, and the
+        // Straight off the SCAN — the one place reviewer suppression (`reviewerAgents: 0`) is decided. This
+        // command deliberately does NOT decide it again: a second read is a second answer, and the
         // command that lists and the command that blocks would be free to disagree about whether a branch
         // was reviewed. See ChecklistScanner.
         input.reviewersSuppressed = scan.reviewersDisabled;

@@ -40,8 +40,8 @@ const HOOK_GUARD_NAMES = [
     'branch-state-guard',
     'branch-creation-guard',
     'pr-lifecycle-guard',
-    // NOT 'whole-repo-build-guard' — it is retired as a repo-config key (it is switched from
-    // ~/.webpieces/config.json instead), so naming it here would FAIL the load rather than configure it.
+    // NOT 'whole-repo-build-guard' — it is retired as a repo-config key (it is always on, with no key
+    // anywhere), so naming it here would FAIL the load rather than configure it.
 ];
 const CODE_RULE_NAMES = [
     'max-method-lines',

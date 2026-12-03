@@ -7,7 +7,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as nodePath from 'path';
 import { vi, afterEach } from 'vitest';
-import { DEFAULT_MAX_CONCURRENT_BUILDS, HomeConfig, HomeConfigService, atRoot } from '@webpieces/rules-config';
+import { atRoot } from '@webpieces/rules-config';
 import { prepareLegacyUpgrade } from '@webpieces/rules-config';
 import { buildBashContext } from '@webpieces/hook-runtime';
 import { isAllowed } from '../bin/shim';
@@ -451,13 +451,7 @@ describe('runBash end-to-end — a linked worktree is governed, and steering nam
         expect((result as BlockedResult).report).toContain('gated flow');
     });
 
-    it('`whole-repo-build-guard` fires in the worktree too, once the machine has opted in', () => {
-        // EXPERIMENTAL and OFF unless ~/.webpieces/config.json says otherwise, so opt in here rather
-        // than reading the developer's real preferences.
-        // HomeConfig(wholeRepoBuildGuard, orphanDirSweep, maxConcurrentBuilds).
-        vi.spyOn(HomeConfigService.prototype, 'load').mockReturnValue(
-            new HomeConfig(true, false, DEFAULT_MAX_CONCURRENT_BUILDS, false, false, null),
-        );
+    it('`whole-repo-build-guard` fires in the worktree too — it is always on (#1494)', () => {
         const result = runBash(
             `cd ${e2eAgentWorktree} && pnpm run build-all`,
             e2ePrimary,

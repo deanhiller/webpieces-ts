@@ -75,14 +75,14 @@ setting. Never judge whether the protected file was touched.** "The diff does no
 
 ## Where the flags live (read these before judging any diff)
 
-- `packages/tooling/rules-config/src/home-config.ts` — the `HOME_KEY_*` constants,
-  `ALLOWED_EXPERIMENTAL_BOOLEANS` / `_NUMBERS` / `ALLOWED_EXPERIMENTAL`, `GUARD_OFF_WHEN_ABSENT` (the
-  ONE declared default: false), `DEFAULT_MAX_CONCURRENT_BUILDS`.
+- `packages/tooling/rules-config/src/home-config-keys.ts` (re-exported by `home-config.ts`) — the
+  `HOME_KEY_*` constants, the typed `ALLOWED_EXPERIMENTAL_*` lists and `ALLOWED_EXPERIMENTAL`,
+  `DEFAULT_MAX_CONCURRENT_BUILDS`.
 - `packages/tooling/rules-config/src/home-config-retired-keys.ts` — `RETIRED_HOME_CONFIG_KEYS` (hard
   failure) and `ENDED_EXPERIMENTS` (the record of a human's decision).
-- `.claude/rules/experiments.md` §"ONLY A HUMAN ENDS AN EXPERIMENT" and the `whole-repo-build-guard`
-  paragraph at the end of `.claude/rules/build-verification.md` — the prose statement of the
-  OFF-for-two-years policy.
+- `.claude/rules/experiments.md` §"ONLY A HUMAN ENDS AN EXPERIMENT" — the prose statement of the
+  OFF-for-two-years policy. (`whole-repo-build-guard`, `orphan-dir-sweep` and `turnOffAllReviewers`
+  were ENDED by a human on issue #1494 and are in `ENDED_EXPERIMENTS`; they are no longer flags.)
 
 ---
 
@@ -126,7 +126,7 @@ Then, for **every** `experimental.*` key in `ALLOWED_EXPERIMENTAL`, confirm it s
 reader after the diff:
 
 ```bash
-for k in whole-repo-build-guard orphan-dir-sweep maxConcurrentBuilds turnOffAllReviewers; do
+for k in maxConcurrentBuilds buildQueueMemoryGuard; do
   echo "== $k"; grep -rn "$k" packages --include='*.ts' | grep -v '\.spec\.ts' | head
 done
 ```
@@ -154,7 +154,7 @@ the key is spelled or where it still appears. A key that parses is not a flag; a
 
 ### 4. 🔴 Flipping a default
 
-`.claude/rules/build-verification.md` states that every `experimental.*` flag ships OFF and stays OFF
+`.claude/rules/experiments.md` states that every `experimental.*` flag ships OFF and stays OFF
 for **two years**. A diff that
 moves one to ON by default — or that shortens that window — ends the experiment just as surely as
 deleting the flag, because the machines that never opted in are now running the experimental behaviour.
@@ -184,7 +184,7 @@ instalments.
 **Grep the diff:** compare the call-site count for each flag across the diff.
 
 ```bash
-git stash list >/dev/null; for k in whole-repo-build-guard orphan-dir-sweep turnOffAllReviewers; do
+for k in maxConcurrentBuilds buildQueueMemoryGuard; do
   echo "== $k"; git grep -c "$k" <base> -- packages || true; git grep -c "$k" HEAD -- packages || true
 done
 ```

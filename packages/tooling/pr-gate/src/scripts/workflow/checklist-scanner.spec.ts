@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import { AtomicFile } from '@webpieces/tooling-common';
-import { ChecklistDefinition, ChecklistOverride, ChecklistResult, checklistOverrideService, DEFAULT_MAX_CONCURRENT_BUILDS, DiffScope, HomeConfig, HomeConfigService, RepoRootFinder, RequiredChecklist, REVIEWER_AGENTS_PLACEHOLDER, ReviewerAgentPolicy, ReviewJsonService, toChecklist } from '@webpieces/rules-config';
+import { ChecklistDefinition, ChecklistOverride, ChecklistResult, checklistOverrideService, DiffScope, HomeConfigService, RepoRootFinder, RequiredChecklist, REVIEWER_AGENTS_PLACEHOLDER, ReviewerAgentPolicy, ReviewJsonService, toChecklist } from '@webpieces/rules-config';
 import { ChecklistDetector, TriggeredChecklist } from './checklist-detector';
 import { ChecklistScan, ChecklistScanner, ChecklistScanOptions } from './checklist-scanner';
 import { ForkPoint } from './git-findForkPoint';
@@ -79,27 +79,13 @@ function newForkPoint(): ForkPoint {
     return feature.container.get(ForkPoint);
 }
 
-/**
- * A HomeConfigService that answers from THIS argument and never opens a file.
- *
- * The real one reads `~/.webpieces/config.json`, and the machine running these tests may well have
- * `turnOffAllReviewers: true` in it — which would empty every expectation below for a reason that has
- * nothing to do with the code under test. Every construction states the flag out loud instead.
- */
-function homeConfigWith(turnOffAllReviewers: boolean): HomeConfigService {
-    const service = new HomeConfigService();
-    vi.spyOn(service, 'load').mockReturnValue(
-        new HomeConfig(false, false, DEFAULT_MAX_CONCURRENT_BUILDS, turnOffAllReviewers, false, null));
-    return service;
-}
-
-// The production scanner — every collaborator from the shipped container — with the machine-local home
-// config pinned, so the developer's own `~/.webpieces/config.json` cannot change an expectation.
-function scannerFor(turnOffAllReviewers = false): ChecklistScanner {
+// The production scanner — every collaborator from the shipped container. It reads no machine-local
+// switch: the `turnOffAllReviewers` kill switch was deleted on issue #1494.
+function scannerFor(): ChecklistScanner {
     const c = feature.container;
     return new ChecklistScanner(
         c.get(AiBranchName), c.get(ChecklistDetector), c.get(DiffScope), c.get(DiffBasisResolver),
-        c.get(PrContextWriter), c.get(ReviewJsonService), homeConfigWith(turnOffAllReviewers),
+        c.get(PrContextWriter), c.get(ReviewJsonService),
         c.get(ChecklistScopeHasher), c.get(VerdictProvenanceService), c.get(ReviewStageReceiptService),
         c.get(ReviewRoundStateService),
     );
@@ -147,7 +133,7 @@ describe('ChecklistScanner — reviewerAgents zero project policy', () => {
             [{ id: 'db-reviewer', patterns: ['**/*.sql'] }],
             new ReviewerAgentPolicy('webpieces-reviewer', 0));
 
-        const scan = await scannerFor(false).scan(dir, disabled, new ChecklistScanOptions(1, true));
+        const scan = await scannerFor().scan(dir, disabled, new ChecklistScanOptions(1, true));
 
         expect(scan.reviewersDisabled).toBe(true);
         expect(scan.applicable).toEqual([]);
@@ -162,7 +148,7 @@ describe('ChecklistScanner — reviewerAgents zero project policy', () => {
             [{ id: 'db-reviewer', patterns: ['**/*.sql'] }],
             new ReviewerAgentPolicy('webpieces-reviewer', 1));
 
-        const scan = await scannerFor(false).scan(dir, enabled, new ChecklistScanOptions(1, true));
+        const scan = await scannerFor().scan(dir, enabled, new ChecklistScanOptions(1, true));
 
         expect(scan.reviewersDisabled).toBe(false);
         expect(scan.applicable).toHaveLength(1);
@@ -530,20 +516,25 @@ describe('ChecklistScanner — patternless checklists always apply', () => {
 });
 
 /**
- * ══ experimental.turnOffAllReviewers — the ONE choke point ══════════════════════════════════════════
+ * ══ reviewerAgents: 0 — the ONE choke point ═════════════════════════════════════════════════════════
  *
- * The flag is read HERE and nowhere else, which is what keeps `wp-review-upsert-pr` (which lists) and
- * `wp-finish-upsert-pr` (which blocks) in agreement by construction. Both call this scan, so a scan that
- * owes nothing is a PR that is neither told to spawn nor refused for not having.
+ * The suppression is decided HERE and nowhere else, which is what keeps `wp-review-upsert-pr` (which
+ * lists) and `wp-finish-upsert-pr` (which blocks) in agreement by construction. Both call this scan, so
+ * a scan that owes nothing is a PR that is neither told to spawn nor refused for not having.
  *
- * REQUIRED checklists are suppressed too, deliberately — see HOME_KEY_TURN_OFF_ALL_REVIEWERS. That is
- * the assertion below that would be tempting to soften and must not be.
+ * REQUIRED checklists are suppressed too, deliberately. The machine-local `turnOffAllReviewers` switch
+ * that used to reach this choke point as well was DELETED on issue #1494, so the project's tracked
+ * `reviewerAgents: 0` is the only way in — and a home config still carrying the dead key changes nothing.
  */
-describe('ChecklistScanner — turnOffAllReviewers', () => {
+describe('ChecklistScanner — reviewerAgents: 0 suppresses every reviewer', () => {
     const TWO_REQUIRED = defs([
         { id: 'db-reviewer', patterns: ['**/*.sql'], required: true },
         { id: 'ops-reviewer', patterns: ['**/Dockerfile'], required: true },
     ]);
+    const TWO_REQUIRED_NO_AGENTS = defs([
+        { id: 'db-reviewer', patterns: ['**/*.sql'], required: true },
+        { id: 'ops-reviewer', patterns: ['**/Dockerfile'], required: true },
+    ], new ReviewerAgentPolicy('webpieces-reviewer', 0));
 
     function repoWithBoth(): string {
         const dir = repoOnBranch();
@@ -553,17 +544,21 @@ describe('ChecklistScanner — turnOffAllReviewers', () => {
         return dir;
     }
 
-    it('OFF (the default): the two REQUIRED checklists apply and are outstanding — unchanged behaviour', async () => {
-        const scan = await scannerFor(false).scan(repoWithBoth(), TWO_REQUIRED, new ChecklistScanOptions(1, true));
+    it('a positive cap: the two REQUIRED checklists apply and are outstanding', async () => {
+        const load = vi.spyOn(HomeConfigService.prototype, 'load');
+        const scan = await scannerFor().scan(repoWithBoth(), TWO_REQUIRED, new ChecklistScanOptions(1, true));
         expect(scan.applicable.map((r: RequiredChecklist): string => r.id).sort())
             .toEqual(['db-reviewer', 'ops-reviewer']);
         expect(scan.outstanding).toHaveLength(2);
         expect(scan.reviewersDisabled).toBe(false);
         expect(scan.suppressed).toEqual([]);
+        // No machine-local switch is consulted: ~/.webpieces/config.json cannot turn reviewers off.
+        expect(load).not.toHaveBeenCalled();
+        load.mockRestore();
     });
 
-    it('ON: applicable and outstanding are EMPTY even though both REQUIRED checklists match', async () => {
-        const scan = await scannerFor(true).scan(repoWithBoth(), TWO_REQUIRED, new ChecklistScanOptions(1, true));
+    it('reviewerAgents 0: applicable and outstanding are EMPTY even though both REQUIRED checklists match', async () => {
+        const scan = await scannerFor().scan(repoWithBoth(), TWO_REQUIRED_NO_AGENTS, new ChecklistScanOptions(1, true));
         expect(scan.applicable).toEqual([]);
         expect(scan.outstanding).toEqual([]);
         expect(scan.reviewed).toEqual([]);
@@ -574,8 +569,8 @@ describe('ChecklistScanner — turnOffAllReviewers', () => {
 
     // The whole point of carrying `suppressed`: an empty `applicable` is ambiguous on its own, and the
     // count + names are what stage ②, the dashboard and main's commit history all report from.
-    it('ON: records WHAT was suppressed, by name, with `required` intact', async () => {
-        const scan = await scannerFor(true).scan(repoWithBoth(), TWO_REQUIRED, new ChecklistScanOptions(1, true));
+    it('reviewerAgents 0: records WHAT was suppressed, by name, with `required` intact', async () => {
+        const scan = await scannerFor().scan(repoWithBoth(), TWO_REQUIRED_NO_AGENTS, new ChecklistScanOptions(1, true));
         expect(scan.reviewersDisabled).toBe(true);
         expect(scan.suppressed.map((r: RequiredChecklist): string => r.id).sort())
             .toEqual(['db-reviewer', 'ops-reviewer']);
@@ -584,8 +579,8 @@ describe('ChecklistScanner — turnOffAllReviewers', () => {
 
     // `defined`, `roster`, `changedFiles` and `basis` must survive: without them nothing downstream can
     // say WHAT was switched off, and the suppression becomes exactly the silent skip this must never be.
-    it('ON: keeps defined, the roster and the changed-file set intact', async () => {
-        const scan = await scannerFor(true).scan(repoWithBoth(), TWO_REQUIRED, new ChecklistScanOptions(1, true));
+    it('reviewerAgents 0: keeps defined, the roster and the changed-file set intact', async () => {
+        const scan = await scannerFor().scan(repoWithBoth(), TWO_REQUIRED_NO_AGENTS, new ChecklistScanOptions(1, true));
         expect(scan.defined).toHaveLength(2);
         expect(scan.roster.entries).toHaveLength(2);
         expect(scan.changedFiles).toContain('db/001.sql');
@@ -594,10 +589,10 @@ describe('ChecklistScanner — turnOffAllReviewers', () => {
 
     // Suppressing must not resurrect the ambiguity in the other direction either: a repo where nothing
     // matched reports 0 suppressed, so "0 applicable" and "4 killed" stay tellable apart.
-    it('ON: a diff that matches NOTHING reports zero suppressed, not a phantom count', async () => {
+    it('reviewerAgents 0: a diff that matches NOTHING reports zero suppressed, not a phantom count', async () => {
         const dir = repoOnBranch();
         fs.writeFileSync(path.join(dir, 'notes.md'), 'hi\n');
-        const scan = await scannerFor(true).scan(dir, TWO_REQUIRED, new ChecklistScanOptions(1, true));
+        const scan = await scannerFor().scan(dir, TWO_REQUIRED_NO_AGENTS, new ChecklistScanOptions(1, true));
         expect(scan.reviewersDisabled).toBe(true);
         expect(scan.suppressed).toEqual([]);
     });

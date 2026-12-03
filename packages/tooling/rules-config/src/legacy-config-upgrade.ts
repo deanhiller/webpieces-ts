@@ -148,8 +148,8 @@ function migrateGuardHints(commands: Json, changes: string[]): void {
  * entry is never clobbered by a stale one.
  *
  * NOT EVERY RETIREMENT IS A RENAME, and treating them all as one produced garbage. `whole-repo-build-guard`
- * moved OUT of webpieces.config.json entirely — its `movedTo` is the PROSE destination
- * `~/.webpieces/config.json → experimental.whole-repo-build-guard`, not a sibling key — so the rename
+ * moved OUT of webpieces.config.json entirely — its `movedTo` is PROSE (the guard is always on now,
+ * issue #1494), not a sibling key — so the rename
  * branch below would have created a hookGuards entry literally named that whole sentence, which no
  * validator knows and which the next run reports as another unknown rule. `prunable` is the discriminator:
  * when the entry says deleting is the whole fix, DELETE it, exactly as `ConfigPruner` does.

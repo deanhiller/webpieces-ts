@@ -214,7 +214,7 @@ describe('an L1 deny names the L1 matrix, by absolute path and by row', () => {
         const clean = specTempDirs.makeReal('wp-l1ptr-ok-');
         initTempRepo(clean);
         writeGuardConfig(clean);
-        expect(runBash('pnpm build && pnpm test', clean, 'guards', 'claude-code')).toBeNull();
+        expect(runBash('git status && git log -1', clean, 'guards', 'claude-code')).toBeNull();
         expect(
             fs.existsSync(path.join(clean, '.webpieces', 'instruct-ai', LOCATION_MATRIX_DOC)),
         ).toBe(false);

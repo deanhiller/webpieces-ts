@@ -207,8 +207,8 @@ The landing routes, the squash-body contract, and the cleanup rules (`pnpm wp-la
    `.claude/rules/no-backwards-compat.md`). Delete it; the compile error is how callers get migrated.
 10. ❌ Building the whole monorepo (`pnpm run build-all`, `nx run-many` with no `-p`, `nx affected` with no
    `--base`, a bare `pnpm exec vitest run`). Run `pnpm wp-build`, or one project, or one spec file
-   (see `.claude/rules/build-verification.md`). `whole-repo-build-guard` names `pnpm wp-build` in its
-   refusal — when this machine has opted into it via `~/.webpieces/config.json`.
+   (see `.claude/rules/build-verification.md`). `whole-repo-build-guard` refuses them and names
+   `pnpm wp-build` in its refusal — it is always on.
 11. ❌ Hand-composing a verify chain (`format:check && webpieces:ci && test:affected` and friends), or
    adding a leg to `wp-build`. One command, one config value. Anything that must run on every build goes
    inside `commands.pr-gate.buildCommand`, so the PR gate runs it too.

@@ -71,6 +71,12 @@ export class EndedExperiment {
     }
 }
 
+/**
+ * The release issue #1494's three endings ship in. The exact number is assigned at publish, so this names
+ * the last release that still READ the keys rather than guess the next one.
+ */
+const AFTER_ISSUE_1494_RELEASE = 'the release after 0.4.1025 (#1494)';
+
 export const ENDED_EXPERIMENTS: readonly EndedExperiment[] = [
     new EndedExperiment(
         'experimental.buildGateLogCapture', '0.4.693',
@@ -80,4 +86,24 @@ export const ENDED_EXPERIMENTS: readonly EndedExperiment[] = [
         'singleRoundReview', '0.4.816',
         'A human ended this experiment in issue #1045. Delete the machine-local key and set the repository\'s ' +
         'required commands.pr-gate.maxReviewerRounds to 1 for the supported one-review policy.'),
+    // ENDED by a human on issue #1494 — Dean, 2026-12-03: "I think all our experiments are done honestly."
+    // `whole-repo-build-guard` and `orphan-dir-sweep`: "permanent, always ON for everyone. Delete the flag
+    // and its OFF branch". `turnOffAllReviewers`: "DELETE the kill switch. Reviewers can no longer be
+    // switched off machine-wide." His constraint on the same issue: a newer release seeing a retired key
+    // "ignores it and at most prints a one-line notice saying it can be deleted — it must NOT reject the
+    // file", because older releases on the same machine still read it. Hence ENDED_EXPERIMENTS (a notice),
+    // never RETIRED_HOME_CONFIG_KEYS.
+    new EndedExperiment(
+        'experimental.whole-repo-build-guard', AFTER_ISSUE_1494_RELEASE,
+        'whole-repo-build-guard is permanent and always ON for everyone, so this key switches nothing. ' +
+        'Delete it once no repo on this machine pins 0.4.1025 or older — those releases still read it.'),
+    new EndedExperiment(
+        'experimental.orphan-dir-sweep', AFTER_ISSUE_1494_RELEASE,
+        'wp-sync-main now ALWAYS archives orphan directories (recoverable under .webpieces/trash/), so this ' +
+        'key switches nothing. Delete it once no repo on this machine pins 0.4.1025 or older.'),
+    new EndedExperiment(
+        'experimental.turnOffAllReviewers', AFTER_ISSUE_1494_RELEASE,
+        'The reviewer kill switch is DELETED: reviewers can no longer be switched off machine-wide. For an ' +
+        'emergency, use a /hotfix/ branch and pnpm wp-upsert-hotfix-pr, which never spawns reviewers. ' +
+        'Delete the key once no repo on this machine pins 0.4.1025 or older.'),
 ];

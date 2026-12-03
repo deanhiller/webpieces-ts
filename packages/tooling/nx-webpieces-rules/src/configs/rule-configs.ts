@@ -8,10 +8,8 @@ export const STRUCTURAL_MODES = ['OFF', 'RUN_EVERY_TIME'] as const;
 
 export type StructuralMode = typeof STRUCTURAL_MODES[number];
 
-// NOTE: there is deliberately no `WholeRepoBuildGuardConfig`. That guard has NO webpieces.config.json
-// entry — it is EXPERIMENTAL and OFF by default, and its only switch is the OPT-IN
-// `experimental.whole-repo-build-guard: true` in the optional machine-local ~/.webpieces/config.json
-// (see home-config.ts). The build command it prints
+// NOTE: there is deliberately no `WholeRepoBuildGuardConfig`. That guard has NO config entry anywhere —
+// it is always on (its machine-local experiment was ended by a human on issue #1494). The build command it prints
 // is handed to it directly from `commands.pr-gate.buildCommand` by ai-hook-rules' runner. Re-adding a
 // config class here puts the guard back in RULE_SCHEMAS and makes it a fault-Y rule again.
 
