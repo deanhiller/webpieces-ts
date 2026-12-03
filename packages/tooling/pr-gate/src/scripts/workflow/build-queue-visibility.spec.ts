@@ -142,7 +142,7 @@ async function queueCommand(options: BuildQueueOptions): Promise<string> {
 }
 
 async function release(id: string): Promise<string> {
-    return queueCommand(new BuildQueueOptions(true, id));
+    return queueCommand(new BuildQueueOptions(true, id, '', ''));
 }
 
 async function refusal(id: string): Promise<RuleFailError> {
@@ -155,7 +155,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** `wp-build-queue` with no daemon running lists the LEDGER's live builds — which is where a pid is judged. */
 async function ledgerListing(): Promise<string> {
-    return queueCommand(new BuildQueueOptions(false, ''));
+    return queueCommand(new BuildQueueOptions(false, '', '', ''));
 }
 
 describe('a recycled pid is not a running build', () => {
@@ -262,7 +262,7 @@ describe('pnpm wp-build-queue --release <id>', () => {
         startRow('quiet', 13, Date.now());
         feature.machine.kill(13);
         const before = ledger();
-        await queueCommand(new BuildQueueOptions(false, ''));
+        await queueCommand(new BuildQueueOptions(false, '', '', ''));
         expect(ledger()).toEqual(before);
     });
 });
@@ -285,7 +285,7 @@ describe('queue WAIT and BUILD time are two numbers', () => {
         await settle();
         feature.timer.setNow(t0 + 90_000 + 45_000);
 
-        const text = await queueCommand(new BuildQueueOptions(false, ''));
+        const text = await queueCommand(new BuildQueueOptions(false, '', '', ''));
         expect(text).toContain('branch=dean/b ticket=none stage=build — waited 1m 30s, building 0m 45s');
         expect(text).toContain('branch=dean/c ticket=none stage=build — waiting 0m 45s');
         await b.end();
@@ -297,7 +297,7 @@ describe('queue WAIT and BUILD time are two numbers', () => {
     it('with no daemon running, a ledger build shows its build time only', async () => {
         startRow('outside', 777, Date.now() - 125_000);
         feature.timer.setNow(Date.now());
-        const text = await queueCommand(new BuildQueueOptions(false, ''));
+        const text = await queueCommand(new BuildQueueOptions(false, '', '', ''));
         expect(text).toMatch(/stage=review pid=777 building 2m 0[45]s id=outside/);
     });
 });
@@ -384,7 +384,7 @@ describe('build processes are named after the TICKET they build for (#1491)', ()
         await settle();
         expect(rowsFor('START').map((row: string): string => field(row, 'ticket'))).toEqual(['linear-one-5705']);
         expect(rowsFor('QUEUED').map((row: string): string => field(row, 'ticket'))).toEqual(['gh-1491']);
-        const text = await queueCommand(new BuildQueueOptions(false, ''));
+        const text = await queueCommand(new BuildQueueOptions(false, '', '', ''));
         expect(text).toContain('ticket=linear-one-5705 stage=build — waited');
         expect(text).toContain('ticket=gh-1491 stage=build — waiting');
         await a.end();

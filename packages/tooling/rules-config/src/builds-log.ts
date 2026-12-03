@@ -6,7 +6,7 @@ import { injectable, bindingScopeValues } from 'inversify';
 import { DotWebpieces, gitCheckout, MachineApi, MemorySampleDto } from '@webpieces/tooling-common';
 import { HOME_CONFIG_DIR } from './home-config';
 import { toError } from '@webpieces/tooling-common/to-error';
-import { BuildTicket } from './build-ticket';
+import { BuildTicket, WorkSize } from './build-ticket';
 
 /**
  * `~/.webpieces/builds.log` — the MACHINE-WIDE, append-only ledger of every build this box has started.
@@ -303,7 +303,7 @@ export class BuildsLog {
      */
     // eslint-disable-next-line @typescript-eslint/max-params
     start(by: string, startDir: string, workTicket: string, homeDir: string = this.machine.homeDir()): BuildTicket {
-        const ticket = this.reserve(by, startDir, workTicket);
+        const ticket = this.newTicket(by, startDir, workTicket, null);
         this.append(this.startRow(ticket, startDir), homeDir);
         return ticket;
     }
@@ -311,10 +311,17 @@ export class BuildsLog {
     /**
      * A ticket for a build that goes through the build daemon (#1495), with NO row written yet: the id has to
      * exist before a QUEUED row so that QUEUED, START and DONE all carry the same one. `startAfterWait` writes
-     * its START once the daemon admits it.
+     * its START once the daemon admits it. `work` — its kind and slot weight (#1504) — lands as `kind=` and
+     * `weight=` on both of those rows.
      */
-    reserve(by: string, startDir: string, workTicket: string): BuildTicket {
-        return new BuildTicket(crypto.randomUUID(), by, this.dotDir.primaryRoot(startDir), Date.now(), workTicket);
+    // eslint-disable-next-line @typescript-eslint/max-params
+    reserve(by: string, startDir: string, workTicket: string, work: WorkSize): BuildTicket {
+        return this.newTicket(by, startDir, workTicket, work);
+    }
+
+    // eslint-disable-next-line @typescript-eslint/max-params
+    private newTicket(by: string, startDir: string, workTicket: string, work: WorkSize | null): BuildTicket {
+        return new BuildTicket(crypto.randomUUID(), by, this.dotDir.primaryRoot(startDir), Date.now(), workTicket, work);
     }
 
     /** The QUEUED row: the build daemon made this build wait, at this place. */
@@ -498,6 +505,7 @@ export class BuildsLog {
             `t=${new Date(ticket.startedMs).toISOString()}`,
             `ms=${String(ticket.startedMs)}`,
             `by=${ticket.by}`,
+            ...this.workFields(ticket),
             `repo=${this.clip(ticket.repo)}`,
             `tree=${this.dotDir.worktreeName(startDir) || 'primary'}`,
             `cwd=${this.clip(startDir)}`,
@@ -517,6 +525,7 @@ export class BuildsLog {
             `t=${new Date(ticket.startedMs).toISOString()}`,
             `ms=${String(ticket.startedMs)}`,
             `by=${ticket.by}`,
+            ...this.workFields(ticket),
             `repo=${this.clip(ticket.repo)}`,
             `tree=${this.dotDir.worktreeName(startDir) || 'primary'}`,
             `branch=${this.gitBranch(startDir)}`,
@@ -525,6 +534,12 @@ export class BuildsLog {
             `length=${String(placement.length)}`,
             `pid=${String(this.machine.pid())}`,
         ].join('\t');
+    }
+
+    // `kind=` and `weight=` (#1504), right after `by=`, for work that went through the build daemon only.
+    private workFields(ticket: BuildTicket): string[] {
+        const work = ticket.work;
+        return work === null ? [] : [`kind=${this.clip(work.kind, 32)}`, `weight=${String(work.weight)}`];
     }
 
     private doneRow(ticket: BuildTicket, termination: BuildTermination): string {

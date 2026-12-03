@@ -10,9 +10,9 @@ import {
     RetiredHomeConfigKey, RETIRED_HOME_CONFIG_KEYS, EndedExperiment, ENDED_EXPERIMENTS,
 } from './home-config-retired-keys';
 import {
-    ALLOWED_EXPERIMENTAL, ALLOWED_TOP_LEVEL, DEFAULT_MAX_CONCURRENT_BUILDS,
-    HOME_CONFIG_DIR, HOME_CONFIG_FILE, HOME_EXPERIMENTAL_SECTION, HOME_KEY_BUILD_MEMORY_HIGH_MARK_GB,
-    HOME_KEY_BUILD_MEMORY_LOW_MARK_GB, HOME_KEY_MAX_CONCURRENT_BUILDS, HOME_KEY_PRIORITY_REPOS,
+    ALLOWED_EXPERIMENTAL, ALLOWED_TOP_LEVEL, DEFAULT_MAX_CONCURRENT_BUILDS, DEFAULT_MAX_WAITING_BUILDS,
+    DEFAULT_KIND_PRIORITY, HOME_KEY_KIND_PRIORITY, HOME_CONFIG_DIR, HOME_CONFIG_FILE, HOME_EXPERIMENTAL_SECTION, HOME_KEY_BUILD_MEMORY_HIGH_MARK_GB,
+    HOME_KEY_BUILD_MEMORY_LOW_MARK_GB, HOME_KEY_MAX_CONCURRENT_BUILDS, HOME_KEY_MAX_WAITING_BUILDS, HOME_KEY_PRIORITY_REPOS,
 } from './home-config-keys';
 
 export { DOCUMENTATION_KEYS, HOME_KEY_DOC, HOME_KEY_AI_DOC, HomeDocKeys };
@@ -154,8 +154,8 @@ export {
     HOME_CONFIG_DIR, HOME_CONFIG_FILE, HOME_EXPERIMENTAL_SECTION,
     HOME_KEY_MAX_CONCURRENT_BUILDS, DEFAULT_MAX_CONCURRENT_BUILDS, HOME_KEY_BUILD_MEMORY_HIGH_MARK_GB,
     HOME_KEY_BUILD_MEMORY_LOW_MARK_GB, DEFAULT_HIGH_MARK_FRACTION, DEFAULT_LOW_MARK_FRACTION,
-    HOME_KEY_PRIORITY_REPOS, ALLOWED_TOP_LEVEL_STRING_LISTS,
-    ALLOWED_TOP_LEVEL, ALLOWED_TOP_LEVEL_NUMBERS, ALLOWED_EXPERIMENTAL,
+    HOME_KEY_PRIORITY_REPOS, ALLOWED_TOP_LEVEL_STRING_LISTS, HOME_KEY_MAX_WAITING_BUILDS, DEFAULT_MAX_WAITING_BUILDS,
+    HOME_KEY_KIND_PRIORITY, DEFAULT_KIND_PRIORITY, ALLOWED_TOP_LEVEL, ALLOWED_TOP_LEVEL_NUMBERS, ALLOWED_EXPERIMENTAL,
 } from './home-config-keys';
 
 /**
@@ -224,15 +224,30 @@ export class HomeConfig {
      */
     priorityRepos: readonly string[];
 
-    // ALL FOUR required, no defaults: a defaulted parameter is an old spelling that still typechecks with a
+    /**
+     * TOP-LEVEL `maxWaitingBuilds` (#1504): with this many BUILDS waiting, the build daemon refuses a new build
+     * instead of queueing it. `DEFAULT_MAX_WAITING_BUILDS` (1) when absent. Full contract on
+     * {@link HOME_KEY_MAX_WAITING_BUILDS}.
+     */
+    maxWaitingBuilds: number;
+
+    /**
+     * TOP-LEVEL `kindPriority` (#1504): kinds of work, first listed waits first. `DEFAULT_KIND_PRIORITY` (deploy,
+     * terraform, build) when absent. Full contract on {@link HOME_KEY_KIND_PRIORITY}.
+     */
+    kindPriority: readonly string[];
+
+    // ALL SIX required, no defaults: a defaulted parameter is an old spelling that still typechecks with a
     // changed meaning, which is exactly the shim this repo does not ship. The arities this class had before
     // issue #1494 ended three experiments and #1495 replaced the build queue with the build daemon are
     // DELETED rather than overloaded, per `.claude/rules/no-backwards-compat.md`: the compile errors ARE the
     // migration. The absent-file state is constructed in exactly one place — load()'s absent-file branch.
     constructor(
         maxConcurrentBuilds: number, buildMemoryHighMarkGb: number | null, buildMemoryLowMarkGb: number | null,
-        priorityRepos: readonly string[],
+        priorityRepos: readonly string[], maxWaitingBuilds: number, kindPriority: readonly string[],
     ) {
+        this.maxWaitingBuilds = maxWaitingBuilds;
+        this.kindPriority = kindPriority;
         this.maxConcurrentBuilds = maxConcurrentBuilds;
         this.buildMemoryHighMarkGb = buildMemoryHighMarkGb;
         this.buildMemoryLowMarkGb = buildMemoryLowMarkGb;
@@ -273,7 +288,8 @@ export class HomeConfigService {
         // on why a defaulted parameter is a shim.
         if (raw === null) {
             return new HomeConfig(
-                DEFAULT_MAX_CONCURRENT_BUILDS, MARK_FROM_RAM_WHEN_ABSENT, MARK_FROM_RAM_WHEN_ABSENT, NO_PRIORITY_REPOS);
+                DEFAULT_MAX_CONCURRENT_BUILDS, MARK_FROM_RAM_WHEN_ABSENT, MARK_FROM_RAM_WHEN_ABSENT, NO_PRIORITY_REPOS,
+                DEFAULT_MAX_WAITING_BUILDS, DEFAULT_KIND_PRIORITY);
         }
         return this.validate(this.parse(raw, this.configPath(homeDir)), this.configPath(homeDir));
     }
@@ -365,7 +381,12 @@ export class HomeConfigService {
             this.readOptionalPositiveInteger(raw, HOME_KEY_MAX_CONCURRENT_BUILDS, file, DEFAULT_MAX_CONCURRENT_BUILDS),
             this.positiveNumberOrAbsent(raw, HOME_KEY_BUILD_MEMORY_HIGH_MARK_GB, file) ?? MARK_FROM_RAM_WHEN_ABSENT,
             this.positiveNumberOrAbsent(raw, HOME_KEY_BUILD_MEMORY_LOW_MARK_GB, file) ?? MARK_FROM_RAM_WHEN_ABSENT,
-            this.stringListOrAbsent(raw, HOME_KEY_PRIORITY_REPOS, file) ?? NO_PRIORITY_REPOS,
+            this.stringListOrAbsent(raw, HOME_KEY_PRIORITY_REPOS, file,
+                'repo names or absolute paths', '["monorepo-nx1"]', 'have no priority lane') ?? NO_PRIORITY_REPOS,
+            this.readOptionalPositiveInteger(raw, HOME_KEY_MAX_WAITING_BUILDS, file, DEFAULT_MAX_WAITING_BUILDS),
+            this.stringListOrAbsent(raw, HOME_KEY_KIND_PRIORITY, file, 'kinds of work, first listed waits first',
+                JSON.stringify(DEFAULT_KIND_PRIORITY), 'wait deploy and terraform work ahead of builds') ??
+                DEFAULT_KIND_PRIORITY,
         );
     }
 
@@ -394,24 +415,27 @@ export class HomeConfigService {
         if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
             throw new InformAiError(this.error(file,
                 `"${key}" must be a POSITIVE WHOLE NUMBER (1 or more), not ${JSON.stringify(value)}. Write it as a ` +
-                `bare JSON number, e.g. "${key}": ${String(DEFAULT_MAX_CONCURRENT_BUILDS)} — or delete the key to ` +
+                `bare JSON number, e.g. "${key}": ${String(whenAbsent)} — or delete the key to ` +
                 `use the default of ${String(whenAbsent)}.`));
         }
         return value;
     }
 
     /**
-     * `priorityRepos` (#1495): the list when present and an array of non-empty strings, null when ABSENT, and
-     * a REJECTION naming the value for anything else.
+     * `priorityRepos` (#1495) and `kindPriority` (#1504): the list when present and an array of non-empty
+     * strings, null when ABSENT, and a REJECTION naming the value for anything else.
      */
-    // webpieces-disable no-any-unknown -- see parse()
-    private stringListOrAbsent(section: Record<string, unknown>, key: string, file: string): readonly string[] | null {
+    // eslint-disable-next-line @typescript-eslint/max-params
+    private stringListOrAbsent(
+        // webpieces-disable no-any-unknown -- see parse()
+        section: Record<string, unknown>, key: string, file: string, what: string, example: string, absentMeans: string,
+    ): readonly string[] | null {
         const value = section[key];
         if (value === undefined) return null;
         if (!Array.isArray(value) || value.some((v: unknown): boolean => typeof v !== 'string' || v.trim() === '')) {
             throw new InformAiError(this.error(file,
-                `"${key}" must be a JSON ARRAY of repo names or absolute paths, not ${JSON.stringify(value)}. ` +
-                `Write it as e.g. "${key}": ["monorepo-nx1"] — or delete the key to have no priority lane.`));
+                `"${key}" must be a JSON ARRAY of ${what}, not ${JSON.stringify(value)}. ` +
+                `Write it as e.g. "${key}": ${example} — or delete the key to ${absentMeans}.`));
         }
         // webpieces-disable no-any-unknown -- elements of a parsed JSON array, every one checked to be a string above
         return value.map((v: unknown): string => String(v).trim());

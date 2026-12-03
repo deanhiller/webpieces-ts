@@ -51,8 +51,9 @@ export class BuildDaemonView {
             `Memory: ${this.memoryLine(s)}`,
             `Band: ${s.band} — admit below ${this.policy.gb(s.limits.lowMb)} used, hold up to ` +
                 `${this.policy.gb(s.limits.highMb)}, pre-empt the newest build above it.`,
-            `Builds: ${String(s.running.length)} running, ${String(s.waiting.length)} waiting ` +
-                `(max ${String(s.limits.max)} at once).`,
+            `Builds: ${String(s.running.length)} running on ${String(this.slots(s.running))} of ` +
+                `${String(s.limits.max)} slots, ${String(s.waiting.length)} waiting (a new build is refused once ` +
+                `${String(s.limits.maxWaiting)} build(s) wait; a deploy takes 2 slots and is never pre-empted or refused).`,
             '',
             '## Running',
             ...(s.running.length === 0 ? ['- (none)'] : s.running.map((e: DaemonEntry): string => this.runningLine(e, s.nowMs))),
@@ -104,6 +105,10 @@ export class BuildDaemonView {
         return name.length > 48 ? `${name.slice(0, 47)}…` : name;
     }
 
+    private slots(entries: readonly DaemonEntry[]): number {
+        return entries.reduce((sum: number, e: DaemonEntry): number => sum + e.weight, 0);
+    }
+
     private memoryLine(s: DaemonSnapshot): string {
         if (s.sample === null) return 'unknown — this OS gave no usable reading, so only the build count decides.';
         const used = s.sample.totalMb - s.sample.availableMb;
@@ -121,12 +126,18 @@ export class BuildDaemonView {
     private runningLine(e: DaemonEntry, nowMs: number): string {
         return `- ${this.who(e)} — waited ${this.duration(e.startedMs - e.announced.enqueuedMs)}, building ` +
             `${this.duration(nowMs - e.startedMs)}, memory ${this.policy.gb(e.lastMb)} (peak ${this.policy.gb(e.peakMb)})` +
-            `, pre-empted ${String(e.preemptions)}x, pid ${String(e.announced.pid)}, id ${e.id}`;
+            `, pre-empted ${String(e.preemptions)}x, ${this.size(e)}, pid ${String(e.announced.pid)}, id ${e.id}`;
     }
 
     private waitingLine(e: DaemonEntry, position: number, nowMs: number): string {
         const needs = e.preemptions > 0 ? `, pre-empted ${String(e.preemptions)}x (needs ~${this.policy.gb(e.observedMb)})` : '';
+        const priority = `priority=${String(e.effectivePriority)}${e.manualPriority === null ? '' : ' (set by hand)'}`;
         return `${String(position)}. ${this.who(e)} — waiting ${this.duration(nowMs - e.announced.enqueuedMs)}${needs}, ` +
-            `pid ${String(e.announced.pid)}, id ${e.id}`;
+            `${priority}, ${this.size(e)}, pid ${String(e.announced.pid)}, id ${e.id}`;
+    }
+
+    // `kind=deploy weight=2` (#1504) — the same spelling as the ledger's QUEUED / START rows.
+    private size(e: DaemonEntry): string {
+        return `kind=${e.kind} weight=${String(e.weight)}`;
     }
 }

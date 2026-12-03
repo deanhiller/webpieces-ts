@@ -11,22 +11,33 @@
  *      is IGNORED. An existing field never changes meaning.
  *   2. `BUILDD_PROTOCOL` is bumped ONLY for a change rule 1 cannot express — and the daemon then keeps
  *      serving the old protocol beside the new one.
- *   3. Every message below has a feature test that fixes its shape (`build-daemon-contract.spec.ts`).
+ *   3. Every message below has a feature test that fixes its shape (`build-daemon.spec.ts`).
  *
  * The messages — `→` client to daemon, `←` daemon to client:
  *
  *   → hello    {protocol, version}               first line on every connection
  *   ← hello    {protocol, version, upgrade}      `upgrade.latest` when the client is OLDER than the daemon
  *   → acquire  {id, repo, ticket, pid, stage, tree, branch, hotfix, enqueuedMs, running, startedMs,
- *               preemptions}
+ *               preemptions, kind, weight, rejectable}
  *              running=true RE-ANNOUNCES a build that is already running (after a daemon restart)
+ *              kind/weight/rejectable (#1504): what the work is (`build` | `deploy` | `terraform`; absent →
+ *              build), how many slots it occupies (absent or < 1 → the kind's price: deploy 2, else 1), and
+ *              whether this client understands `reject` on a FIRST join (absent → false: never refused)
  *   ← wait     {id, position, length, reason}    sent again whenever the position or the reason changes
  *   ← admit    {id}                              start the build now
  *   ← preempt  {id, reason}                      stop the build now; it is requeued at the FRONT and
- *                                                readmitted later with another `admit`
+ *                                                readmitted later with another `admit`. Only ever sent to
+ *                                                kind `build` — a deploy or terraform run is never stopped
+ *   ← reject   {id, reason}                      (#1504) refused at admission: the waiting line is past
+ *                                                `maxWaitingBuilds`. Sent only for a `rejectable` build
  *   → release  {id}                              the build ended
  *   ← release  {id, peakMb}                      its observed process-tree peak, for the ledger
  *   → status   {}                                ← status {text}: the rendered build-queue view
+ *   → prioritize {id, priority, first}            (#1504) reorder ONE waiting entry by hand: `id` (or a unique
+ *                                                prefix) gets `priority` — lower starts sooner — or, with
+ *                                                first=true, goes to the very front. Never touches running work
+ *   ← prioritize {id, priority, first, error}     the full id and the priority it now has; `error` says why
+ *                                                nothing changed ('' when it did)
  *   → takeover {version}                         daemon → daemon: a NEWER daemon asks the running one to
  *   ← takeover {version, accepted}               hand over the lock and socket; an older one is refused
  *
@@ -54,6 +65,38 @@ export const MSG_PREEMPT = 'preempt';
 export const MSG_RELEASE = 'release';
 export const MSG_STATUS = 'status';
 export const MSG_TAKEOVER = 'takeover';
+export const MSG_REJECT = 'reject';
+export const MSG_PRIORITIZE = 'prioritize';
+
+/**
+ * The KINDS of work in the daemon's line (#1504). A `build` is pre-emptible and can be refused for backlog; a
+ * `deploy` or a `terraform` run is NEVER pre-empted (stopping one half way can leave a stack half shipped) and
+ * NEVER refused — it only queues. A kind this release does not know is treated like a deploy: it is never
+ * pre-empted or refused, so a newer client's new kind is safe on an older daemon's rules.
+ */
+export const WORK_KIND_BUILD = 'build';
+export const WORK_KIND_DEPLOY = 'deploy';
+export const WORK_KIND_TERRAFORM = 'terraform';
+export type WorkKind = typeof WORK_KIND_BUILD | typeof WORK_KIND_DEPLOY | typeof WORK_KIND_TERRAFORM;
+/** What a deploy costs in slots, in admission and in accounting (#1504) — Docker images plus an app build. */
+export const DEPLOY_WEIGHT = 2;
+
+/** The slots a kind costs when its `acquire` names no weight of its own. */
+export class WorkPricing {
+    weightOf(kind: string): number {
+        return kind === WORK_KIND_DEPLOY ? DEPLOY_WEIGHT : 1;
+    }
+
+    /** The kind an `acquire` carries, read: absent (an older client) is a build. */
+    kindOf(kind: string): string {
+        return kind === '' ? WORK_KIND_BUILD : kind;
+    }
+
+    /** The slots an `acquire` occupies: its own whole `weight` when it names one of 1 or more, else its kind's price. */
+    slotsOf(kind: string, weight: number): number {
+        return weight >= 1 ? Math.floor(weight) : this.weightOf(this.kindOf(kind));
+    }
+}
 
 /** "There is a newer webpieces on this machine." Data-only; carried on a `hello` reply. */
 export class UpgradeAdvice {
@@ -85,6 +128,15 @@ export class AcquireMessage {
         /** When it was (last) admitted, for a re-announced running build; 0 otherwise. */
         readonly startedMs: number,
         readonly preemptions: number,
+        /** (#1504) `build` | `deploy` | `terraform`; '' from an older client, which the daemon reads as `build`. */
+        readonly kind: string,
+        /** (#1504) Slots it occupies; 0 from an older client, which the daemon reads as its kind's price. */
+        readonly weight: number,
+        /**
+         * (#1504) True only on a FIRST join from a client that understands `reject`. False on a re-announce (that
+         * work was already accepted into the line) and from every older client — neither is ever refused.
+         */
+        readonly rejectable: boolean,
     ) {}
 }
 
@@ -116,6 +168,23 @@ export class StatusMessage {
     constructor(readonly text: string) {}
 }
 
+/** (#1504) The daemon refused this work at admission; the reason names the limit and how to retry. */
+export class RejectMessage {
+    readonly type = MSG_REJECT;
+    constructor(readonly id: string, readonly reason: string) {}
+}
+
+/**
+ * (#1504) Reorder one WAITING entry by hand (`pnpm wp-build-queue --first <id>` / `--priority <id>:<n>`). The
+ * client sends `error` ''; the daemon's reply carries the full id, the priority now in effect, and `error` ''
+ * — or why nothing changed (no such waiting entry, an ambiguous prefix, already running).
+ */
+export class PrioritizeMessage {
+    readonly type = MSG_PRIORITIZE;
+    // eslint-disable-next-line @typescript-eslint/max-params
+    constructor(readonly id: string, readonly priority: number, readonly first: boolean, readonly error: string) {}
+}
+
 export class TakeoverMessage {
     readonly type = MSG_TAKEOVER;
     constructor(readonly version: string, readonly accepted: boolean) {}
@@ -123,7 +192,7 @@ export class TakeoverMessage {
 
 export type DaemonMessage =
     | HelloMessage | AcquireMessage | WaitMessage | AdmitMessage | PreemptMessage | ReleaseMessage
-    | StatusMessage | TakeoverMessage;
+    | StatusMessage | TakeoverMessage | RejectMessage | PrioritizeMessage;
 
 /**
  * Reads one field of a parsed line with the value it takes when ABSENT or of the wrong type — rule 1's
@@ -187,7 +256,7 @@ export class DaemonCodec {
             return new AcquireMessage(
                 r.str('id'), r.str('repo'), r.str('ticket'), r.num('pid'), r.str('stage'), r.str('tree'),
                 r.str('branch'), r.bool('hotfix'), r.num('enqueuedMs'), r.bool('running'), r.num('startedMs'),
-                r.num('preemptions'));
+                r.num('preemptions'), r.str('kind'), r.num('weight'), r.bool('rejectable'));
         }
         if (type === MSG_WAIT) return new WaitMessage(r.str('id'), r.num('position'), r.num('length'), r.str('reason'));
         if (type === MSG_ADMIT) return new AdmitMessage(r.str('id'));
@@ -195,6 +264,10 @@ export class DaemonCodec {
         if (type === MSG_RELEASE) return new ReleaseMessage(r.str('id'), r.num('peakMb'));
         if (type === MSG_STATUS) return new StatusMessage(r.str('text'));
         if (type === MSG_TAKEOVER) return new TakeoverMessage(r.str('version'), r.bool('accepted'));
+        if (type === MSG_REJECT) return new RejectMessage(r.str('id'), r.str('reason'));
+        if (type === MSG_PRIORITIZE) {
+            return new PrioritizeMessage(r.str('id'), r.num('priority'), r.bool('first'), r.str('error'));
+        }
         return null;
     }
 }
