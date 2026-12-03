@@ -3,6 +3,7 @@ import { LOGS_STATE_DIR, WEBPIECES_TMP_DIR, WORKTREE_STATE_DIR } from '@webpiece
 
 import { L0AllowEntry, L0_ALLOWLIST, RESTORE_SHIM_CMD, SHIM_LOG_FIELDS, SHIM_LOG_VERDICTS, ShimLogField, ShimLogVerdict, UPGRADE_SHIM_CMD } from '../bin/shim';
 import { ENV_SURFACE, GUARDS_BIN, RULES_BIN, SHIM_SURFACE, HARNESS_REGISTRATIONS, HarnessRegistration, REVIEWER_AGENT_SURFACE } from '../bin/hook-registration';
+import { SESSION_ENV_SURFACE } from '../bin/session-env-registration';
 import { L0FaultCode, L0_FAULT_NAMES, L0_JS_FAULT_CODES, L0_LAYER, L0_ROW_ALLOWLISTED, L0_ROW_BLOCKED, L0_ROW_HANDED_DOWN, L0_SH_FAULT_CODES } from '@webpieces/rules-config';
 import { CALLS_STREAM, L0_SHIM_STREAM, L1_LOCATION_STREAM, L2_DECISIONS_STREAM, REJECTIONS_STREAM } from './log-streams';
 import { L0Cure, L0Fault, L0_FAULTS } from './l0-matrix';
@@ -194,6 +195,7 @@ export class L0ToolingDoc {
             SHIM_SURFACE,
             ...HARNESS_REGISTRATIONS.flatMap((h: HarnessRegistration): readonly string[] => [h.registrationSurface, h.neighbourSurface]),
             ENV_SURFACE,
+            SESSION_ENV_SURFACE,
             REVIEWER_AGENT_SURFACE,
         ];
         const registrations: string[] = [];

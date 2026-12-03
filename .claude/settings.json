@@ -19,6 +19,17 @@
                     }
                 ]
             }
+        ],
+        "SessionStart": [
+            {
+                "matcher": "*",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "sh -c 'd=$CLAUDE_PROJECT_DIR; while [ ! -x \"$d/node_modules/.bin/wp-session-env-hook\" ]; do u=$(dirname -- \"$d\"); [ \"$u\" != \"$d\" ] || exit 0; d=$u; done; \"$d/node_modules/.bin/wp-session-env-hook\" >/dev/null 2>&1; exit 0'"
+                    }
+                ]
+            }
         ]
     },
     "env": {

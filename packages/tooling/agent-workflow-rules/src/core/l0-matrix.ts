@@ -5,6 +5,7 @@ import { ADD_HOOK_PKG_CMD, CHECKOUT_MAIN_PULL_CMD, HOOK_PKG, INSTALL_HOOKS_CMD, 
 import { WORKSPACE_MANIFEST } from '@webpieces/rules-config';
 import { CODEX_READ_STILL_ALLOWED } from '@webpieces/rules-config';
 import { ENV_SURFACE, HARNESS_REGISTRATIONS, HarnessRegistration, REVIEWER_AGENT_SURFACE } from '../bin/hook-registration';
+import { SESSION_ENV_SURFACE } from '../bin/session-env-registration';
 import { shimStaleDenyReason } from '../bin/shim-deny-reason';
 import { L0_FAULT_BIN_BROKEN, L0_FAULT_BIN_MISSING, L0_FAULT_CONFIG_MISSING, L0_FAULT_CONFIG_OUT_OF_SYNC, L0_FAULT_DRIFT, L0_FAULT_NAMES, L0_FAULT_SHIM_STALE, L0_FAULT_UNDECLARED, L0FaultCode, L0_ROW_ALLOWLISTED, L0_ROW_BLOCKED, l0GuardHeader, l0MatrixCitation } from '@webpieces/rules-config';
 import { toError } from '@webpieces/tooling-common/to-error';
@@ -221,6 +222,7 @@ export const L0_FAULTS: readonly L0Fault[] = [
             SHIM_MARKER,
             ...HARNESS_REGISTRATIONS.flatMap((h: HarnessRegistration): readonly string[] => [h.registrationSurface, h.neighbourSurface]),
             ENV_SURFACE,
+            SESSION_ENV_SURFACE,
             REVIEWER_AGENT_SURFACE,
         ], false)),
     new L0Fault(L0_FAULT_CONFIG_MISSING, `${CONFIG_FILENAME} missing`,
