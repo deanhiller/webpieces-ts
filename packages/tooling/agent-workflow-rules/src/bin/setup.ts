@@ -7,7 +7,7 @@ import { RepoRootFinder, writeTemplate, writeTemplateIfMissing, CONFIG_POLICY_DO
 
 import { SHIM_MARKER, shimPath, renderShim } from './shim';
 import { REVIEWER_AGENT_MARKER, writeReviewerAgent } from './reviewer-agent';
-import { HookRegistrationEntry, GUARDS_BIN, LEGACY_GUARANTEE_ROOT_MARKER, RULES_BIN, addHookEntry, applyManagedEnv, readSettings, writeSettings, HarnessRegistration, CLAUDE_REGISTRATION, CODEX_REGISTRATION } from './hook-registration';
+import { HookRegistrationEntry, GUARDS_BIN, RULES_BIN, addHookEntry, applyManagedEnv, readSettings, writeSettings, HarnessRegistration, CLAUDE_REGISTRATION, CODEX_REGISTRATION } from './hook-registration';
 import type { ClaudeSettings, HookCommand, HookEntry } from './settings-shape';
 import { BASH_CWD_ENV_KEY, BASH_CWD_ENV_VALUE } from './managed-env';
 import { CodexTrustProbe } from './codex-trust';
@@ -21,7 +21,7 @@ import { seedOrSyncConfig } from './setup-config';
 // InstallTarget) so a team can ship the guards while a developer keeps the code-style rules local
 // while iterating. Both are registered ABSOLUTE via $CLAUDE_PROJECT_DIR, so the MAIN tree governs every
 // tree. There used to be a third — the L-1 hook, which existed only to keep a RELATIVE registration
-// resolvable; it is retired, and purgeRetiredGuaranteeRoot() removes anything left of it.
+// resolvable; an absolute registration resolves from any cwd, so it is gone.
 // ---------------------------------------------------------------------------
 class HookSpec {
     constructor(
@@ -78,31 +78,6 @@ function markerReferenced(targets: InstallTarget[], marker: string): boolean {
         const entries = readSettings(t.settingsPath).hooks?.PreToolUse ?? [];
         return entries.some((e: HookEntry) => e.hooks.some((h: HookCommand) => h.command.includes(marker)));
     });
-}
-
-/**
- * Remove every trace of the RETIRED L-1 hook (`guarantee-root.sh`) — the file and any PreToolUse entry
- * still pointing at it. REMOVAL ONLY: nothing here can ever write one back.
- *
- * L-1 existed to guarantee a RELATIVE guard-hook path resolved, by refusing any `cd` that would park the
- * shell in a subdirectory. The guard hooks are ABSOLUTE now (`$CLAUDE_PROJECT_DIR/...`), so they resolve
- * from any cwd and the guarantee is structural — there is nothing left to police, and the subdirectory
- * denial that used to pay for it is gone with it.
- */
-// webpieces-disable no-function-outside-class -- setup.ts is deliberately DI-free (it must run on a half-written node_modules; see install-entry.ts), so every function here is module-scope
-function purgeRetiredGuaranteeRoot(targets: InstallTarget[], projectRoot: string): void {
-    for (const target of targets) {
-        const settings = readSettings(target.settingsPath);
-        if (removeHookByMarker(settings, LEGACY_GUARANTEE_ROOT_MARKER)) {
-            writeSettings(target.settingsPath, settings);
-            console.log(`  🗑️  removed the retired L-1 guarantee-root hook from ${target.label}`);
-        }
-    }
-    const legacyFile = path.join(projectRoot, LEGACY_GUARANTEE_ROOT_MARKER);
-    if (fs.existsSync(legacyFile)) {
-        fs.rmSync(legacyFile, { force: true });
-        console.log('  🗑️  deleted the retired .claude/webpieces/guarantee-root.sh');
-    }
 }
 
 export class InstallTarget {
@@ -175,7 +150,7 @@ export function hasHook(settings: ClaudeSettings, bin: string): boolean {
 
 // Drop every PreToolUse command containing `marker` (a bin name, or a managed .sh path); returns true
 // if anything was removed. REMOVE-then-ADD is what keeps an upgrade from leaving a superseded spelling
-// (a relative command, or the retired L-1 entry) beside the current one — two spellings of one
+// (a relative command) beside the current one — two spellings of one
 // registration is the compatibility shim the backwards-compat reviewer rejects.
 // webpieces-disable no-function-outside-class -- setup.ts is deliberately DI-free (it must run on a half-written node_modules; see install-entry.ts), so every function here is module-scope
 function removeHookByMarker(settings: ClaudeSettings, marker: string): boolean {
@@ -236,10 +211,6 @@ export function applyHook(hook: HookSpec, chosen: InstallTarget | null, targets:
     } else if (!markerReferenced(targets, SHIM_MARKER)) {
         removeShim(projectRoot);
     }
-    // The RETIRED L-1 hook rode with the GUARDS hook, so its removal does too. Doing it here rather than
-    // at a separate call site means every existing caller of applyHook — the installer's interactive and
-    // --target paths, and every test — converges on the two-hook absolute form with no second step.
-    if (hook.bin === GUARDS_BIN) purgeRetiredGuaranteeRoot(targets, projectRoot);
     if (chosen === null) console.log(`  ⛔ ${hook.label} not installed (removed from all locations).`);
 }
 

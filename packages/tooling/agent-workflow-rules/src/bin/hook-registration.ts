@@ -65,35 +65,6 @@ import { BASH_CWD_ENV_KEY, BASH_CWD_ENV_VALUE } from './managed-env';
  * it reports success.
  */
 
-/**
- * The RETIRED L-1 hook's committed path. Named here, in the one module that must still recognise it, and
- * matched ONLY by isManagedCommand() so repairRegistration() can delete the stale entry. There is no
- * guarantee-root.ts any more — this literal is all that remains of it, deliberately.
- *
- * It is a one-way RECOGNISER, not a shim: nothing emits it, `expectedEntries()` never returns it, and a
- * settings file carrying it is reported STALE. Its only job is to make the retired entry findable so it
- * can be REMOVED.
- */
-export const LEGACY_GUARANTEE_ROOT_MARKER = '.claude/webpieces/guarantee-root.sh';
-
-/**
- * When this recogniser may be deleted, as a value rather than a comment nobody re-reads.
- *
- * A removal-only migration is still dead weight once no consumer can be carrying the old shape. The
- * hazard of deleting it EARLY is severe and silent — repair would stop stripping the retired entry, and
- * a hook registered against a deleted file exits 127, which the Claude Code hooks reference defines as a
- * NON-BLOCKING error, i.e. every `cd` unjudged while the cure reports success. So it gets a stated date
- * and a test that fails once the date passes, instead of an intention.
- *
- * `legacy-marker-expiry.spec.ts` reads this and fails after it, which is the reminder.
- *
- * MOVED from 2026-12-01 (issue #1475): the first deadline passed with no one able to confirm that every
- * consumer has left the release that wrote `guarantee-root.sh`, and an agent cannot see their machines.
- * Deleting early is the severe, silent failure described above, so the date moved and #1475 holds the
- * human decision.
- */
-export const LEGACY_MARKER_REMOVE_AFTER = '2027-03-01';
-
 /** One PreToolUse hook entry as webpieces registers it. Data-only → a class, per CLAUDE.md. */
 export class HookRegistrationEntry {
     constructor(
@@ -270,19 +241,12 @@ export const CODEX_REGISTRATION = new HarnessRegistration(
 export const HARNESS_REGISTRATIONS: readonly HarnessRegistration[] = [CLAUDE_REGISTRATION, CODEX_REGISTRATION];
 
 /**
- * True when this PreToolUse command is one webpieces owns — in ANY spelling it has ever shipped.
- *
- * THE SINGLE MOST IMPORTANT LINE IN THIS RELEASE. `LEGACY_GUARANTEE_ROOT_MARKER` is matched here and
- * NOWHERE else: it is how `repairRegistration()` finds and REMOVES the retired H1 entry from a settings
- * file written by an older release. Drop it and the repair silently leaves a live L-1 hook registered
- * against a file this release deletes — exit 127, which the Claude Code hooks reference defines as a
- * NON-BLOCKING error, so every `cd` goes unjudged while `wp-upgrade-shim` reports success and no drift
- * check can name it. Removal-only, never emitted: it appears in no `expectedEntries()` result, so it is
- * a one-way migration and not a second accepted spelling.
+ * True when this PreToolUse command is one webpieces owns — any command that runs the managed shim,
+ * relative or absolute, so `repairRegistration()` can find a superseded spelling and rewrite it.
  */
 // webpieces-disable no-function-outside-class -- module-scope for the same dependency-free reason as shimCommand above
 export function isManagedCommand(command: string): boolean {
-    return command.includes(SHIM_MARKER) || command.includes(LEGACY_GUARANTEE_ROOT_MARKER);
+    return command.includes(SHIM_MARKER);
 }
 
 // webpieces-disable no-function-outside-class -- module-scope for the same dependency-free reason as shimCommand above
@@ -316,9 +280,7 @@ export function registeredBins(settings: ClaudeSettings): readonly string[] {
 /**
  * The exact set of entries THIS RELEASE expects in a settings file that registers `bins`.
  *
- * ONE entry per registered bin, and nothing else. There used to be a third, `guarantee-root.sh`, added
- * whenever the GUARDS bin was present; it is retired, and a settings file still carrying it is STALE —
- * `repairRegistration()` removes it via isManagedCommand()'s legacy marker.
+ * ONE entry per registered bin, and nothing else.
  */
 // webpieces-disable no-function-outside-class -- module-scope for the same dependency-free reason as HarnessRegistration's siblings
 export function expectedEntries(harness: HarnessRegistration, bins: readonly string[]): readonly HookRegistrationEntry[] {
@@ -327,7 +289,7 @@ export function expectedEntries(harness: HarnessRegistration, bins: readonly str
 
 /**
  * True when a settings file registers webpieces hooks in a shape this release does not expect: a
- * RELATIVE shim command, a leftover guarantee-root entry, a stray duplicate, or a wrong matcher.
+ * RELATIVE shim command, a stray duplicate, or a wrong matcher.
  *
  * Compared as a SET, not a sequence: Claude Code runs all matching hooks in parallel, so array order
  * carries no meaning and reordering must not read as drift.
@@ -578,9 +540,9 @@ export function repairRegistrationAt(root: string): readonly SettingsRepair[] {
             const neededRegistration = registrationStale(harness, settings);
             const neededEnv = harness.managesEnv && envStale(settings);
             const changedManaged = repairRegistration(harness, settings);
-            // AFTER the managed repair, never before: repairRegistration() removes the retired
-            // guarantee-root entry and rewrites the two managed commands, so by the time the neighbour
-            // pass runs there is nothing webpieces-owned left for it to look at. Gated on
+            // AFTER the managed repair, never before: repairRegistration() rewrites the two managed
+            // commands, so by the time the neighbour pass runs there is nothing webpieces-owned left for
+            // it to look at. Gated on
             // registeredBins() for the same reason every other judgement here is — a settings file that
             // registers no webpieces hooks is not a webpieces install, and rewriting somebody's
             // unrelated hook lines in it would be webpieces editing a file it was never given.
@@ -598,9 +560,7 @@ export function repairRegistrationAt(root: string): readonly SettingsRepair[] {
  *
  * There were four, then three, and there are now FOUR again — but the fourth is not the one that was
  * deleted. `GUARANTEE_ROOT_SURFACE` went with L-1 itself: an absolutely-registered shim resolves from
- * any cwd, so there is no launch guarantee left to police and no second .sh file to keep byte-locked. A
- * settings file still carrying the retired H1 entry is not its own surface — it is ordinary REGISTRATION
- * drift, which `registrationStaleAt()` reports and `repairRegistration()` fixes by removing it.
+ * any cwd, so there is no launch guarantee left to police and no second .sh file to keep byte-locked.
  *
  * The new fourth is `.codex/hooks.json`, and it is here because of what happened while it was NOT a
  * managed surface: something else wrote it, with a matcher that matched no Codex file tool and a shim

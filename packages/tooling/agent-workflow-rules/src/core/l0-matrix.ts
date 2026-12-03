@@ -206,8 +206,7 @@ export const L0_FAULTS: readonly L0Fault[] = [
             bashCure(UPGRADE_SHIM_CMD, true,
                 'this fault fires at all — it is the only cure that repairs EVERY managed surface '
                 + '(ai-hook.sh, each harness hook registration, the anchoring of the neighbour hook '
-                + 'commands registered beside ours, and the Claude settings env entry), and it also '
-                + 'deletes the retired guarantee-root.sh and any entry still naming it, and it '
+                + 'commands registered beside ours, and the Claude settings env entry), and it '
                 + 'touches no config; needs installed @webpieces/agent-workflow-rules 0.4.408 or newer'),
             // 2026-07-21: the version gap below caused a real "command not found" deadlock.
             bashCure(RESTORE_SHIM_CMD, false,
