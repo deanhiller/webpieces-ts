@@ -19,6 +19,7 @@ import { Dashboard } from '../../dashboard/dashboard';
 import { ChecklistCommentRenderer } from '../../dashboard/checklist-comment-renderer';
 import { AuthorIdentityResolver } from '../../dashboard/author-identity';
 import { UpsertHotfixPrCommand } from './upsert-hotfix-pr-command';
+import { WorkTicket } from '../workflow/work-ticket';
 
 /**
  * `wp-upsert-hotfix-pr` with git and `gh` SCRIPTED (#1381). The publisher, the gh comment upsert, the
@@ -207,7 +208,7 @@ describe('wp-upsert-hotfix-pr (issue #1057)', () => {
     it('refuses a branch without the exact /hotfix/ segment, before building or pushing anything', async () => {
         fx.branch = 'dean/hotfix-fix-timeout';
         fx.writeSummary();
-        await expect(fx.command().run()).rejects.toThrowError(/only runs on a branch containing the exact, case-sensitive \/hotfix\/ segment/);
+        await expect(fx.command().run(new WorkTicket('gh', '1491'))).rejects.toThrowError(/only runs on a branch containing the exact, case-sensitive \/hotfix\/ segment/);
         expect(fx.builds).toBe(0);
         expect(fx.writes()).toEqual([]);
         expect(fx.feature.git.calls).toEqual([]);
@@ -215,9 +216,9 @@ describe('wp-upsert-hotfix-pr (issue #1057)', () => {
 
     it('exits with the summary path and schema when summary.json is missing, before building or pushing', async () => {
         const expectedPath = new ReviewJsonService().summaryJsonPath(fx.repo, FEATURE);
-        await expect(fx.command().run()).rejects.toBeInstanceOf(InformAiError);
-        await expect(fx.command().run()).rejects.toThrowError(expectedPath);
-        await expect(fx.command().run()).rejects.toThrowError(/Then re-run: pnpm wp-upsert-hotfix-pr/);
+        await expect(fx.command().run(new WorkTicket('gh', '1491'))).rejects.toBeInstanceOf(InformAiError);
+        await expect(fx.command().run(new WorkTicket('gh', '1491'))).rejects.toThrowError(expectedPath);
+        await expect(fx.command().run(new WorkTicket('gh', '1491'))).rejects.toThrowError(/Then re-run: pnpm wp-upsert-hotfix-pr/);
         expect(fx.builds).toBe(0);
         expect(fx.writes()).toEqual([]);
     });
@@ -225,7 +226,7 @@ describe('wp-upsert-hotfix-pr (issue #1057)', () => {
     it('requires a clean tree', async () => {
         fx.writeSummary();
         fx.world.porcelain = '?? stray.txt\n';
-        await expect(fx.command().run()).rejects.toThrowError(/uncommitted or untracked changes/);
+        await expect(fx.command().run(new WorkTicket('gh', '1491'))).rejects.toThrowError(/uncommitted or untracked changes/);
         expect(fx.builds).toBe(0);
         expect(fx.writes()).toEqual([]);
     });
@@ -233,7 +234,7 @@ describe('wp-upsert-hotfix-pr (issue #1057)', () => {
     it('a red hotfix-ci gate means nothing is pushed and no PR is touched', async () => {
         fx.writeSummary();
         fx.redBuild = true;
-        await expect(fx.command().run()).rejects.toThrowError(/hotfix-ci failed/);
+        await expect(fx.command().run(new WorkTicket('gh', '1491'))).rejects.toThrowError(/hotfix-ci failed/);
         expect(fx.builds).toBe(1);
         expect(fx.writes()).toEqual([]);
     });
@@ -242,14 +243,14 @@ describe('wp-upsert-hotfix-pr (issue #1057)', () => {
         fx.writeSummary();
         fx.moveHeadDuringBuild = true;
 
-        await expect(fx.command().run()).rejects.toThrowError(/HEAD moved while the hotfix build ran/);
+        await expect(fx.command().run(new WorkTicket('gh', '1491'))).rejects.toThrowError(/HEAD moved while the hotfix build ran/);
         expect(fx.writes()).toEqual([]);
     });
 
     it('pushes prod + fix only — no merge from main, no rewrite — and opens the bannered PR without merging it', async () => {
         fx.writeSummary();
 
-        await fx.command().run();
+        await fx.command().run(new WorkTicket('gh', '1491'));
 
         // The only write to the remote is ONE fast-forward push of HEAD: nothing merges main in, nothing
         // squashes, rebases, resets or forces.
@@ -289,13 +290,13 @@ describe('wp-upsert-hotfix-pr (issue #1057)', () => {
 
     it('a re-run after another commit pushes again and updates the SAME PR', async () => {
         fx.writeSummary();
-        await fx.command().run();
+        await fx.command().run(new WorkTicket('gh', '1491'));
         const second = 'd'.repeat(40);
         fx.world.head = second;
         fx.writeSummary();
         fx.world.order = [];
 
-        await fx.command().run();
+        await fx.command().run(new WorkTicket('gh', '1491'));
 
         // Body FIRST, then the push — and the existing PR is edited, never a second one created.
         expect(fx.writes()).toEqual(['gh pr edit #77', `git push -u origin HEAD:${HOTFIX_BRANCH}`, 'gh comment POST']);
@@ -307,7 +308,7 @@ describe('wp-upsert-hotfix-pr (issue #1057)', () => {
         fx.world.openPr = '77';
         fx.world.pushRejected = true;
 
-        await expect(fx.command().run()).rejects.toThrowError(/fast-forward only/);
+        await expect(fx.command().run(new WorkTicket('gh', '1491'))).rejects.toThrowError(/fast-forward only/);
         // One plain push was attempted and refused; nothing retried it with force.
         expect(fx.feature.git.callsStartingWith(['push']).map((c): string => c.commandLine))
             .toEqual([`git push -u origin HEAD:${HOTFIX_BRANCH}`]);

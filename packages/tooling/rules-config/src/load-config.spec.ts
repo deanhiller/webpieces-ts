@@ -467,7 +467,7 @@ describe('loadAndValidate — sections & commands', () => {
         });
         const loaded = loadAndValidate(dir);
         expect(loaded.commands.upsertPr).toBe('pnpm canonical');
-        expect(loaded.commands.mergeComplete).toBe('pnpm wp-finish-upsert-pr');
+        expect(loaded.commands.mergeComplete).toBe('pnpm wp-finish-upsert-pr <tracker> <number>');
     });
 });
 

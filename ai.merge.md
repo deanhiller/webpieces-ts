@@ -44,7 +44,7 @@ pnpm wp-finish-update     # finalize — PAIRS with wp-start-update
 # B. A PR is open (or you are posting one):
 pnpm wp-start-upsert-pr   # same 3-point engine, then push
 /wp-merge                 # only if it reported conflicts
-pnpm wp-finish-upsert-pr  # finalize + build gate + create/update the PR — PAIRS with wp-start-upsert-pr
+pnpm wp-finish-upsert-pr <tracker> <number>  # finalize + build gate + create/update the PR — PAIRS with wp-start-upsert-pr
 ```
 
 Never mix halves across the two pairs.

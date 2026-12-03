@@ -1,11 +1,11 @@
 import { BranchIdentity } from '@webpieces/repo-workflow-core';
-import { CliExitError } from '@webpieces/rules-config';
+import { CliExitError, TICKET_ARGS } from '@webpieces/rules-config';
 import { injectable, bindingScopeValues } from 'inversify';
 
 const SEP = '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n';
 
 /** The ONE command a `/hotfix/` branch publishes with (issue #1057). */
-export const UPSERT_HOTFIX_PR_COMMAND = 'pnpm wp-upsert-hotfix-pr';
+export const UPSERT_HOTFIX_PR_COMMAND = `pnpm wp-upsert-hotfix-pr ${TICKET_ARGS}`;
 
 /**
  * Sends a `/hotfix/` branch out of the three-stage PR flow, BEFORE that flow touches anything.

@@ -46,6 +46,8 @@ export class QueueEntry {
     repo: string;
     tree: string;
     branch: string;
+    /** The ticket the build is for (#1491): `gh-1491`, `none`, or '' from a release older than it. */
+    ticket: string;
     /** A `wp-upsert-hotfix-pr` build: it waits ahead of every non-hotfix build (#1474, decided). */
     hotfix: boolean;
     enqueuedMs: number;
@@ -67,10 +69,11 @@ export class QueueEntry {
 
     // eslint-disable-next-line @typescript-eslint/max-params
     constructor(
-        id: string, pid: number, by: string, repo: string, tree: string, branch: string,
+        id: string, pid: number, by: string, repo: string, tree: string, branch: string, ticket: string,
         hotfix: boolean, enqueuedMs: number, startedMs: number, detail: string, expectedPeakMb: number,
         rssMb: number,
     ) {
+        this.ticket = ticket;
         this.expectedPeakMb = expectedPeakMb;
         this.rssMb = rssMb;
         this.id = id;
@@ -187,7 +190,7 @@ export class BuildQueueFile {
             if (typeof e['id'] !== 'string' || typeof e['pid'] !== 'number') continue;
             out.push(new QueueEntry(
                 e['id'], e['pid'], this.str(e['by']), this.str(e['repo']), this.str(e['tree']),
-                this.str(e['branch']), e['hotfix'] === true, this.num(e['enqueuedMs']), this.num(e['startedMs']),
+                this.str(e['branch']), this.str(e['ticket']), e['hotfix'] === true, this.num(e['enqueuedMs']), this.num(e['startedMs']),
                 this.str(e['detail']), this.num(e['expectedPeakMb']), this.num(e['rssMb']),
             ));
         }

@@ -15,7 +15,7 @@ const report = new ReviewReport(
     new ChecklistInstructionsService(new ReviewJsonService()), new ReviewRoundText());
 
 const inputWith = (definedCount: number, applicableCount: number): ReviewReportInput => {
-    const input = new ReviewReportInput('/repo', 'dean-feature', REVIEW_PATH);
+    const input = new ReviewReportInput('/repo', 'dean-feature', REVIEW_PATH, 'gh 1491');
     input.definedCount = definedCount;
     input.applicableCount = applicableCount;
     return input;

@@ -6,11 +6,12 @@
 // Data-only (per CLAUDE.md, classes for data). Built + validated by loadAndValidate (load-config.ts).
 
 import { PrGateConfig, buildPrGateConfig } from './pr-gate-config';
+import { WP_FINISH_UPSERT_PR } from './sync-flow-guidance';
 
 // Canonical gated commands. Guards default their command hints to these so a project that renames a
 // command edits it in ONE place (the commands section) and every guard message follows.
 export const DEFAULT_UPSERT_PR_COMMAND = 'pnpm wp-start-upsert-pr';
-export const DEFAULT_MERGE_COMPLETE_COMMAND = 'pnpm wp-finish-upsert-pr';
+export const DEFAULT_MERGE_COMPLETE_COMMAND = WP_FINISH_UPSERT_PR;
 
 /**
  * `commands.push-dev` — what `wp-build-push-dev` runs before `wp-finish-push-dev` publishes a dev copy (#1397, #1403).

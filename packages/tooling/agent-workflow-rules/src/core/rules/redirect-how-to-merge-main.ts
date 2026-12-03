@@ -177,7 +177,7 @@ export class RedirectHowToMergeMainRule extends BashRuleBase<PrLifecycleGuardCon
         return new V(
             1,
             truncate(segment),
-            `${what} Use the gated 3-point flow instead: 'pnpm wp-start-update' → 'pnpm wp-finish-update' when NO PR is open, or 'pnpm wp-start-upsert-pr' → 'pnpm wp-finish-upsert-pr' when a PR IS open (required then — the merge rewrites the branch and the PR must be re-pointed in the same run). If you truly need a raw merge/rebase, ask the HUMAN to run it — and warn them to push back. Full flow: READ ${docPath}.${updateMain}`,
+            `${what} Use the gated 3-point flow instead: 'pnpm wp-start-update' → 'pnpm wp-finish-update' when NO PR is open, or 'pnpm wp-start-upsert-pr' → 'pnpm wp-finish-upsert-pr <tracker> <number>' when a PR IS open (required then — the merge rewrites the branch and the PR must be re-pointed in the same run). If you truly need a raw merge/rebase, ask the HUMAN to run it — and warn them to push back. Full flow: READ ${docPath}.${updateMain}`,
         );
     }
 
@@ -185,7 +185,7 @@ export class RedirectHowToMergeMainRule extends BashRuleBase<PrLifecycleGuardCon
         return new V(
             1,
             truncate(segment),
-            `${what} '${branch}' is a /hotfix/ branch, cut from the production sha: it NEVER takes main — not by a raw merge or rebase, and not by the gated 3-point flows (\`wp-start-update\` / \`wp-start-upsert-pr\`) printed below either. Those are for feature branches; on this branch any of them would ship unpromoted main to production. Make the fix on this branch alone, then publish it with \`pnpm wp-upsert-hotfix-pr\` (hotfix-ci, no merge from main, one fast-forward push).`,
+            `${what} '${branch}' is a /hotfix/ branch, cut from the production sha: it NEVER takes main — not by a raw merge or rebase, and not by the gated 3-point flows (\`wp-start-update\` / \`wp-start-upsert-pr\`) printed below either. Those are for feature branches; on this branch any of them would ship unpromoted main to production. Make the fix on this branch alone, then publish it with \`pnpm wp-upsert-hotfix-pr <tracker> <number>\` (hotfix-ci, no merge from main, one fast-forward push).`,
         );
     }
 }

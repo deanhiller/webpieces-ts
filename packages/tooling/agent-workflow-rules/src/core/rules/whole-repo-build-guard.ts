@@ -104,7 +104,7 @@ export class WholeRepoBuildGuardRule extends BashRuleBase<EmptyRuleConfig> {
         return new FixHint(
             'That command builds the WHOLE monorepo. Build only what your change affects.',
             'Build the affected projects, or one project, or one spec file — never the workspace:\n' +
-            `  pnpm wp-build   # the gate's own build; runs: ${command}\n` +
+            `  pnpm wp-build <tracker> <number>   # the gate's own build; runs: ${command}\n` +
             '  pnpm nx run <project>:ci   # one project\n' +
             '  pnpm exec vitest run <path>   # one suite',
         );
@@ -138,7 +138,7 @@ export class WholeRepoBuildGuardRule extends BashRuleBase<EmptyRuleConfig> {
     // no cure at all.
     private message(): string {
         return 'Blocked: that builds the WHOLE monorepo. Build only what your change affects:\n\n'
-            + `    pnpm wp-build   # runs: ${this.resolvedCommand}\n`
+            + `    pnpm wp-build <tracker> <number>   # runs: ${this.resolvedCommand}\n`
             + '    (its full output goes to a FILE — it prints "FullLog : <path>"; grep THAT instead of\n'
             + '     rebuilding. Never re-run a build to read a different slice of it.)\n\n'
             + 'Narrower still: pnpm nx run <project>:ci, or pnpm exec vitest run <path>.';

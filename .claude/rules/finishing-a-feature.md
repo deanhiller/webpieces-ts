@@ -13,9 +13,9 @@ always.** Commit your work (the tooling never commits for you), then run the gat
 
 ```bash
 pnpm wp-start-upsert-pr        # ① 3-point update from main
-pnpm wp-review-upsert-pr       # ② validates that merge, BUILDS it, extracts the diff, briefs the reviewers
+pnpm wp-review-upsert-pr <tracker> <number>       # ② validates that merge, BUILDS it, extracts the diff, briefs the reviewers
                                #   → then spawn the reviewers it names and write review.json
-pnpm wp-finish-upsert-pr       # ③ creates/updates the PR
+pnpm wp-finish-upsert-pr <tracker> <number>       # ③ creates/updates the PR
 ```
 
 Stage ② is where verification happens: it fails on an unresolved merge or a red build BEFORE any
@@ -24,12 +24,12 @@ stage ③ skips its own build when HEAD has not moved — three stages, one buil
 
 `wp-human-post-pr` is a separate, interactive human-only escape hatch, not a fourth AI stage. A human
 who personally inspected the work may run it to post a clean, current-main branch with valid
-`summary.json`; it then asks whether to run `pnpm wp-build` locally. A yes follows `build.log` live and blocks
+`summary.json`; it then asks whether to run `pnpm wp-build <tracker> <number>` locally. A yes follows `build.log` live and blocks
 on failure; a no leaves validation to cloud CI. The PR visibly records which path ran and is never auto-merged.
 AI must never run the command on a human's behalf or answer its `human` attestation.
 
 For a branch containing the exact, case-sensitive `/hotfix/` segment, use the one emergency command
-`pnpm wp-upsert-hotfix-pr`. A hotfix branch is cut from the sha running in production, so it must ship
+`pnpm wp-upsert-hotfix-pr <tracker> <number>`. A hotfix branch is cut from the sha running in production, so it must ship
 production plus the fix and nothing else: the command never merges main into the branch and never
 rewrites it. It requires a clean tree and `summary.json` (a missing one prints its path and schema),
 runs only the build-and-test `hotfix-ci` gate, pushes once (fast-forward only), and creates or updates

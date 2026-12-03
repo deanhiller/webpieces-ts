@@ -60,7 +60,7 @@ const report = new ReviewReport(
     new ChecklistInstructionsService(new ReviewJsonService()), new ReviewRoundText());
 
 const reviewInput = (definedCount: number, applicableCount: number, briefings: ReviewerBriefing[]): ReviewReportInput => {
-    const built = new ReviewReportInput('/repo', 'dean-feature', '/repo/.webpieces/pr-review/dean-feature/summary.json');
+    const built = new ReviewReportInput('/repo', 'dean-feature', '/repo/.webpieces/pr-review/dean-feature/summary.json', 'gh 1491');
     built.definedCount = definedCount;
     built.applicableCount = applicableCount;
     built.briefings = briefings;
@@ -121,8 +121,8 @@ const emitted = (): Map<string, string> => {
     // Issue #1474: what a build WAITING in the machine-wide queue prints every ~30s, and the full view.
     const queueView = new BuildQueueView(
         new BuildsLog(new DotWebpieces(), new MockMachineApi('/no-such-home')), new BuildMemoryProfiles(new AtomicFile()));
-    const running = new QueueEntry('r1', 1, 'review', '/repo', 'primary', 'dean/a', false, 0, 1_000, '', 6_000, 1_500);
-    const waiting = new QueueEntry('w1', 2, 'build', '/repo', 'wt', 'dean/b', false, 2_000, 0, '', 4_000, 0);
+    const running = new QueueEntry('r1', 1, 'review', '/repo', 'primary', 'dean/a', 'gh-1491', false, 0, 1_000, '', 6_000, 1_500);
+    const waiting = new QueueEntry('w1', 2, 'build', '/repo', 'wt', 'dean/b', 'gh-1492', false, 2_000, 0, '', 4_000, 0);
     const snapshot = new BuildQueueSnapshot(60_000, 1, [running], [], [waiting]);
     rendered.set('build-queue: waiting line', queueView.waitingLine(snapshot, waiting, '/status.md', '/no-such-home', ''));
     rendered.set('build-queue: waiting line held for memory', queueView.waitingLine(

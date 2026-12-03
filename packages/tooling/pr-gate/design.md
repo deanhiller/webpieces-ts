@@ -148,6 +148,7 @@ graph TD
     UpsertHotfixPrCommand["UpsertHotfixPrCommand"]
     VerdictProvenanceService["VerdictProvenanceService"]
     VerifiedDevCopyStore["VerifiedDevCopyStore"]
+    WorkTicketArgs["WorkTicketArgs"]
     WorkingTreeGate["WorkingTreeGate"]
     WorktreeCleanupSection["WorktreeCleanupSection"]
     WorktreeLockVerdicts["WorktreeLockVerdicts"]
@@ -198,6 +199,7 @@ graph TD
     BuildGateLog --> StageOutputLog
     BuildMemoryProfiles --> AtomicFile
     BuildProcessName --> NodeProcessName
+    BuildProcessName --> TimerApi
     BuildPushDevCommand --> AiBranchName
     BuildPushDevCommand --> BuildAffected
     BuildPushDevCommand --> DevBuild
@@ -321,6 +323,7 @@ graph TD
     FinishUpsertPrCommand --> ReviewerVerdictGate
     FinishUpsertPrCommand --> SquashSettingsEnforcer
     FinishUpsertPrCommand --> StageOutputLog
+    FinishUpsertPrCommand --> WorkTicketArgs
     ForkPoint --> AiBranchName
     ForkPoint --> GitExec
     ForkPoint --> GitProcessApi

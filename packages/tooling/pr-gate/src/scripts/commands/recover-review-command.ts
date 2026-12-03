@@ -118,7 +118,7 @@ export class RecoverReviewCommand {
         this.files.preflight(root, destination, restoredFiles);
         if (options.apply) this.files.install(root, destination, restoredFiles);
         process.stdout.write(
-            `${options.apply ? 'Recovered' : 'Validated (dry run)'} ${pr.url}; original round ${audit.round}/${audit.maxReviewerRounds}, reviewed ${audit.historicalReviewedSha}.\nFresh normal pnpm wp-review-upsert-pr build REQUIRED; no reviewers re-briefed.\n${JSON.stringify(audit, null, 2)}\n`,
+            `${options.apply ? 'Recovered' : 'Validated (dry run)'} ${pr.url}; original round ${audit.round}/${audit.maxReviewerRounds}, reviewed ${audit.historicalReviewedSha}.\nFresh normal pnpm wp-review-upsert-pr <tracker> <number> build REQUIRED; no reviewers re-briefed.\n${JSON.stringify(audit, null, 2)}\n`,
         );
     }
     private async assertHistory(root: string, reviewed: string, published: string): Promise<void> {

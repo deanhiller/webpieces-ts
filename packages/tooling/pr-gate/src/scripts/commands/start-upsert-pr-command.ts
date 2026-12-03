@@ -80,7 +80,7 @@ export class StartUpsertPrCommand {
         process.stdout.write(
             `Branch is updated (nothing pushed yet — finish does the one push, behind the build gate).\n` +
                 `${this.contextLines(context)}\n` +
-                `▶ NEXT run:  pnpm wp-review-upsert-pr\n` +
+                `▶ NEXT run:  pnpm wp-review-upsert-pr <tracker> <number>\n` +
                 `   It validates the 3-point merge, runs the build gate, extracts this branch's diff for the\n` +
                 `   reviewers, and prints what to spawn plus the summary.json schema. Everything else waits on it —\n` +
                 `   wp-finish-upsert-pr refuses to open a PR until it has run.\n\n`,
@@ -103,7 +103,7 @@ export class StartUpsertPrCommand {
         // pushRemote=false — finish owns the single push (see MergeEndOptions).
         const outcome = await this.runUpdate.runUpdateFromMain(repoRoot, 'wp-start-upsert-pr', 'wp-review-upsert-pr', false);
         if (outcome === 'conflict' || outcome === 'unvalidatedResume') {
-            throw new CliExitError(2, '\n⏸️  Conflicts — resolve them, then run pnpm wp-review-upsert-pr (it validates the merge, builds it, and only then briefs the reviewers).');
+            throw new CliExitError(2, '\n⏸️  Conflicts — resolve them, then run pnpm wp-review-upsert-pr <tracker> <number> (it validates the merge, builds it, and only then briefs the reviewers).');
         }
     }
 }

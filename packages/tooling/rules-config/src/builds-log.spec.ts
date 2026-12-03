@@ -62,7 +62,7 @@ describe('BuildsLog — START/DONE pairing by uuid', () => {
     it('counts a START with no DONE as running, and stops counting it once finished', () => {
         const home = fakeHome();
         const log = ledger();
-        const ticket = log.start('build', process.cwd(), home);
+        const ticket = log.start('build', process.cwd(), 'gh-1491', home);
         expect(log.running(home).map((b: { id: string }): string => b.id)).toEqual([ticket.id]);
         log.finish(ticket, new BuildTermination(0, null, REASON_SUCCESS), home);
         expect(log.running(home)).toEqual([]);
@@ -71,9 +71,9 @@ describe('BuildsLog — START/DONE pairing by uuid', () => {
     it('pairs the RIGHT start with the right done when several are open at once', () => {
         const home = fakeHome();
         const log = ledger();
-        const first = log.start('build', process.cwd(), home);
-        const second = log.start('review', process.cwd(), home);
-        const third = log.start('finish', process.cwd(), home);
+        const first = log.start('build', process.cwd(), 'gh-1491', home);
+        const second = log.start('review', process.cwd(), 'gh-1491', home);
+        const third = log.start('finish', process.cwd(), 'gh-1491', home);
         log.finish(second, new BuildTermination(0, null, REASON_SUCCESS), home);
         const ids = log.running(home).map((b: { id: string }): string => b.id).sort();
         expect(ids).toEqual([first.id, third.id].sort());
@@ -82,7 +82,7 @@ describe('BuildsLog — START/DONE pairing by uuid', () => {
     it('records a FAILING build as DONE-FAIL carrying its exit code, and stops counting it', () => {
         const home = fakeHome();
         const log = ledger();
-        const ticket = log.start('build', process.cwd(), home);
+        const ticket = log.start('build', process.cwd(), 'gh-1491', home);
         log.finish(ticket, new BuildTermination(7, null, REASON_EXIT_CODE), home);
         expect(log.running(home)).toEqual([]);
         const done = readLog(home).filter((line: string): boolean => line.startsWith('DONE-FAIL\t'));
@@ -95,7 +95,7 @@ describe('BuildsLog — START/DONE pairing by uuid', () => {
     it('records a signalled build with its null code and signal', () => {
         const home = fakeHome();
         const log = ledger();
-        const ticket = log.start('build', process.cwd(), home);
+        const ticket = log.start('build', process.cwd(), 'gh-1491', home);
         log.finish(ticket, new BuildTermination(null, 'SIGTERM', REASON_SIGNAL), home);
         const done = readLog(home).find((line: string): boolean => line.startsWith('DONE-FAIL\t'));
         expect(done).toContain('exit=null');
@@ -107,7 +107,7 @@ describe('BuildsLog — START/DONE pairing by uuid', () => {
     it('records a failed check that exited 130 as reason=tasks-failed, with no signal field', () => {
         const home = fakeHome();
         const log = ledger();
-        const ticket = log.start('review', process.cwd(), home);
+        const ticket = log.start('review', process.cwd(), 'gh-1491', home);
         log.finish(ticket, new BuildTermination(130, null, REASON_TASKS_FAILED), home);
         const done = readLog(home).find((line: string): boolean => line.startsWith('DONE-FAIL\t')) ?? '';
         expect(done.split('\t')).toEqual(expect.arrayContaining(['exit=130', 'reason=tasks-failed']));
@@ -117,7 +117,7 @@ describe('BuildsLog — START/DONE pairing by uuid', () => {
     it('writes no reason on a DONE-SUCCESS row', () => {
         const home = fakeHome();
         const log = ledger();
-        log.finish(log.start('build', process.cwd(), home), new BuildTermination(0, null, REASON_SUCCESS), home);
+        log.finish(log.start('build', process.cwd(), 'gh-1491', home), new BuildTermination(0, null, REASON_SUCCESS), home);
         const done = readLog(home).find((line: string): boolean => line.startsWith('DONE-SUCCESS\t')) ?? '';
         expect(done).not.toContain('reason=');
         expect(done).not.toContain('exit=');
@@ -133,7 +133,7 @@ describe('BuildsLog — START/DONE pairing by uuid', () => {
         const deep = path.join(home, ...Array.from({ length: 8 }, (): string => 'a-very-long-directory-name'));
         fs.mkdirSync(deep, { recursive: true });
         const log = ledger();
-        log.finish(log.start('build', deep, home), new BuildTermination(0, null, REASON_SUCCESS), home);
+        log.finish(log.start('build', deep, 'gh-1491', home), new BuildTermination(0, null, REASON_SUCCESS), home);
         for (const line of readLog(home)) {
             expect(Buffer.from(`${line}\n`, 'utf8').length).toBeLessThanOrEqual(MAX_ROW_BYTES);
         }
@@ -183,7 +183,7 @@ describe('BuildsLog — rotation at 1 MB keeps exactly five generations', () => 
         }
         fs.writeFileSync(file, 'x'.repeat(MAX_BUILDS_LOG_BYTES + 1));
 
-        log.finish(log.start('build', process.cwd(), home), new BuildTermination(0, null, REASON_SUCCESS), home);
+        log.finish(log.start('build', process.cwd(), 'gh-1491', home), new BuildTermination(0, null, REASON_SUCCESS), home);
 
         // The current log was rotated to .1 and a fresh one holds only this build's two rows.
         expect(fs.statSync(log.rotatedPath(1, home)).size).toBeGreaterThan(MAX_BUILDS_LOG_BYTES);
@@ -198,7 +198,7 @@ describe('BuildsLog — rotation at 1 MB keeps exactly five generations', () => 
     it('does NOT rotate a log that is still under the limit', () => {
         const home = fakeHome();
         const log = ledger();
-        log.finish(log.start('build', process.cwd(), home), new BuildTermination(0, null, REASON_SUCCESS), home);
+        log.finish(log.start('build', process.cwd(), 'gh-1491', home), new BuildTermination(0, null, REASON_SUCCESS), home);
         expect(fs.existsSync(log.rotatedPath(1, home))).toBe(false);
         expect(readLog(home)).toHaveLength(2);
     });
@@ -214,7 +214,7 @@ describe('BuildsLog — concurrency', () => {
         const home = fakeHome();
         const log = ledger();
         const tickets: BuildTicket[] = [];
-        for (let i = 0; i < 25; i += 1) tickets.push(log.start('build', process.cwd(), home));
+        for (let i = 0; i < 25; i += 1) tickets.push(log.start('build', process.cwd(), 'gh-1491', home));
         const lines = readLog(home);
         expect(lines).toHaveLength(25);
         for (const ticket of tickets) {
@@ -234,7 +234,7 @@ describe('BuildsLog — concurrency', () => {
         fs.mkdirSync(path.dirname(lock), { recursive: true });
         // OUR pid: alive by definition, so the holder is never reclaimed as stale.
         fs.writeFileSync(lock, `{"pid":${String(process.pid)},"started":${String(Date.now())}}\n`);
-        const ticket = log.start('build', process.cwd(), home);
+        const ticket = log.start('build', process.cwd(), 'gh-1491', home);
         expect(readLog(home).some((line: string): boolean => line.includes(`id=${ticket.id}`))).toBe(true);
         // The foreign lock is left exactly where it was — we never held it, so we never release it.
         expect(fs.existsSync(lock)).toBe(true);
@@ -247,7 +247,7 @@ describe('BuildsLog — concurrency', () => {
         const lock = log.lockPath(home);
         fs.mkdirSync(path.dirname(lock), { recursive: true });
         fs.writeFileSync(lock, `{"pid":${String(pid)},"started":${String(Date.now())}}\n`);
-        const ticket = log.start('build', process.cwd(), home);
+        const ticket = log.start('build', process.cwd(), 'gh-1491', home);
         expect(readLog(home).some((line: string): boolean => line.includes(`id=${ticket.id}`))).toBe(true);
         // Reclaimed AND released: a dead holder's lock must not survive the run that stepped over it.
         expect(fs.existsSync(lock)).toBe(false);
@@ -258,7 +258,7 @@ describe('BuildsLog — concurrency', () => {
         // A FILE where `.webpieces/` belongs: every mkdir/append below it fails with ENOTDIR.
         fs.writeFileSync(path.join(home, '.webpieces'), 'not a directory\n');
         const log = ledger();
-        const ticket = log.start('build', process.cwd(), home);
+        const ticket = log.start('build', process.cwd(), 'gh-1491', home);
         expect((): void => { log.finish(ticket, new BuildTermination(0, null, REASON_SUCCESS), home); }).not.toThrow();
         expect(log.running(home)).toEqual([]);
     });

@@ -20,6 +20,7 @@ import { MergeEnd } from '../workflow/merge-end';
 import { PrGateApp } from '../pr-gate-app';
 import { BuildPushDevOptions } from './build-push-dev-command';
 import { FinishPushDevOptions } from './finish-push-dev-command';
+import { WorkTicket } from '../workflow/work-ticket';
 
 /**
  * Feature tests for the three-stage dev-deploy flow (#1403):
@@ -64,8 +65,8 @@ class TempHomeBuildsLog extends BuildsLog {
         super(new DotWebpieces(), new MachineClient());
     }
 
-    override start(by: string, startDir: string): BuildTicket {
-        return super.start(by, startDir, this.home);
+    override start(by: string, startDir: string, workTicket: string): BuildTicket {
+        return super.start(by, startDir, workTicket, this.home);
     }
 
     override finish(ticket: BuildTicket, termination: BuildTermination): void {
@@ -235,7 +236,7 @@ async function run(body: () => Promise<void>): Promise<Outcome> {
 }
 
 const start = (): Promise<Outcome> => run((): Promise<void> => app().startPushDev());
-const build = (abort = false): Promise<Outcome> => run((): Promise<void> => app().buildPushDev(new BuildPushDevOptions(abort)));
+const build = (abort = false): Promise<Outcome> => run((): Promise<void> => app().buildPushDev(new BuildPushDevOptions(abort, new WorkTicket('gh', '1491'))));
 
 function finish(mutate: (o: FinishPushDevOptions) => void = (): void => undefined): Promise<Outcome> {
     const opts = new FinishPushDevOptions();
@@ -386,7 +387,7 @@ describe('② wp-build-push-dev — the check against dev', () => {
         world.mainBuildExit = 1;
         const r = await build();
         expect(r.thrown?.message).toContain(`Build Failed: ${MAIN_BUILD}`);
-        expect(r.thrown?.message).toContain('Fix what that log shows, then re-run pnpm wp-build-push-dev.');
+        expect(r.thrown?.message).toContain('Fix what that log shows, then re-run pnpm wp-build-push-dev gh 1491.');
         expect(indexOf('fetch origin +refs/heads/dev:refs/remotes/origin/dev')).toBe(-1);
         expect(indexOf('merge --no-ff')).toBe(-1);
         expect(installs()).toBe(0);
@@ -410,7 +411,7 @@ describe('② wp-build-push-dev — the check against dev', () => {
         world.buildOutput = 'error TS2304: Cannot find name\n';
         const r = await build();
         expect(r.thrown?.message).toContain(`Build Failed: ${DEV_BUILD}`);
-        expect(r.thrown?.message).toContain('Fix what that log shows, then re-run pnpm wp-build-push-dev.');
+        expect(r.thrown?.message).toContain('Fix what that log shows, then re-run pnpm wp-build-push-dev gh 1491.');
         expect(verifiedRecord()).toBeNull();
         expect(gitLines()).toContain(`checkout ${BRANCH}`);
         expect(feature.container.get(PushDevStateStore).read(repo)).toBeNull();
@@ -457,7 +458,7 @@ describe('② wp-build-push-dev — a conflict with dev', () => {
         expect(r.thrown?.exitCode).toBe(2);
         expect(r.thrown?.message).toContain('CONFLICT merging origin/dev');
         expect(r.thrown?.message).toContain('services/a/responsibilities.md');
-        expect(r.thrown?.message).toContain('pnpm wp-build-push-dev --abort');
+        expect(r.thrown?.message).toContain('pnpm wp-build-push-dev <tracker> <number> --abort');
         expect(installs()).toBe(0);
         expect(builds()).toBe(0);
         expect(verifiedRecord()).toBeNull();

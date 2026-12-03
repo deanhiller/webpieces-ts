@@ -12,6 +12,7 @@ import { REVIEW_CONSOLE_LOG, FINISH_CONSOLE_LOG } from '../workflow/stage-output
 import { BuildCommand, BuildOptions } from './build-command';
 import { ReviewUpsertPrCommand } from './review-upsert-pr-command';
 import { FinishUpsertPrCommand } from './finish-upsert-pr-command';
+import { WorkTicket } from '../workflow/work-ticket';
 
 /**
  * Issue #1393, as the user of these commands meets it: an unattended agent in a LINKED WORKTREE runs
@@ -36,8 +37,8 @@ class TempHomeBuildsLog extends BuildsLog {
         super(new DotWebpieces(), new MachineClient());
     }
 
-    override start(by: string, startDir: string): BuildTicket {
-        return super.start(by, startDir, this.home);
+    override start(by: string, startDir: string, workTicket: string): BuildTicket {
+        return super.start(by, startDir, workTicket, this.home);
     }
 
     override finish(ticket: BuildTicket, termination: BuildTermination): void {
@@ -97,7 +98,7 @@ describe('wp-build names its FullLog first, inside the worktree (issue #1393)', 
         });
 
         output = CapturedOutput.start();
-        await feature.container.get(BuildCommand).run(new BuildOptions(true));
+        await feature.container.get(BuildCommand).run(new BuildOptions(true, new WorkTicket('gh', '1491')));
         output.stop();
 
         expect(firstLineWhileRunning).toBe(`FullLog : ${expected}`);
@@ -117,8 +118,8 @@ describe('wp-build names its FullLog first, inside the worktree (issue #1393)', 
  * BEFORE any work, and that the file it named was already there while the stage was working.
  */
 describe.each([
-    ['wp-review-upsert-pr', REVIEW_CONSOLE_LOG, (): Promise<void> => feature.container.get(ReviewUpsertPrCommand).run()],
-    ['wp-finish-upsert-pr', FINISH_CONSOLE_LOG, (): Promise<void> => feature.container.get(FinishUpsertPrCommand).run()],
+    ['wp-review-upsert-pr', REVIEW_CONSOLE_LOG, (): Promise<void> => feature.container.get(ReviewUpsertPrCommand).run(new WorkTicket('none', ''))],
+    ['wp-finish-upsert-pr', FINISH_CONSOLE_LOG, (): Promise<void> => feature.container.get(FinishUpsertPrCommand).run(new WorkTicket('none', ''))],
 ])('%s names its FullLog first, inside the worktree (issue #1393)', (_name: string, logName: string, run: () => Promise<void>) => {
     it('prints FullLog as the FIRST stdout line, and that file exists while the stage runs', async () => {
         const expected = inWorktreeLog(logName);

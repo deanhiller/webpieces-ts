@@ -87,12 +87,12 @@ export const L2_ROWS: readonly L2Row[] = [
             '`git fetch origin main`, then work off `origin/main`',
             'bare checkout of main ('),
     ]),
-    new L2Row(3, ['B', 'R', 'E'], '**merge in progress** — L4 owns this state', L2_EXEMPT, 'finish the merge: `pnpm wp-finish-upsert-pr`', [
+    new L2Row(3, ['B', 'R', 'E'], '**merge in progress** — L4 owns this state', L2_EXEMPT, 'finish the merge: `pnpm wp-finish-upsert-pr <tracker> <number>`', [
         new L2UseCase(5,
             'Reading and editing conflicted files during a 3-point merge, on a branch row 9 would block',
             'merge markers on disk — `pnpm wp-start-update` has run and not finished',
             'EXEMPT: everything is permitted, which is exactly what lets row 9 be strict',
-            'Resolve the conflicts, then `pnpm wp-finish-upsert-pr`',
+            'Resolve the conflicts, then `pnpm wp-finish-upsert-pr <tracker> <number>`',
             NO_ROW_EXIT),
         new L2UseCase(35,
             'Editing conflicted files during the update that row 15 demanded, while the branch is still counted far behind `origin/main`',
@@ -148,8 +148,8 @@ export const L2_ROWS: readonly L2Row[] = [
         new L2UseCase(32,
             'An Edit on `prod/dean/hotfix/2026-10-22/ONE-3461-test-log-line` after `origin/main` changed the same file (issue #1371)',
             'a branch cut from the PRODUCTION sha — main is always ahead of it, and must never be merged in: that would ship unpromoted main to production',
-            'EXEMPT: no L2 row applies — not stale `main`, not merged, not the fork-point or collision rows — because every one of their cures merges or branches off main. The audit trail of `pnpm wp-upsert-hotfix-pr` (`hotfix-ci`, the bannered PR) is the control here, not this layer',
-            'None needed — publish with `pnpm wp-upsert-hotfix-pr`',
+            'EXEMPT: no L2 row applies — not stale `main`, not merged, not the fork-point or collision rows — because every one of their cures merges or branches off main. The audit trail of `pnpm wp-upsert-hotfix-pr <tracker> <number>` (`hotfix-ci`, the bannered PR) is the control here, not this layer',
+            'None needed — publish with `pnpm wp-upsert-hotfix-pr <tracker> <number>`',
             'hotfix-branch (cut from production; main is never merged in)'),
     ]),
     new L2Row(L2_FAIL_OPEN_ROW, ['B', 'R', 'E'], '**the state could not be established** — branch undeterminable, no cache yet, the cache holds another branch, `origin/main` unknown, or the forge unreachable', L2_FAIL_OPEN, '— (nothing to fix; the refresher populates the cache for the next call)', [
@@ -275,7 +275,7 @@ export const L2_ROWS: readonly L2Row[] = [
             '`origin/main` moved and changed the same files you edited',
             'main-moved collision',
             'BLOCK — and row 3 then exempts everything once the merge starts, which is what makes this safe',
-            '`pnpm wp-start-update`, resolve, `pnpm wp-finish-upsert-pr`',
+            '`pnpm wp-start-update`, resolve, `pnpm wp-finish-upsert-pr <tracker> <number>`',
             'main-moved-conflict'),
     ]),
     // ROW 15 (issue #1431) sits between the collision row and the healthy row: a feature branch with a

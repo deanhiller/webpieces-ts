@@ -110,7 +110,7 @@ export class FinishBanner {
         if (input.merge.isBehind()) return this.behindRemedy(input);
         return '\n' + SEP +
             '   ⚠️  DO NOT report this PR as done. The merge failed for the reason in step 4 above.\n' +
-            '       Fix that, then re-run:  pnpm wp-finish-upsert-pr\n' +
+            '       Fix that, then re-run:  pnpm wp-finish-upsert-pr <tracker> <number>\n' +
             `   Confirm for yourself:  gh pr view ${input.prNumber === '' ? '<n>' : input.prNumber} --json mergeable,mergeStateStatus,state\n`;
     }
 
@@ -139,8 +139,8 @@ export class FinishBanner {
             `        ${this.behindAskClose(input.merge)}"\n\n` +
             '   Only once they say yes:\n\n' +
             '       pnpm wp-start-upsert-pr     # 3-point merge from main — re-forks onto the new main\n' +
-            '       pnpm wp-review-upsert-pr    # re-validates the merge + REBUILDS on the new fork point\n' +
-            '       pnpm wp-finish-upsert-pr    # gated body + merge, now up to date\n\n' +
+            '       pnpm wp-review-upsert-pr <tracker> <number>    # re-validates the merge + REBUILDS on the new fork point\n' +
+            '       pnpm wp-finish-upsert-pr <tracker> <number>    # gated body + merge, now up to date\n\n' +
             '   Do NOT skip ②. It is the only stage that validates the new merge and rebuilds against\n' +
             '   the new fork point; skipping it publishes a PR whose tree was never gated.\n' +
             '   Do NOT reach for `gh pr update-branch`. It rewrites the REMOTE branch only, which stage\n' +

@@ -112,8 +112,8 @@ export class CheckPrCommand {
             `Every commit that lands here needs a current token, so:\n\n` +
             `  1. Install the webpieces hooks if you don't have them.\n` +
             `  2. Recreate/update this PR by running the full gated flow, in order:\n` +
-            `       pnpm wp-start-upsert-pr → pnpm wp-review-upsert-pr → write summary.json → pnpm wp-finish-upsert-pr\n` +
-            `     A human who personally inspected the work may instead run interactive pnpm wp-human-post-pr.\n` +
+            `       pnpm wp-start-upsert-pr → pnpm wp-review-upsert-pr <tracker> <number> → write summary.json → pnpm wp-finish-upsert-pr <tracker> <number>\n` +
+            `     A human who personally inspected the work may instead run interactive pnpm wp-human-post-pr <tracker> <number>.\n` +
             `     AI must never answer its human-attestation prompt or run that escape hatch for a human.\n\n` +
             `Either supported path re-stamps the PR title, body, and token for the current head commit.`
         );

@@ -311,7 +311,7 @@ export class ReviewJsonService {
     loadSummaryJson(
         filePath: string, required: readonly RequiredChecklist[] = [], expectedMainAgentInstructions = '',
         orangeFixes: Record<string, string> = {},
-        retryCommand = 'pnpm wp-finish-upsert-pr',
+        retryCommand = 'pnpm wp-finish-upsert-pr <tracker> <number>',
     ): PrSummary {
         const raw = this.readSummaryObject(filePath, expectedMainAgentInstructions, retryCommand);
         const errors: string[] = [];
@@ -471,7 +471,7 @@ export class ReviewJsonService {
     refusalError(req: RequiredChecklist, verdict: ChecklistVerdict, summaryJsonFilePath: string): string {
         const finding = `${verdict.detail.split('\n').join('\n      ')}\n`;
         const head = `Checklist "${req.id}" FAILED review (status:"${VERDICT_RED}"). The reviewer (${req.reviewer.agentName}) wrote:\n      ` + finding;
-        return head + '      Fix it, commit the fix, record it with pnpm wp-write-review-fixes, then re-run pnpm wp-review-upsert-pr.\n'
+        return head + '      Fix it, commit the fix, record it with pnpm wp-write-review-fixes, then re-run pnpm wp-review-upsert-pr <tracker> <number>.\n'
             + this.overrideRoute(req, summaryJsonFilePath);
     }
 
@@ -674,7 +674,7 @@ export class ReviewJsonService {
 
     // Parse opaque AI-authored JSON, converting a SyntaxError into a readable InformAiError.
     // webpieces-disable no-any-unknown -- returns the opaque parsed object; loadSummaryJson narrows each field
-    private parseSummaryJson(raw: string, filePath: string, expectedMainAgentInstructions = '', retryCommand = 'pnpm wp-finish-upsert-pr'): Record<string, unknown> {
+    private parseSummaryJson(raw: string, filePath: string, expectedMainAgentInstructions = '', retryCommand = 'pnpm wp-finish-upsert-pr <tracker> <number>'): Record<string, unknown> {
         // webpieces-disable no-unmanaged-exceptions -- chokepoint: convert JSON.parse SyntaxError to an InformAiError for the AI
         // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
         try {

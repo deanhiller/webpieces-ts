@@ -1097,6 +1097,14 @@
                     "level": 3
                 },
                 {
+                    "id": "WorkTicketArgs",
+                    "className": "WorkTicketArgs",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/pr-gate/src/scripts/workflow/work-ticket.ts",
+                    "level": 2
+                },
+                {
                     "id": "WorkingTreeGate",
                     "className": "WorkingTreeGate",
                     "kind": "class",
@@ -1540,6 +1548,15 @@
                     "tokenKey": "class:packages/tooling/rules-config/src/node-process-name.ts#NodeProcessName",
                     "paramName": "nodeName",
                     "paramType": "NodeProcessName"
+                },
+                {
+                    "from": "BuildProcessName",
+                    "to": "TimerApi",
+                    "injection": "type",
+                    "token": "TimerApi",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/process/timer-api.ts#TimerApi",
+                    "paramName": "timer",
+                    "paramType": "TimerApi"
                 },
                 {
                     "from": "BuildPushDevCommand",
@@ -2647,6 +2664,15 @@
                     "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/stage-output-log.ts#StageOutputLog",
                     "paramName": "stageConsole",
                     "paramType": "StageOutputLog"
+                },
+                {
+                    "from": "FinishUpsertPrCommand",
+                    "to": "WorkTicketArgs",
+                    "injection": "type",
+                    "token": "WorkTicketArgs",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/work-ticket.ts#WorkTicketArgs",
+                    "paramName": "workTicketArgs",
+                    "paramType": "WorkTicketArgs"
                 },
                 {
                     "from": "ForkPoint",

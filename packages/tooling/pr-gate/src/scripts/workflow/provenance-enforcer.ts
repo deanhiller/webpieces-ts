@@ -154,7 +154,7 @@ export class ProvenanceEnforcer {
         // nameless-MISSING case above cannot announce "0 checklist(s) failed" and then refuse.
         const atFault = Math.max(new Set([...missing, ...blind]).size, 1);
         throw new InformAiError(
-            `${atFault} checklist(s) failed the reviewer-provenance check — fix, then re-run pnpm wp-finish-upsert-pr:\n\n` +
+            `${atFault} checklist(s) failed the reviewer-provenance check — fix, then re-run pnpm wp-finish-upsert-pr <tracker> <number>:\n\n` +
             paragraphs.map((e: string): string => `  • ${e}`).join('\n\n'));
     }
 

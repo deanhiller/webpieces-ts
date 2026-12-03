@@ -40,6 +40,7 @@ import {
 } from './commands/write-review-fixes-command';
 import { PrGateApp } from './pr-gate-app';
 import { PrGateCliInvocation } from './pr-gate-cli-invocation';
+import { TICKET_POSITIONALS, WorkTicket, WorkTicketArgs } from './workflow/work-ticket';
 
 const ABORT = '--abort';
 const CHECK = '--check';
@@ -59,6 +60,7 @@ export class PrGateCliApp {
         private readonly cleanupUsage: CleanupUsage,
         private readonly writeReviewInput: WriteReviewInput,
         private readonly writeReviewFixesInput: WriteReviewFixesInput,
+        private readonly workTicketArgs: WorkTicketArgs,
     ) {}
 
     async run(invocation: PrGateCliInvocation): Promise<void> {
@@ -96,11 +98,8 @@ export class PrGateCliApp {
         invocation: PrGateCliInvocation,
     ): Promise<boolean> {
         if (binName === 'wp-finish-upsert-pr') {
-            await this.noArgs(
-                invocation,
-                this.finishUpsertUsage(),
-                (): Promise<void> => this.app.finishUpsertPr(),
-            );
+            const ticket = this.ticketOf(invocation, this.finishUpsertUsage());
+            await this.app.finishUpsertPr(ticket);
             return true;
         }
         if (binName === 'wp-start-upsert-pr') {
@@ -143,19 +142,11 @@ export class PrGateCliApp {
         invocation: PrGateCliInvocation,
     ): Promise<boolean> {
         if (binName === 'wp-human-post-pr') {
-            await this.noArgs(
-                invocation,
-                this.humanPostUsage(),
-                (): Promise<void> => this.app.humanPostPr(),
-            );
+            await this.app.humanPostPr(this.ticketOf(invocation, this.humanPostUsage()));
             return true;
         }
         if (binName === 'wp-upsert-hotfix-pr') {
-            await this.noArgs(
-                invocation,
-                this.hotfixUsage(),
-                (): Promise<void> => this.app.upsertHotfixPr(),
-            );
+            await this.app.upsertHotfixPr(this.ticketOf(invocation, this.hotfixUsage()));
             return true;
         }
         if (binName === 'wp-check-pr') {
@@ -167,11 +158,7 @@ export class PrGateCliApp {
             return true;
         }
         if (binName === 'wp-review-upsert-pr') {
-            await this.noArgs(
-                invocation,
-                this.reviewUpsertUsage(),
-                (): Promise<void> => this.app.reviewUpsertPr(),
-            );
+            await this.app.reviewUpsertPr(this.ticketOf(invocation, this.reviewUpsertUsage()));
             return true;
         }
         if (binName === 'wp-await-reviews') {
@@ -191,7 +178,7 @@ export class PrGateCliApp {
     ): Promise<boolean> {
         if (binName === 'wp-build') {
             const args = this.parse(invocation, this.buildUsage());
-            await this.app.build(new BuildOptions(args.has(FORCE)));
+            await this.app.build(new BuildOptions(args.has(FORCE), this.workTicketArgs.parse('wp-build', args.positionals)));
             return true;
         }
         if (binName === 'wp-build-queue') {
@@ -236,7 +223,8 @@ export class PrGateCliApp {
         }
         if (binName === 'wp-build-push-dev') {
             const args = this.parse(invocation, this.buildPushDevUsage());
-            await this.app.buildPushDev(new BuildPushDevOptions(args.has(ABORT)));
+            const ticket = this.workTicketArgs.parse('wp-build-push-dev', args.positionals);
+            await this.app.buildPushDev(new BuildPushDevOptions(args.has(ABORT), ticket));
             return true;
         }
         if (binName === 'wp-finish-push-dev') {
@@ -309,6 +297,14 @@ export class PrGateCliApp {
         return new CliArgs().parseArgs(invocation.argv, usage);
     }
 
+    /**
+     * The REQUIRED `<tracker> <number>` (or `none`) of a command that builds (#1491), parsed BEFORE the
+     * command touches anything — a missing or malformed pair refuses with the lines to type.
+     */
+    private ticketOf(invocation: PrGateCliInvocation, usage: CliUsage): WorkTicket {
+        return this.workTicketArgs.parse(usage.command, this.parse(invocation, usage).positionals);
+    }
+
     private async noArgs(
         invocation: PrGateCliInvocation,
         usage: CliUsage,
@@ -328,6 +324,7 @@ export class PrGateCliApp {
                     'Skip the concurrent-build limit: the refusal while the machine-wide build queue is off, the queue while it is on.',
                 ),
             ],
+            TICKET_POSITIONALS,
         );
     }
 
@@ -351,18 +348,24 @@ export class PrGateCliApp {
         return new CliUsage(
             'wp-finish-upsert-pr',
             'Finalize the merge, run the authoritative build gate, render the dashboard, and create/update the PR.',
+            [],
+            TICKET_POSITIONALS,
         );
     }
     private humanPostUsage(): CliUsage {
         return new CliUsage(
             'wp-human-post-pr',
             'Interactively attest that a human is posting the current clean, current-main feature branch.',
+            [],
+            TICKET_POSITIONALS,
         );
     }
     private hotfixUsage(): CliUsage {
         return new CliUsage(
             'wp-upsert-hotfix-pr',
             'Publish the current /hotfix/ branch through the hotfix gate.',
+            [],
+            TICKET_POSITIONALS,
         );
     }
     private startUpsertUsage(): CliUsage {
@@ -399,6 +402,8 @@ export class PrGateCliApp {
         return new CliUsage(
             'wp-review-upsert-pr',
             'Validate the merge, build, extract the diff, and brief required reviewers.',
+            [],
+            TICKET_POSITIONALS,
         );
     }
     private awaitReviewsUsage(): CliUsage {
@@ -425,6 +430,7 @@ export class PrGateCliApp {
             'wp-build-push-dev',
             'Dev-deploy stage 2: build the branch against main (commands.pr-gate.buildCommand, code rules ON), then merge origin/dev into a throwaway branch, pnpm install, run commands.push-dev.buildCommand (compile + tests only), and record the copy to publish. Conflicts caused only by copies already on main take your side automatically; re-run it to continue after resolving any other conflict.',
             [new CliFlag(ABORT, 'Throw a conflict resolution in progress away.')],
+            TICKET_POSITIONALS,
         );
     }
 

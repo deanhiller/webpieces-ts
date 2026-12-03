@@ -3,7 +3,6 @@ import {
     DevDeployConfig,
     QUEUE_PLACE_FIFO,
     RepoRootFinder,
-    WP_BUILD_PUSH_DEV,
     WP_FINISH_PUSH_DEV,
     WP_START_PUSH_DEV,
     writeTemplate,
@@ -23,16 +22,20 @@ import { MergeEnd, MergeEndOptions } from '../workflow/merge-end';
 import { MergeContext } from '../workflow/merge-start';
 import { BuildAffected, BuildGateOptions } from '../workflow/build-affected';
 import { PUSH_DEV_MAIN_BUILD_STAGE } from '../workflow/build-gate-log';
+import { WorkTicket } from '../workflow/work-ticket';
 
 const SEP = '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n';
 
 /** What `wp-build-push-dev` was asked to do. Data-only (per CLAUDE.md). */
 export class BuildPushDevOptions {
     /** Throw a conflict resolution in progress away and restore the original checkout. */
-    abort = false;
+    abort: boolean;
+    /** The ticket this publish is for (#1491) — names both builds' processes and their ledger rows. */
+    ticket: WorkTicket;
 
-    constructor(abort = false) {
+    constructor(abort: boolean, ticket: WorkTicket) {
         this.abort = abort;
+        this.ticket = ticket;
     }
 }
 
@@ -91,7 +94,7 @@ export class BuildPushDevCommand {
         const inFlight = this.store.read(repoRoot);
         if (inFlight !== null) {
             // A conflict with dev was resolved: commit it and carry on with install + build + record.
-            await this.runner.resume(repoRoot, inFlight);
+            await this.runner.resume(repoRoot, inFlight, opts.ticket);
             return;
         }
 
@@ -110,7 +113,7 @@ export class BuildPushDevCommand {
 
         // A previous verification is stale the moment a new check starts.
         this.verified.clear(repoRoot);
-        await this.buildAgainstMain(repoRoot);
+        await this.buildAgainstMain(repoRoot, opts.ticket);
         const targetRef = cfg.copyRefFor(branch);
         const leaseSha = await this.refs.remoteSha(repoRoot, targetRef);
         if (await this.refs.remoteSha(repoRoot, cfg.devBranch) === '') {
@@ -120,21 +123,22 @@ export class BuildPushDevCommand {
         const state = new PushDevState(branch, this.runner.tmpBranchFor(branch), targetRef, cfg.devBranch);
         state.leaseSha = leaseSha;
         process.stdout.write(this.runner.announce(cfg, state));
-        await this.runner.start(repoRoot, cfg, state);
+        await this.runner.start(repoRoot, cfg, state, opts.ticket);
     }
 
     /**
      * Build 1 of 2: the PR gate's own build on the feature branch, before dev is fetched or merged. Red stops
      * here with the `FullLog :` pointer — nothing merged with dev, nothing recorded.
      */
-    private async buildAgainstMain(repoRoot: string): Promise<void> {
+    private async buildAgainstMain(repoRoot: string, ticket: WorkTicket): Promise<void> {
         process.stdout.write('\n' + SEP + '② Building your branch against main — the code rules judge what will land\n' + SEP + '\n');
         await this.buildAffected.runBuildGate(repoRoot, new BuildGateOptions(
             '🛠️  build against main (commands.pr-gate.buildCommand)',
-            WP_BUILD_PUSH_DEV,
+            `pnpm wp-build-push-dev ${ticket.args}`,
             'Build against main failed — nothing was merged with dev, recorded or published.',
             PUSH_DEV_MAIN_BUILD_STAGE,
             QUEUE_PLACE_FIFO,
+            ticket,
         ));
     }
 

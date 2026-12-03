@@ -87,8 +87,14 @@ export class ReviewReportInput {
      * CARRIED with its sha and the reason; a STALE or REJECTED one is printed with why it was re-briefed.
      */
     standings: VerdictStanding[];
+    /**
+     * The ticket args this stage was run with (`gh 1491`, or `none`) — printed into the ONE finish command
+     * the block names, so the next command is copy-pasteable as-is (#1491).
+     */
+    ticketArgs: string;
 
-    constructor(repoRoot: string, featureName: string, summaryPath: string) {
+    constructor(repoRoot: string, featureName: string, summaryPath: string, ticketArgs: string) {
+        this.ticketArgs = ticketArgs;
         this.repoRoot = repoRoot;
         this.featureName = featureName;
         this.summaryPath = summaryPath;
@@ -366,7 +372,7 @@ export class ReviewReport {
         const offer = offerable.length === 0 ? '' : this.offerStep(input, offerable, step++, true);
         return '\n' + SEP
             + `▶ NEXT — ${step} steps, in this order. Step 1 is NOT optional:\n` + SEP + '\n'
-            + write + spawn + offer + this.finishStep(step, required.length + offerable.length > 0);
+            + write + spawn + offer + this.finishStep(step, required.length + offerable.length > 0, input.ticketArgs);
     }
 
     private writeSummaryStep(summaryPath: string, step: number, mainAgentInstructions: string): string {
@@ -395,7 +401,7 @@ export class ReviewReport {
         const write = this.writeSummaryStep(input.summaryPath, step++, '');
         return '\n' + SEP + `▶ NEXT — ${oranges.length === 0 ? 'write summary.json, then finish' : 'fix the orange findings, write summary.json, then finish'}\n` + SEP + '\n'
             + fix + write
-            + `STEP ${step} — run: pnpm wp-finish-upsert-pr\n`;
+            + `STEP ${step} — run: pnpm wp-finish-upsert-pr ${input.ticketArgs}\n`;
     }
 
     /**
@@ -523,7 +529,7 @@ export class ReviewReport {
         ];
     }
 
-    private finishStep(stepNumber: number, anyReviewers: boolean): string {
+    private finishStep(stepNumber: number, anyReviewers: boolean, ticketArgs: string): string {
         // "every reviewer you ran" rather than "every reviewer above": with an optional list the human may
         // legitimately have run none of them, and a precondition naming reviewers that were declined reads as
         // an unmeetable one.
@@ -531,7 +537,7 @@ export class ReviewReport {
             ? 'once every reviewer you ran has submitted its verdict'
             : 'once that file exists';
         return (
-            `STEP ${stepNumber} — only ${precondition}, run:  pnpm wp-finish-upsert-pr\n` +
+            `STEP ${stepNumber} — only ${precondition}, run:  pnpm wp-finish-upsert-pr ${ticketArgs}\n` +
             '         (The build gate is already green for this commit — finish reuses it unless HEAD moves.)\n\n'
         );
     }

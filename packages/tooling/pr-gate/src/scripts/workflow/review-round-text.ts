@@ -43,7 +43,7 @@ export class ReviewRoundText {
             + `   Red checklist(s): ${redIds.join(', ')}\n`
             + '   Commit every fix and leave the tree clean, then record one response per checklist with:\n'
             + '         pnpm wp-write-review-fixes\n'
-            + '   Re-run pnpm wp-review-upsert-pr after that. It starts a focused round that re-reviews ONLY\n'
+            + '   Re-run pnpm wp-review-upsert-pr <tracker> <number> after that. It starts a focused round that re-reviews ONLY\n'
             + '   those red checklists, because the configured round budget still has room.\n';
     }
 
@@ -52,7 +52,7 @@ export class ReviewRoundText {
         return '\n' + SEP + `▶ NEXT — record the committed fixes for round ${round} of ${maxRounds}\n` + SEP + '\n'
             + '         pnpm wp-write-review-fixes\n\n'
             + '   The command stamps the reviewed HEAD and current clean HEAD itself. Then re-run\n'
-            + '   pnpm wp-review-upsert-pr; do not edit or recolor the reviewer verdict.\n';
+            + '   pnpm wp-review-upsert-pr <tracker> <number>; do not edit or recolor the reviewer verdict.\n';
     }
 
     /**

@@ -121,7 +121,7 @@ actually submitted — and then a red from it opens the next round like any othe
 ## The one command you run
 
 ```bash
-pnpm wp-review-upsert-pr
+pnpm wp-review-upsert-pr <tracker> <number>
 ```
 
 It validates and commits any in-progress 3-point merge, runs the build gate, then **extracts this branch's
@@ -317,7 +317,7 @@ Keep closing keywords out of `summary`. Any `close/closes/closed`, `fix/fixes/fi
 backs REFUSES finish — "Partially fixes #N" still closes #N on GitHub, which is how a four-PR ticket got
 closed by its first PR. Re-running finish re-renders the one block; it never appends a second.
 
-Then run `pnpm wp-finish-upsert-pr`. It re-computes the matched checklists, requires a well-formed,
+Then run `pnpm wp-finish-upsert-pr <tracker> <number>`. It re-computes the matched checklists, requires a well-formed,
 passing (or overridden, or author-fixed orange) verdict for each briefed checklist — its highest
 `review-round<N>-<id>.json`, submitted through `wp-write-review` and unedited — verifies a reviewer subagent
 ran for each, and
@@ -360,4 +360,4 @@ replace independent harness provenance. Existing published reviews are not backf
 
 Use `pnpm wp-recover-review --from <original-review-directory> --pr <number>` to validate a published historical review in another checkout or an extracted archive. Its default is a read-only dry run; `--apply` performs the validated tool-owned restoration. The source must be the original directory for this feature identity and contain the published PR body and stage contexts, receipt, verdicts/provenance, original diff/instructions and ORANGE author fixes. The source PR URL and published head must match the live open PR. Required contexts, manifest, combined/per-file diffs and every frozen-roster instructions file are validated before writes. Each artifact keeps its own SHA and must lie on the reviewed-to-published ancestry chain; later author-fix artifacts are not relabeled as the original review. The original scope is independently recomputed from immutable reviewed Git objects and the checklist configuration at that SHA, then compared to recorded canonical scope hashes. Conflicting destination files, symlinks, invalid hashes or incomplete required rosters refuse recovery.
 
-This command preserves original reviewer identities, historical reviewed SHA, frozen roster, rounds and fixes. It does not create a review or reset an exhausted cap. Original context/diff/instructions are retained under recovered-original-state, preserving any current generated metadata. Original verdict/provenance bytes remain unchanged; only the active receipt's current-build fields are invalidated, with its original bytes preserved separately and a recovery audit manifest. Then run the normal `pnpm wp-review-upsert-pr` to build current source; historical build approval is never reused. Do not manually copy records or re-spawn exhausted reviewers. Recovery requires exclusive ownership of the target workflow; if interrupted, rerun the same recovery command before any gate.
+This command preserves original reviewer identities, historical reviewed SHA, frozen roster, rounds and fixes. It does not create a review or reset an exhausted cap. Original context/diff/instructions are retained under recovered-original-state, preserving any current generated metadata. Original verdict/provenance bytes remain unchanged; only the active receipt's current-build fields are invalidated, with its original bytes preserved separately and a recovery audit manifest. Then run the normal `pnpm wp-review-upsert-pr <tracker> <number>` to build current source; historical build approval is never reused. Do not manually copy records or re-spawn exhausted reviewers. Recovery requires exclusive ownership of the target workflow; if interrupted, rerun the same recovery command before any gate.

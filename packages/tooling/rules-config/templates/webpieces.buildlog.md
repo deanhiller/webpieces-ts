@@ -1,6 +1,6 @@
 # Where the build's output is — read the printed path, never a remembered one
 
-`pnpm wp-build` and the PR gate's build stages send the build's **entire** stdout and stderr to a FILE.
+`pnpm wp-build <tracker> <number>` and the PR gate's build stages send the build's **entire** stdout and stderr to a FILE.
 Your terminal gets a heartbeat and a summary; it normally never gets the build output. The deliberate
 exception is a human answering Y to the build prompt in `wp-human-post-pr`: that interactive command
 follows the same durable `build.log` live until `wp-build` completes. So every later question about a
@@ -24,7 +24,7 @@ FullLog : /abs/path/to/build.log
 (a second line, naming that log's `.bak` — the previous run is rotated aside on every build)
 ```
 
-`pnpm wp-review-upsert-pr` and `pnpm wp-finish-upsert-pr` open the same way, with the path of the log
+`pnpm wp-review-upsert-pr <tracker> <number>` and `pnpm wp-finish-upsert-pr <tracker> <number>` open the same way, with the path of the log
 their own console goes to, and print the build's `FullLog :` line again when their build starts.
 
 Running one of these commands in the background is fine. If you do, read the path from that first line
@@ -75,7 +75,7 @@ not rebuild.
 
 ## WHAT TO RUN, AND WHAT NOT TO
 
-One command: **`pnpm wp-build`**. It runs `commands.pr-gate.buildCommand` from `webpieces.config.json`
+One command: **`pnpm wp-build <tracker> <number>`**. It runs `commands.pr-gate.buildCommand` from `webpieces.config.json`
 verbatim, through the same resolver the PR gate's build stage uses, and prints the command it resolved
 before running it — so a green result locally is evidence about the gate.
 
@@ -162,7 +162,7 @@ in the optional, untracked `~/.webpieces/config.json`:
 { "experimental": { "maxConcurrentBuilds": 3 } }
 ```
 
-With the key ABSENT nothing changes: no queue file, no waiting, and `pnpm wp-build` keeps the refusal
+With the key ABSENT nothing changes: no queue file, no waiting, and `pnpm wp-build <tracker> <number>` keeps the refusal
 described at the end of this file.
 
 With the key PRESENT, **every build waits its turn and nothing refuses.** `wp-build`, `wp-review-upsert-pr`,
@@ -245,7 +245,7 @@ table. A hotfix keeps its place at the head
 and obeys the same hold. **With no build running, a build always starts**, whatever the memory, so a box
 that is simply short of RAM still makes progress.
 
-`pnpm wp-build --force` skips the queue — and only the queue; the command it runs is byte-for-byte the
+`pnpm wp-build <tracker> <number> --force` skips the queue — and only the queue; the command it runs is byte-for-byte the
 same. It still shows in the ledger, so it still counts against the slots for everybody else.
 
 **Builds outside webpieces bypass the queue.** A repo's own `ci:local` script, or a plain
@@ -255,14 +255,14 @@ a slot nor holds one. Only the `wp-*` build commands are counted and queued.
 ## The refusal you may meet (queue OFF)
 
 With no `maxConcurrentBuilds` key, when this machine is already running its limit of builds (3 by
-default), **`pnpm wp-build` refuses** and lists them, with age, tree and branch. That is not a bug and it is
+default), **`pnpm wp-build <tracker> <number>` refuses** and lists them, with age, tree and branch. That is not a bug and it is
 not a reason to retry — a fourth concurrent build makes all four slower (contention was measured at ~3.2x
 total test time).
 
 Do what the refusal's first cure says: **run the gate you were going to run anyway.**
-`pnpm wp-start-upsert-pr` → `pnpm wp-review-upsert-pr` runs the *same* `commands.pr-gate.buildCommand`,
+`pnpm wp-start-upsert-pr` → `pnpm wp-review-upsert-pr <tracker> <number>` runs the *same* `commands.pr-gate.buildCommand`,
 so its green is the same evidence — and it posts the PR at the end. The gate stages are never refused.
 
-Setting the key (above) replaces the refusal with the queue. `pnpm wp-build --force` skips the concurrency
+Setting the key (above) replaces the refusal with the queue. `pnpm wp-build <tracker> <number> --force` skips the concurrency
 check — and *only* that check; the command it then runs is byte-for-byte the same. It is the LAST option
 for a reason: reach for it when you genuinely cannot use a gate, not to get past a wait.

@@ -25,6 +25,7 @@ import { MergeOutcome, MERGE_RESULT_LEFT_TO_HUMAN } from '../workflow/pr-merger'
 import { PrBodyDraft, PublishedPr } from '../workflow/gated-pr-publisher';
 import { FinishBanner } from '../workflow/finish-banner';
 import { TicketReminder } from '../workflow/ticket-reminder';
+import { WorkTicket, WorkTicketArgs } from '../workflow/work-ticket';
 
 const state = vi.hoisted(() => ({ head: 'feature-head', config: {} }));
 
@@ -145,6 +146,7 @@ class Fixture {
         return new FinishUpsertPrCommand(
             seam(this.rootFinder),
             seam(this.branch),
+            new WorkTicketArgs(),
             seam({ baseBranchName: () => 'dean/1114-summary' }),
             seam({ assertCleanTree: vi.fn(), currentBranch: async () => 'dean/1114-summary' }),
             seam(this.buildGate),
@@ -212,7 +214,7 @@ describe('finish → same-PR update → review → finish (#1114)', () => {
         const original = fs.readFileSync(f.file, 'utf8');
         const verdict = f.reviewJson.checklistResultPath(f.file, 'ticket', 1);
         const originalVerdict = fs.readFileSync(verdict, 'utf8');
-        await f.finish().run();
+        await f.finish().run(new WorkTicket('gh', '1114'));
         expect(fs.readFileSync(f.file, 'utf8')).toBe(original);
         const audits = path.join(path.dirname(f.file), 'published-summaries');
         const first = fs.readdirSync(audits)[0];
@@ -221,15 +223,34 @@ describe('finish → same-PR update → review → finish (#1114)', () => {
         // Start's main update/conflict resolution has completed; the new HEAD needs build evidence.
         state.head = 'regenerated-head';
         f.scan.basis = new DiffBasis('advanced-main', state.head, false, [], '', '');
-        await f.review().run();
+        await f.review().run(new WorkTicket('gh', '1114'));
         expect(f.receipts.read(f.root, 'feature')?.buildHeadSha).toBe(state.head);
-        await f.finish().run();
+        await f.finish().run(new WorkTicket('gh', '1114'));
         expect(f.publish).toHaveBeenCalledTimes(2);
         expect(f.build).toHaveBeenCalledTimes(1);
         expect(fs.readFileSync(f.file, 'utf8')).toBe(original);
         expect(fs.readFileSync(verdict, 'utf8')).toBe(originalVerdict);
         expect(fs.readdirSync(audits)).toHaveLength(2);
         expect(fs.readFileSync(path.join(audits, first), 'utf8')).toBe(firstAudit);
+    });
+});
+
+describe('finish refuses a ticket summary.json does not address (#1491)', () => {
+    it('refuses `gh 1115` when addressesIssues names only #1114 — nothing built, nothing published', async () => {
+        const f = new Fixture();
+        f.setup();
+        const error = await f.finish().run(new WorkTicket('gh', '1115')).then((): null => null, (e: Error): Error => e);
+        expect(error?.message).toContain('wp-finish-upsert-pr was given ticket `gh 1115`');
+        expect(error?.message).toContain('https://github.com/deanhiller/webpieces-ts/issues/1114');
+        expect(f.publish).not.toHaveBeenCalled();
+        expect(f.build).not.toHaveBeenCalled();
+    });
+
+    it('accepts `none` without consulting addressesIssues', async () => {
+        const f = new Fixture();
+        f.setup();
+        await f.finish().run(new WorkTicket('none', ''));
+        expect(f.publish).toHaveBeenCalledTimes(1);
     });
 });
 
@@ -255,7 +276,7 @@ describe('create path — the predicted self-link (#1418)', () => {
         f.publish.mockImplementation((_base: string, _title: string, draft: PrBodyDraft) =>
             new PublishedPr('', false, predicted === '' ? draft.body : draft.render(urlOf(predicted)), predicted));
         f.setup();
-        await f.finish().run();
+        await f.finish().run(new WorkTicket('gh', '1114'));
         return edits;
     }
 
@@ -299,7 +320,7 @@ describe('ticket-link reminder after the PR is posted (#1453)', () => {
     it('on UPDATE of an existing PR, names the resolved PR URL, the ticket, and keeps earlier PR links', async () => {
         const f = withRealBanner();
         f.setup();
-        await f.finish().run();
+        await f.finish().run(new WorkTicket('gh', '1114'));
         const out = f.said();
         expect(out).toContain('UPDATE YOUR TICKET (Linear, Jira, GitHub issue, or another tracker) with a link');
         expect(out).toContain('to this PR: https://github.test/o/r/pull/77');
@@ -319,7 +340,7 @@ describe('ticket-link reminder after the PR is posted (#1453)', () => {
         f.publish.mockImplementation((_base: string, _title: string, draft: PrBodyDraft) =>
             new PublishedPr('', false, draft.render('https://github.test/o/r/pull/77'), '77'));
         f.setup();
-        await f.finish().run();
+        await f.finish().run(new WorkTicket('gh', '1114'));
         const out = f.said();
         expect(out).toContain('to this PR: https://github.test/o/r/pull/78');
         expect(out).not.toContain('pull/77');
@@ -333,7 +354,7 @@ describe('ticket-link reminder after the PR is posted (#1453)', () => {
         f.publish.mockImplementation((_base: string, _title: string, draft: PrBodyDraft) =>
             new PublishedPr('', true, draft.body, ''));
         f.setup();
-        await f.finish().run();
+        await f.finish().run(new WorkTicket('gh', '1114'));
         const out = f.said();
         expect(out).toContain('PR NOT FINISHED');
         expect(out).not.toContain('UPDATE YOUR TICKET');

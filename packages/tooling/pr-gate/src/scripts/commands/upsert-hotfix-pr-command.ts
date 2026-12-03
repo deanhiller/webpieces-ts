@@ -1,12 +1,13 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { BranchIdentity } from '@webpieces/repo-workflow-core';
-import { CliExitError, GateTokenService, QUEUE_PLACE_HOTFIX_FIRST, PrGateConfig, PrSummary, RepoRootFinder, ReviewJsonService, loadAndValidate, writeTemplate } from '@webpieces/rules-config';
+import { CliExitError, GateTokenService, QUEUE_PLACE_HOTFIX_FIRST, PrGateConfig, PrSummary, RepoRootFinder, ReviewJsonService, loadAndValidate, writeTemplate, TICKET_ARGS } from '@webpieces/rules-config';
 import { NativeProcessApi } from '@webpieces/tooling-common';
 import { injectable, bindingScopeValues } from 'inversify';
 import { AiBranchName } from '../workflow/git-readAiBranchName';
 import { GitExec } from '../workflow/git-exec';
 import { BuildAffected, BuildGateOptions } from '../workflow/build-affected';
+import { WorkTicket } from '../workflow/work-ticket';
 import { BuildArtifactGate } from '../workflow/build-artifact-gate';
 import { FINISH_STAGE } from '../workflow/build-gate-log';
 import { MergeState } from '../workflow/merge-state';
@@ -77,7 +78,7 @@ export class UpsertHotfixPrCommand {
         private readonly processes: NativeProcessApi,
     ) {}
 
-    async run(): Promise<void> {
+    async run(ticket: WorkTicket): Promise<void> {
         const repoRoot = this.repoRootFinder.resolveRepoRoot(process.cwd());
         const branch = this.branchIdentity.current();
         // FIRST, before any write: a non-hotfix branch gets nothing from this command, not even a template.
@@ -98,7 +99,7 @@ export class UpsertHotfixPrCommand {
         const headBefore = await this.headSha(repoRoot);
         await this.buildAffected.runBuildGate(
             repoRoot,
-            new BuildGateOptions('🛠️  Hotfix build gate (hotfix-ci: build + test only)', UPSERT_HOTFIX_PR_COMMAND, 'Hotfix build failed — nothing was pushed and no PR was created or updated.', FINISH_STAGE, QUEUE_PLACE_HOTFIX_FIRST),
+            new BuildGateOptions('🛠️  Hotfix build gate (hotfix-ci: build + test only)', `pnpm wp-upsert-hotfix-pr ${ticket.args}`, 'Hotfix build failed — nothing was pushed and no PR was created or updated.', FINISH_STAGE, QUEUE_PLACE_HOTFIX_FIRST, ticket),
         );
         await this.buildArtifactGate.assertBuildLeftNothingUncommitted(repoRoot);
         await this.gitExec.assertCleanTree(repoRoot);
@@ -120,7 +121,7 @@ export class UpsertHotfixPrCommand {
             1,
             `wp-upsert-hotfix-pr only runs on a branch containing the exact, case-sensitive /hotfix/ segment; '${branch}' does not.\n` +
                 'Nothing was changed. A normal branch is published with the three-stage flow:\n' +
-                '  pnpm wp-start-upsert-pr\n  pnpm wp-review-upsert-pr\n  pnpm wp-finish-upsert-pr',
+                `  pnpm wp-start-upsert-pr\n  pnpm wp-review-upsert-pr ${TICKET_ARGS}\n  pnpm wp-finish-upsert-pr ${TICKET_ARGS}`,
         );
     }
 

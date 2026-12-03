@@ -243,7 +243,7 @@ export class MainSyncStatusService {
             '   branch is already broken. For a normal update from main they should push back and',
             '   tell you to use the gated 3-point merge instead: `pnpm wp-start-update` (paired with',
             '   `pnpm wp-finish-update`) when no PR is open, or `pnpm wp-start-upsert-pr` (paired with',
-            '   `pnpm wp-finish-upsert-pr`) when a PR IS open — a PR MUST use the upsert-pr pair.',
+            '   `pnpm wp-finish-upsert-pr <tracker> <number>`) when a PR IS open — a PR MUST use the upsert-pr pair.',
             `4. Commit the squash:            git add -A && git commit -m "Squashed from ${currentBranch}"`,
             '5. If a PR exists:               open a NEW PR for the -v2 branch and close the old one.',
         ];

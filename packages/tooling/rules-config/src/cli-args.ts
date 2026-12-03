@@ -25,6 +25,22 @@ export class CliFlag {
 }
 
 /**
+ * One POSITIONAL argument a command accepts, e.g. `<tracker>` in `pnpm wp-build <tracker> <number>`.
+ * Data-only. Positionals are COLLECTED by `CliArgs`, in order, up to the number declared; whether enough
+ * were passed, and what they mean, is the command's own decision — it is the only one that can say what
+ * to type instead (#1491: the ticket args a building command refuses to run without).
+ */
+export class CliPositional {
+    name: string;        // shown in the usage line, e.g. '<tracker>'
+    description: string;
+
+    constructor(name: string, description: string) {
+        this.name = name;
+        this.description = description;
+    }
+}
+
+/**
  * Usage descriptor for a `wp-*` bin. Data-only (classes-over-interfaces): a command name, its one-line
  * summary, and the flags it accepts. `CliArgs.classify` turns it into the `--help` / unknown-arg message.
  *
@@ -40,11 +56,14 @@ export class CliUsage {
     command: string;
     summary: string;
     flags: CliFlag[];
+    /** The positional arguments, in order. A token beyond the last declared one is rejected as unknown. */
+    positionals: CliPositional[];
 
-    constructor(command: string, summary: string, flags: CliFlag[] = []) {
+    constructor(command: string, summary: string, flags: CliFlag[] = [], positionals: CliPositional[] = []) {
         this.command = command;
         this.summary = summary;
         this.flags = flags;
+        this.positionals = positionals;
     }
 }
 
@@ -58,10 +77,13 @@ export class CliArgSet {
     // `present` but absent here, which is exactly the distinction `--resolve` (bare) vs
     // `--resolve <branch>` needs.
     values: Map<string, string>;
+    /** The positional tokens argv carried, in order — never more than the usage declares. */
+    positionals: string[];
 
-    constructor(present: string[] = [], values: Map<string, string> = new Map<string, string>()) {
+    constructor(present: string[], values: Map<string, string>, positionals: string[]) {
         this.present = present;
         this.values = values;
+        this.positionals = positionals;
     }
 
     has(flag: string): boolean {
@@ -95,6 +117,7 @@ export class CliArgsCheck {
 class CliScan {
     present: string[] = [];
     values: Map<string, string> = new Map<string, string>();
+    positionals: string[] = [];
     unknown: string[] = [];
 }
 
@@ -105,13 +128,26 @@ export class CliArgs {
     // declared flags says so outright, because "takes no arguments" is the whole usage for most of them.
     private usageText(usage: CliUsage): string {
         const head = `${usage.command} — ${usage.summary}\n\n`;
-        if (usage.flags.length === 0) {
+        if (usage.flags.length === 0 && usage.positionals.length === 0) {
             return head + `Usage:  pnpm ${usage.command}\nThis command takes no arguments.`;
         }
+        const names = usage.positionals.map((p: CliPositional): string => ` ${p.name}`).join('');
+        const line = `Usage:  pnpm ${usage.command}${names}${usage.flags.length === 0 ? '' : ' [flags]'}`;
         const label = (f: CliFlag): string => (f.takesValue ? `${f.name} [<value>]` : f.name);
-        const width = Math.max(...usage.flags.map((f: CliFlag): number => label(f).length));
-        const rows = usage.flags.map((f: CliFlag): string => `  ${label(f).padEnd(width)}  ${f.description}`);
-        return head + `Usage:  pnpm ${usage.command} [flags]\n\nFlags:\n${rows.join('\n')}`;
+        const width = Math.max(
+            ...usage.flags.map((f: CliFlag): number => label(f).length),
+            ...usage.positionals.map((p: CliPositional): number => p.name.length),
+        );
+        const sections: string[] = [];
+        if (usage.positionals.length > 0) {
+            const rows = usage.positionals.map((p: CliPositional): string => `  ${p.name.padEnd(width)}  ${p.description}`);
+            sections.push(`Arguments:\n${rows.join('\n')}`);
+        }
+        if (usage.flags.length > 0) {
+            const rows = usage.flags.map((f: CliFlag): string => `  ${label(f).padEnd(width)}  ${f.description}`);
+            sections.push(`Flags:\n${rows.join('\n')}`);
+        }
+        return head + `${line}\n\n${sections.join('\n\n')}`;
     }
 
     /**
@@ -151,6 +187,11 @@ export class CliArgs {
             const name = eq > 0 ? token.slice(0, eq) : token;
             const flag = byName.get(name);
             if (flag === undefined) {
+                // A bare token is a positional while the usage still has one to fill; anything else is unknown.
+                if (!token.startsWith('-') && scan.positionals.length < usage.positionals.length) {
+                    scan.positionals.push(token);
+                    continue;
+                }
                 scan.unknown.push(token);
                 continue;
             }
@@ -189,7 +230,7 @@ export class CliArgs {
         const check = this.classify(args, usage);
         if (!check.ok) throw new CliExitError(check.exitCode, check.message);
         const scan = this.scan(args, usage);
-        return new CliArgSet(scan.present, scan.values);
+        return new CliArgSet(scan.present, scan.values, scan.positionals);
     }
 
     /**

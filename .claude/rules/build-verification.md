@@ -6,12 +6,12 @@ chain.
 
 ## Build Verification (CRITICAL)
 
-The RULE itself — verify with `pnpm wp-build`, never build the whole monorepo, never hand-compose a
+The RULE itself — verify with `pnpm wp-build <tracker> <number>`, never build the whole monorepo, never hand-compose a
 verify chain — is stated once, in `CLAUDE.md`. The index owns it, so a second copy here would be free to
 drift out of step with it. What follows is the reasoning and the detail behind it.
 
 ```bash
-pnpm wp-build
+pnpm wp-build <tracker> <number>
 ```
 
 That runs `commands.pr-gate.buildCommand` from `webpieces.config.json` **verbatim** — through the same
@@ -42,7 +42,7 @@ output that had already scrolled past. Every one of those is a `grep` of the `Fu
 the run before it is still on disk as `.bak`.
 
 `wp-build` ships from `@webpieces/pr-gate`, so like every other `wp-*` bin it arrives with a RELEASE —
-see `.claude/rules/published-vs-local-source.md`. If `pnpm wp-build` says *command not found* in this
+see `.claude/rules/published-vs-local-source.md`. If `pnpm wp-build <tracker> <number>` says *command not found* in this
 repo, the pin in `pnpm-workspace.yaml` is simply older than the release that added it; run the resolved command it
 wraps (`commands.pr-gate.buildCommand`) until the next publish + `pnpm install`. That is the ordinary
 one-release lag, not a broken install.
@@ -63,7 +63,7 @@ pnpm nx run-many -t ci -p a b        # a couple of projects, named explicitly
 ```
 
 `pnpm run build-all` (and `nx run-many` with no `-p`, `nx affected` with no `--base`, and a bare
-`pnpm exec vitest run`) is what `whole-repo-build-guard` refuses, naming `pnpm wp-build` in its place.
+`pnpm exec vitest run`) is what `whole-repo-build-guard` refuses, naming `pnpm wp-build <tracker> <number>` in its place.
 That guard is **always on**, for every machine, with no switch anywhere: it used to be an experiment
 behind `experimental.whole-repo-build-guard` in `~/.webpieces/config.json`, and a human ended that
 experiment on issue #1494 (Dean, 2026-12-03). A machine whose file still carries the key gets a one-line
@@ -82,7 +82,7 @@ tooling-only change on this branch scheduled 47 tasks across 7 projects, includi
 `architecture:*` validators. There is no class of check that only a whole-workspace run reaches.
 
 The one thing that is genuinely repo-wide and does NOT ride on a project's `ci` is the
-"regenerated design files are committed" check — and that runs in `pnpm wp-review-upsert-pr`, so the
+"regenerated design files are committed" check — and that runs in `pnpm wp-review-upsert-pr <tracker> <number>`, so the
 gated flow covers it for you.
 
 ### What actually makes builds slow (it is not the target list)
