@@ -5,7 +5,7 @@ import * as path from 'path';
 
 import { renderShim, shimPath, findShimRoot } from './shim';
 import { REVIEWER_AGENT_MARKER, writeReviewerAgent } from './reviewer-agent';
-import { repairRegistrationAt, managedSurfaceDrift, SettingsRepair, LEGACY_GUARANTEE_ROOT_MARKER } from './hook-registration';
+import { repairRegistrationAt, managedSurfaceDrift, SettingsRepair } from './hook-registration';
 import { BASH_CWD_ENV_KEY, BASH_CWD_ENV_VALUE } from './managed-env';
 import { toError } from '@webpieces/tooling-common/to-error';
 
@@ -39,7 +39,7 @@ import { toError } from '@webpieces/tooling-common/to-error';
 //      generated file with the same contract as the shim; see reviewer-agent.ts
 //
 // WHAT IT DELIBERATELY DOES *NOT* DO: sweep this tree's dangling `node_modules/.bin/wp-*` symlinks. That
-// is the same class of defect as the retired-file removal below — an entry pointing at a missing file is
+// is a real defect — an entry pointing at a missing file is
 // worse than absence, because `ls node_modules/.bin` advertises a capability that only fails on execution
 // — and it WOULD read naturally here. It is not here because the one implementation of that sweep lives in
 // `@webpieces/rules-config` (`stale-bin-sweep.ts`), which this module may not import: the barrel pulls in
@@ -51,13 +51,6 @@ import { toError } from '@webpieces/tooling-common/to-error';
 // It does not need to be here. The sweep rides the `wp-*` startup pass that regenerates
 // `.webpieces/instruct-ai/*`, so ANY `wp-*` command heals the tree — including the `pnpm install` +
 // `pnpm exec wp-upgrade-shim` sequence this bin's own advice ends with.
-//
-// It also DELETES the retired `.claude/webpieces/guarantee-root.sh` and any settings entry still naming
-// it. That file was the L-1 hook, which existed only to guarantee the once-RELATIVE shim path resolved;
-// an absolute path resolves from any cwd, so it has no job left. Removing the file without removing the
-// entry (or vice versa) is the worst possible half-state — a registered hook pointing at a missing file
-// exits 127, which per the hooks reference is a NON-BLOCKING error, i.e. a SILENT UNGUARDED ALLOW — so
-// both happen here, file first.
 //
 // A cure that fixes some of them is worse than no cure, because it reports success. This bin is the
 // sanctioned cure named in fault S's message and is on the L0 allowlist, so it must repair everything.
@@ -87,20 +80,12 @@ export function runUpgradeShim(cwd: string): number {
         fs.writeFileSync(target, renderShim(), { mode: 0o755 });
         // writeFileSync's mode only applies on create; force it on overwrite too (matches writeShim).
         fs.chmodSync(target, 0o755);
-        // ORDER MATTERS, and it is registration-FIRST. The reverse leaves a window in which a settings
-        // entry still names a file that is gone — exit 127, which the hooks reference defines as a
-        // NON-BLOCKING error, i.e. a SILENT UNGUARDED ALLOW. This way round the transient state is an
-        // ORPHANED FILE that nothing references, which is inert. (An earlier draft of this function
-        // argued file-first was safer; it is not. repairRegistration() also early-returns when the file
-        // registers no guard bins, and the retired H1 command contains neither bin name, so a
-        // guarantee-root-ONLY settings file would have lost the file and kept the entry.)
         const repairs = repairRegistrationAt(root);
-        const removedLegacy = removeRetiredGuaranteeRoot(root);
         // The generic PR-gate reviewer agent — a managed file like the shim, so the one cure rewrites it too.
         if (writeReviewerAgent(root)) {
             console.log(`✅ @webpieces: wrote the generic PR-gate reviewer agent ${REVIEWER_AGENT_MARKER} (generated — commit it, do not edit it).`);
         }
-        reportRepairs(target, removedLegacy, repairs);
+        reportRepairs(target, repairs);
         // ADVISORY ONLY, and deliberately after the ✅ lines: it never touches the exit code (see
         // reportTreeDivergence).
         reportTreeDivergence(root);
@@ -122,40 +107,15 @@ export function runUpgradeShim(cwd: string): number {
  * the only thing missing would be the same class of dishonesty one level down.
  */
 // webpieces-disable no-function-outside-class -- sibling of runUpgradeShim in this deliberately dependency-free bin module
-/**
- * Delete the RETIRED L-1 hook file, returning whether there was one. Removal-only, one way, no writer.
- *
- * This runs AFTER repairRegistrationAt(), which strips the stale H1 ENTRY from settings.json. Removing
- * the entry first means the file is merely orphaned in between — inert, because nothing references it.
- * File-first would instead leave a registered hook pointing at a missing file, and per the hooks
- * reference a non-2 non-zero exit is a NON-BLOCKING error: every `cd` would go unjudged.
- */
-// webpieces-disable no-function-outside-class -- module-scope like every other helper in this bin, which must load on a tree too broken to build a DI container
-function removeRetiredGuaranteeRoot(root: string): boolean {
-    // The path comes from LEGACY_GUARANTEE_ROOT_MARKER, never re-spelled here: a second literal is a
-    // second spelling, and when the expiry in hook-registration.ts fires the documented removal would
-    // miss this copy and the dead name would survive in a file nobody thought to grep.
-    const legacy = path.join(root, LEGACY_GUARANTEE_ROOT_MARKER);
-    if (!fs.existsSync(legacy)) return false;
-    fs.rmSync(legacy, { force: true });
-    return true;
-}
-
-// webpieces-disable no-function-outside-class -- module-scope like every other helper in this bin, which must load on a tree too broken to build a DI container
-function reportRepairs(shimFile: string, removedLegacy: boolean, repairs: readonly SettingsRepair[]): void {
+function reportRepairs(shimFile: string, repairs: readonly SettingsRepair[]): void {
     console.log(`✅ @webpieces: regenerated the managed shim at ${shimFile} — tool calls are re-armed.`);
-    if (removedLegacy) {
-        console.log('✅ @webpieces: deleted the RETIRED L-1 hook .claude/webpieces/guarantee-root.sh.');
-        console.log('   The guard hooks are ABSOLUTE now, so the launch guarantee it provided is structural.');
-    }
     if (repairs.length === 0) {
         console.log('   .claude/settings.json (hook registration + managed env) already matches this release — no change.');
     }
     for (const repair of repairs) {
         if (repair.registration) {
             console.log(`✅ @webpieces: rewrote the hook registration in ${repair.settingsPath} to the two-hook form`);
-            console.log('   (both guard hooks ABSOLUTE via $CLAUDE_PROJECT_DIR, so the MAIN tree governs every tree;');
-            console.log('    any retired guarantee-root.sh entry was removed).');
+            console.log('   (both guard hooks ABSOLUTE via $CLAUDE_PROJECT_DIR, so the MAIN tree governs every tree).');
         }
         for (const command of repair.anchoredNeighbours) {
             console.log(`✅ @webpieces: anchored a RELATIVE hook command in ${repair.settingsPath} so it resolves from any cwd`);

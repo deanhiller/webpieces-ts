@@ -18,8 +18,7 @@ import { BASH_CWD_ENV_KEY, BASH_CWD_ENV_VALUE } from './managed-env';
  * core/report.ts gives every L1/L2 deny — each with its command quoted on its own line, plus
  * NO_CHAINING_RULE (see its audit-log origin). The ORDER is load-bearing: `wp-upgrade-shim` LEADS
  * because it is the only cure that repairs ALL THREE managed surfaces — ai-hook.sh, the settings.json
- * registration and the managed env entry — and it also deletes the retired guarantee-root.sh, while
- * still touching NO config and importing only fs/path, so it runs on a broken
+ * registration and the managed env entry — while still touching NO config and importing only fs/path, so it runs on a broken
  * tree. (It has not been shim-only since 2026-08-07; the bin's NAME is older than its job and is
  * deliberately not renamed.) The `cp` stays last, as the pre-0.4.408 fallback for the releases where
  * wp-upgrade-shim does not exist yet, and it repairs ONE of the three. The installer is NOT an option

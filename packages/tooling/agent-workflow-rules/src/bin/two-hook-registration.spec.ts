@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import { applyHook, installTargets, GUARDS_HOOK, RULES_HOOK, InstallTarget } from './setup';
-import { GUARDS_BIN, RULES_BIN, REGISTRATION_SURFACE, ENV_SURFACE, LEGACY_GUARANTEE_ROOT_MARKER, managedSurfaceDrift, readSettings, registrationStale, expectedEntries, repairRegistration, writeSettings, SHIM_SURFACE, CLAUDE_REGISTRATION } from './hook-registration';
+import { GUARDS_BIN, RULES_BIN, REGISTRATION_SURFACE, managedSurfaceDrift, readSettings, registrationStale, expectedEntries, repairRegistration, writeSettings, CLAUDE_REGISTRATION } from './hook-registration';
 import type { ClaudeSettings, HookEntry } from './settings-shape';
 import { BASH_CWD_ENV_KEY, BASH_CWD_ENV_VALUE } from './managed-env';
 import { SHIM_MARKER, renderShim, shimPath } from './shim';
@@ -22,11 +22,9 @@ import { runUpgradeShim } from './upgrade-shim';
  * every `cd` into a subdirectory.
  *
  * Both hooks are ABSOLUTE now, so resolution is structural and L-1 is deleted. What this suite must
- * pin, in order of how badly it hurts to get wrong:
- *   1. an OLD three-hook settings file MIGRATES — the retired H1 entry is REMOVED, not left behind;
- *   2. the retired FILE is deleted;
- *   3. drift never reports a `guarantee-root` surface — L-1 is retired, not renamed. (There ARE four
- *      surfaces now; the fourth is neighbour anchoring, which is not L-1 coming back.)
+ * pin: the expected registration is two ABSOLUTE entries, a superseded RELATIVE registration is reported
+ * stale and rewritten (by the in-process repair and by `wp-upgrade-shim`), and a fresh install and the
+ * reference template both carry the absolute form.
  */
 
 function mktmp(): string {
@@ -42,13 +40,12 @@ function commandsIn(settingsPath: string): string[] {
     return entries.flatMap((e: HookEntry): string[] => e.hooks.map((h: { command: string }): string => h.command));
 }
 
-/** A settings.json exactly as the RETIRED three-hook release wrote it: H1 absolute, H2/H3 relative. */
-function stageRetiredThreeHookForm(root: string): string {
+/** A settings.json with the two managed hooks registered RELATIVE — the superseded spelling. */
+function stageRelativeForm(root: string): string {
     const settingsPath = path.join(root, '.claude', 'settings.json');
     const settings: ClaudeSettings = {
         hooks: {
             PreToolUse: [
-                { matcher: 'Bash', hooks: [{ type: 'command', command: `sh "$CLAUDE_PROJECT_DIR/${LEGACY_GUARANTEE_ROOT_MARKER}"` }] },
                 { matcher: 'Write|Edit|MultiEdit', hooks: [{ type: 'command', command: `sh "${SHIM_MARKER}" ${RULES_BIN}` }] },
                 { matcher: 'Write|Edit|MultiEdit|Bash|Read', hooks: [{ type: 'command', command: `sh "${SHIM_MARKER}" ${GUARDS_BIN}` }] },
             ],
@@ -56,19 +53,16 @@ function stageRetiredThreeHookForm(root: string): string {
         env: { [BASH_CWD_ENV_KEY]: BASH_CWD_ENV_VALUE },
     };
     writeSettings(settingsPath, settings);
-    fs.mkdirSync(path.join(root, '.claude', 'webpieces'), { recursive: true });
-    fs.writeFileSync(path.join(root, LEGACY_GUARANTEE_ROOT_MARKER), '#!/bin/sh\nexit 0\n');
     return settingsPath;
 }
 
 describe('the expected registration is TWO absolute entries', () => {
-    it('both commands are absolute via $CLAUDE_PROJECT_DIR, and neither is the retired hook', () => {
+    it('both commands are absolute via $CLAUDE_PROJECT_DIR', () => {
         const entries = expectedEntries(CLAUDE_REGISTRATION, [GUARDS_BIN, RULES_BIN]);
         expect(entries).toHaveLength(2);
         for (const entry of entries) {
             expect(entry.command).toContain('$CLAUDE_PROJECT_DIR');
             expect(entry.command).toContain(SHIM_MARKER);
-            expect(entry.command).not.toContain(LEGACY_GUARANTEE_ROOT_MARKER);
         }
     });
 
@@ -83,95 +77,49 @@ describe('the expected registration is TWO absolute entries', () => {
     });
 });
 
-describe('migrating a settings.json written by the RETIRED three-hook release', () => {
+describe('migrating a settings.json that registers the hooks RELATIVE', () => {
     it('registrationStale() reports it, so fault S fires and the cure runs', () => {
         const root = mktmp();
-        const settingsPath = stageRetiredThreeHookForm(root);
+        const settingsPath = stageRelativeForm(root);
         expect(registrationStale(CLAUDE_REGISTRATION, readSettings(settingsPath))).toBe(true);
+        expect(managedSurfaceDrift(root)).toContain(REGISTRATION_SURFACE);
     });
 
-    /**
-     * THE SINGLE MOST IMPORTANT ASSERTION IN THE MIGRATION. If `isManagedCommand()` ever stops matching
-     * LEGACY_GUARANTEE_ROOT_MARKER, repair leaves the H1 entry registered against a file this release
-     * deletes. That is exit 127 — a NON-BLOCKING error per the hooks reference — so every `cd` goes
-     * unjudged while the cure reports success and no drift check can name it.
-     */
-    it('REMOVES the retired guarantee-root entry rather than leaving it behind', () => {
+    it('repairRegistration() rewrites both entries to the absolute form', () => {
         const root = mktmp();
-        const settingsPath = stageRetiredThreeHookForm(root);
+        const settingsPath = stageRelativeForm(root);
         const settings = readSettings(settingsPath);
         expect(repairRegistration(CLAUDE_REGISTRATION, settings)).toBe(true);
         writeSettings(settingsPath, settings);
 
-        const commands = commandsIn(settingsPath);
-        expect(commands.join()).not.toContain(LEGACY_GUARANTEE_ROOT_MARKER);
-        expect(commands.sort()).toEqual([CLAUDE_REGISTRATION.shimCommand(GUARDS_BIN), CLAUDE_REGISTRATION.shimCommand(RULES_BIN)].sort());
+        expect(commandsIn(settingsPath).sort()).toEqual([CLAUDE_REGISTRATION.shimCommand(GUARDS_BIN), CLAUDE_REGISTRATION.shimCommand(RULES_BIN)].sort());
     });
 });
 
 describe('wp-upgrade-shim completes the migration', () => {
-    it('deletes the retired guarantee-root.sh file and rewrites the registration', () => {
+    it('rewrites the registration and leaves no drift', () => {
         const root = mktmp();
-        const settingsPath = stageRetiredThreeHookForm(root);
+        const settingsPath = stageRelativeForm(root);
         fs.mkdirSync(path.dirname(shimPath(root)), { recursive: true });
         fs.writeFileSync(shimPath(root), renderShim(), { mode: 0o755 });
 
         expect(runUpgradeShim(root)).toBe(0);
 
-        expect(fs.existsSync(path.join(root, LEGACY_GUARANTEE_ROOT_MARKER))).toBe(false);
-        expect(commandsIn(settingsPath).join()).not.toContain(LEGACY_GUARANTEE_ROOT_MARKER);
+        expect(commandsIn(settingsPath).sort()).toEqual([CLAUDE_REGISTRATION.shimCommand(GUARDS_BIN), CLAUDE_REGISTRATION.shimCommand(RULES_BIN)].sort());
         expect(managedSurfaceDrift(root)).toEqual([]);
     });
 });
 
-/**
- * The half-state that must never exist: a settings entry naming a `.sh` file that is gone. A hook that
- * cannot launch exits 127, which the Claude Code hooks reference defines as a NON-BLOCKING error — so
- * the tool call PROCEEDS, unjudged, with nothing surfaced. That is strictly worse than either endpoint.
- *
- * `runUpgradeShim()` therefore repairs the REGISTRATION first and deletes the FILE second, so the only
- * transient state is an orphaned file nothing references. This pins the order by asserting the endpoint
- * both ways: whatever happens, the two never disagree.
- */
-describe('the retired hook is never left registered-but-missing', () => {
-    it('removes the entry and the file together, entry first', () => {
-        const root = mktmp();
-        const settingsPath = stageRetiredThreeHookForm(root);
-        fs.mkdirSync(path.dirname(shimPath(root)), { recursive: true });
-        fs.writeFileSync(shimPath(root), renderShim(), { mode: 0o755 });
-
-        expect(runUpgradeShim(root)).toBe(0);
-
-        const registered = commandsIn(settingsPath).join().includes(LEGACY_GUARANTEE_ROOT_MARKER);
-        const present = fs.existsSync(path.join(root, LEGACY_GUARANTEE_ROOT_MARKER));
-        expect(registered, 'entry survived').toBe(false);
-        expect(present, 'file survived').toBe(false);
-        // The invariant, stated as such: registered implies present. Never the other way.
-        expect(!registered || present, 'registered but missing = exit 127 = silent unguarded allow').toBe(true);
-    });
-});
-
-describe('the managed surface names the shim, the registration, the env entry and neighbour anchoring', () => {
-    it('never names a guarantee-root surface — L-1 is retired, not renamed', () => {
-        const root = mktmp();
-        stageRetiredThreeHookForm(root);
-        const drifted = managedSurfaceDrift(root);
-        expect(drifted).toContain(REGISTRATION_SURFACE);
-        expect(drifted.join()).not.toContain('guarantee-root');
-        expect([SHIM_SURFACE, REGISTRATION_SURFACE, ENV_SURFACE, CLAUDE_REGISTRATION.neighbourSurface]).toHaveLength(4);
-    });
-});
-
 describe('a fresh install writes the two-hook absolute form', () => {
-    it('installs both hooks absolute and creates no guarantee-root.sh', () => {
+    it('installs both hooks absolute', () => {
         const root = mktmp();
         const targets = targetsIn(root);
         applyHook(GUARDS_HOOK, targets[0], targets, root);
         applyHook(RULES_HOOK, targets[0], targets, root);
 
         const commands = commandsIn(targets[0].settingsPath);
+        expect(commands).toHaveLength(2);
         expect(commands.every((c: string): boolean => c.includes('$CLAUDE_PROJECT_DIR'))).toBe(true);
-        expect(fs.existsSync(path.join(root, LEGACY_GUARANTEE_ROOT_MARKER))).toBe(false);
     });
 });
 
@@ -192,11 +140,10 @@ describe('templates/claude-settings-hook.json is the shape this release installs
         path.join(__dirname, '..', '..', 'templates', 'claude-settings-hook.json'), 'utf8',
     )) as ClaudeSettings;
 
-    it('registers exactly what expectedEntries() wants, absolute and with no retired hook', () => {
+    it('registers exactly what expectedEntries() wants, absolute', () => {
         const entries: readonly HookEntry[] = template().hooks?.PreToolUse ?? [];
         const commands = entries.flatMap((e: HookEntry): string[] => e.hooks.map((h: { command: string }): string => h.command));
         expect(commands.sort()).toEqual([CLAUDE_REGISTRATION.shimCommand(GUARDS_BIN), CLAUDE_REGISTRATION.shimCommand(RULES_BIN)].sort());
-        expect(commands.join()).not.toContain(LEGACY_GUARANTEE_ROOT_MARKER);
     });
 
     it('carries the managed env entry — without it a consumer copying this file is instantly stale', () => {

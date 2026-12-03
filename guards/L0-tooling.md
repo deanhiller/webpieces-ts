@@ -48,7 +48,7 @@ the guard bin runs — a stale, missing or broken validator cannot be trusted to
 | `U` | 2 | `pnpm install` | the sync (or a raised catalog pin in pnpm-workspace.yaml, which is editable while the block is up) gave the installer something new to do — a BARE install with nothing changed reports "Lockfile is up to date" and leaves the tree as broken as it found it |
 | `U` | 3 | `pnpm add -D @webpieces/agent-workflow-rules` | nothing else worked and you need this session back — it is a session unblock, NOT a fix: revert it with 'pnpm remove @webpieces/agent-workflow-rules' before committing, because a direct root dependency on it violates the umbrella rule |
 | `K` | 1 (preferred) | `rm -rf node_modules && pnpm install` | this fault fires at all — a BARE pnpm install SKIPS the corrupt package, because pnpm sees the right version on disk and considers it installed; only the delete forces a rewrite |
-| `S` | 1 (preferred) | `pnpm exec wp-upgrade-shim` | this fault fires at all — it is the only cure that repairs EVERY managed surface (ai-hook.sh, each harness hook registration, the anchoring of the neighbour hook commands registered beside ours, and the Claude settings env entry), and it also deletes the retired guarantee-root.sh and any entry still naming it, and it touches no config; needs installed @webpieces/agent-workflow-rules 0.4.408 or newer |
+| `S` | 1 (preferred) | `pnpm exec wp-upgrade-shim` | this fault fires at all — it is the only cure that repairs EVERY managed surface (ai-hook.sh, each harness hook registration, the anchoring of the neighbour hook commands registered beside ours, and the Claude settings env entry), and it touches no config; needs installed @webpieces/agent-workflow-rules 0.4.408 or newer |
 | `S` | 2 | `cp node_modules/@webpieces/agent-workflow-rules/templates/ai-hook.sh .claude/webpieces/ai-hook.sh` | the installed @webpieces/agent-workflow-rules is OLDER than 0.4.408, so wp-upgrade-shim does not exist yet — it is PARTIAL (it repairs ai-hook.sh and NOTHING else), so upgrade @webpieces afterwards and run Option 1 to finish |
 | `C` | 1 (preferred) | edit `webpieces.config.json` yourself | this fault fires at all — it is the only cure that needs no other tool, and it is never denied |
 | `C` | 2 | `pnpm exec wp-install-ai-hooks` | you are at an INTERACTIVE terminal and can answer its two hook-target prompts |
@@ -393,8 +393,7 @@ than policed, and `cd` into a subdirectory is no longer denied. The relative for
 each tree would run its own release; measured 2026-08-10, it never did — a linked worktree has no
 `node_modules`, so the shim's upward walk always ran the MAIN tree's binary. The MAIN tree governs every
 tree, and when a worktree PINS a different `@webpieces`, L1 row 8 (`trinary-version-skew`) blocks and
-names the fix. `LEGACY_GUARANTEE_ROOT_MARKER` survives in `hook-registration.ts` as a one-way
-RECOGNISER — nothing emits it; it exists so `repairRegistration()` can find and DELETE a retired entry.
+names the fix.
 
 The `env.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1` surface is no longer load-bearing
 for hook RESOLUTION — an absolute hook always resolves. It is kept for VERDICT STABILITY: pinning the
