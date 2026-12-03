@@ -16,6 +16,7 @@ import {
     PrGateCliOutput,
     PrGateCliExit,
 } from '../pr-gate-cli-invocation';
+import { WorkTicket } from '../workflow/work-ticket';
 
 const HEAD = 'b'.repeat(40);
 const PUBLISHED = 'c'.repeat(40);
@@ -284,7 +285,7 @@ describe('recover an existing published review through the shipped program', () 
         expect(
             fs.readFileSync(path.join(f.destination, 'recovered-original-state/pr-context.json')),
         ).toEqual(fs.readFileSync(path.join(f.source, 'pr-context.json')));
-        expect(output).toContain('Fresh normal pnpm wp-review-upsert-pr build REQUIRED');
+        expect(output).toContain('Fresh normal pnpm wp-review-upsert-pr <tracker> <number> build REQUIRED');
         expect(f.feature.processes.commandLines()).toHaveLength(1);
     });
     it('the normal review stage builds current source and carries the frozen final round without re-briefing', async () => {
@@ -330,7 +331,7 @@ describe('recover an existing published review through the shipped program', () 
         const output = CapturedOutput.start();
         const cwd = vi.spyOn(process, 'cwd').mockReturnValue(f.root);
         try {
-            await f.feature.container.get(PrGateApp).reviewUpsertPr();
+            await f.feature.container.get(PrGateApp).reviewUpsertPr(new WorkTicket('none', ''));
             const saved = JSON.parse(
                 fs.readFileSync(path.join(f.destination, 'review-stage.json'), 'utf8'),
             );

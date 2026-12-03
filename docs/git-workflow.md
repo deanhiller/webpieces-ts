@@ -135,15 +135,15 @@ pushes for you:
 ```bash
 pnpm wp-start-upsert-pr
 # resolve conflicts with /wp-merge if prompted
-pnpm wp-review-upsert-pr   # authoritative build gate + reviewer briefing
+pnpm wp-review-upsert-pr <tracker> <number>   # authoritative build gate + reviewer briefing
 # run the required reviewers and write summary.json
-pnpm wp-finish-upsert-pr   # push, create/update the PR + dashboard
+pnpm wp-finish-upsert-pr <tracker> <number>   # push, create/update the PR + dashboard
 ```
 This same flow updates from main once a PR exists and re-points that PR afterwards.
 
-A human who has personally inspected the work may instead run interactive `pnpm wp-human-post-pr`.
+A human who has personally inspected the work may instead run interactive `pnpm wp-human-post-pr <tracker> <number>`.
 That separate escape hatch requires a clean, current-main feature branch and valid `summary.json`, visibly
-offers to run `pnpm wp-build` locally (following `build.log` live until it completes) or defer the build to
+offers to run `pnpm wp-build <tracker> <number>` locally (following `build.log` live until it completes) or defer the build to
 cloud CI, marks automated review and the chosen build path, and posts without merging. It preserves A/B/C and never runs a
 raw merge, squash update, or rebase. AI must not run it or answer its human attestation.
 
@@ -167,7 +167,7 @@ When `wp-start-update` / `wp-start-upsert-pr` hit conflicts, they write the 3-po
 `.webpieces/merge-info/<slug>/merge-<n>/` (A-forkpoint / B-feature / C-main plus `B-A.diff` / `C-A.diff`
 per conflicted file) and hand resolution to you. The AI merge command lives at
 `.claude/commands/wp-merge.md` and is launched with `/wp-merge`. After resolving, finish with
-`pnpm wp-finish-update` (standalone) or `pnpm wp-finish-upsert-pr` (PR flow) — the tooling makes the
+`pnpm wp-finish-update` (standalone) or `pnpm wp-finish-upsert-pr <tracker> <number>` (PR flow) — the tooling makes the
 commit; you never `git commit` the merge yourself.
 
 ---

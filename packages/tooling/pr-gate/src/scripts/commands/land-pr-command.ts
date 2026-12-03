@@ -216,7 +216,7 @@ export class LandPrCommand {
             'If the PR is already merged, run `pnpm wp-cleanup`.\n' +
             'If it was never posted, run the gated flow — it posts the PR AND writes the description\n' +
             'that becomes this commit body:\n' +
-            '  pnpm wp-start-upsert-pr && pnpm wp-review-upsert-pr && pnpm wp-finish-upsert-pr\n' + SEP);
+            '  pnpm wp-start-upsert-pr && pnpm wp-review-upsert-pr <tracker> <number> && pnpm wp-finish-upsert-pr <tracker> <number>\n' + SEP);
     }
 
     /**
@@ -231,15 +231,15 @@ export class LandPrCommand {
     private emptyDescription(ref: PrIdentity): InformAiError {
         return new InformAiError(
             '\n' + SEP + `❌ PR #${ref.number} has an EMPTY description\n` + SEP + '\n' +
-            'The PR description IS the squash-commit body — `pnpm wp-finish-upsert-pr` renders one string\n' +
+            'The PR description IS the squash-commit body — `pnpm wp-finish-upsert-pr <tracker> <number>` renders one string\n' +
             'and publishes it as the description, and landing reads it straight back with\n' +
             '`gh pr view --json body`. An empty description means the gated flow never published one\n' +
             '(or a human cleared it), so there is nothing reviewed to land.\n\n' +
             'Re-run the gated flow — it re-renders the description and re-posts it to this same PR:\n' +
             '  pnpm wp-start-upsert-pr     # update from main (3-point merge). No push, no build gate.\n' +
-            '  pnpm wp-review-upsert-pr    # validate the merge, build gate, extract the diff, brief reviewers\n' +
+            '  pnpm wp-review-upsert-pr <tracker> <number>    # validate the merge, build gate, extract the diff, brief reviewers\n' +
             '  # write summary.json at the path wp-review-upsert-pr prints\n' +
-            '  pnpm wp-finish-upsert-pr    # build gate, dashboard, create/update the PR\n' +
+            '  pnpm wp-finish-upsert-pr <tracker> <number>    # build gate, dashboard, create/update the PR\n' +
             'Then re-run `pnpm wp-land-pr`.\n' + SEP,
         );
     }
@@ -290,7 +290,7 @@ export class LandPrCommand {
     private descriptionUnfitForGitLog(ref: PrIdentity, marker: string): InformAiError {
         return new InformAiError(
             '\n' + SEP + `❌ PR #${ref.number}'s description is not a git-log commit body\n` + SEP + '\n' +
-            `It contains ${marker}, which the compact body rendered by \`pnpm wp-finish-upsert-pr\` never\n` +
+            `It contains ${marker}, which the compact body rendered by \`pnpm wp-finish-upsert-pr <tracker> <number>\` never\n` +
             'does — it substitutes both markers as it renders — so these bytes are not the gated summary,\n' +
             'and landing them would put a PR Gate Dashboard (or hand-written markdown) into main\'s\n' +
             'history permanently.\n\n' +
@@ -302,7 +302,7 @@ export class LandPrCommand {
             '     1st comment instead, and re-running finish moves it there.\n\n' +
             `Either way the cure is the same, and it does NOT require removing ${marker.trim()} from your PR\n` +
             'summary text — a pipe or a heading in a summary is rendered safe, not rejected:\n' +
-            '  pnpm wp-start-upsert-pr && pnpm wp-review-upsert-pr && pnpm wp-finish-upsert-pr\n' + SEP,
+            '  pnpm wp-start-upsert-pr && pnpm wp-review-upsert-pr <tracker> <number> && pnpm wp-finish-upsert-pr <tracker> <number>\n' + SEP,
         );
     }
 
@@ -346,7 +346,7 @@ export class LandPrCommand {
             `       merge-info record and (if any) the worktree holding ${base} live with the other tip.\n` +
             '       Either this is a second clone of the repo — finish the bookkeeping in the clone that\n' +
             '       posted the PR with `pnpm wp-cleanup` — or that tree has commits made after\n' +
-            '       `pnpm wp-finish-upsert-pr` ran, which the PR does not contain.\n';
+            '       `pnpm wp-finish-upsert-pr <tracker> <number>` ran, which the PR does not contain.\n';
     }
 
     /**

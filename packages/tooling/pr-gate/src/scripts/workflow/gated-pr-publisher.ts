@@ -92,7 +92,7 @@ export class GatedPrPublisher {
         baseBranch: string,
         title: string,
         draft: PrBodyDraft,
-        retryCommand = 'pnpm wp-finish-upsert-pr',
+        retryCommand = 'pnpm wp-finish-upsert-pr <tracker> <number>',
     ): Promise<PublishedPr> {
         const bodyFile = draft.bodyFile;
         const existing = await this.findOpenPr(baseBranch);

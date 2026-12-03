@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { loadAndValidate, QUEUE_PLACE_FIFO, prDirFor, summaryJsonPath, PrSummary, AddressedIssue, RequiredChecklist, ChecklistVerdict, writeTemplate, RepoRootFinder, ReviewJsonService, GateTokenService } from '@webpieces/rules-config';
+import { loadAndValidate, QUEUE_PLACE_FIFO, prDirFor, summaryJsonPath, PrSummary, AddressedIssue, RequiredChecklist, ChecklistVerdict, writeTemplate, RepoRootFinder, ReviewJsonService, GateTokenService, TICKET_ARGS } from '@webpieces/rules-config';
 import { GitProcessApi, InformAiError, NativeProcessApi } from '@webpieces/tooling-common';
 import { toError } from '@webpieces/tooling-common/to-error';
 import { injectable, bindingScopeValues } from 'inversify';
@@ -10,6 +10,7 @@ import { ChecklistScan, ChecklistScanOptions, ChecklistScanner } from '../workfl
 import { ReviewerVerdictGate } from '../workflow/reviewer-verdict-gate';
 import { GitExec } from '../workflow/git-exec';
 import { BuildAffected, BuildGateOptions } from '../workflow/build-affected';
+import { WorkTicket, WorkTicketArgs } from '../workflow/work-ticket';
 import { BuildGateLog, FINISH_STAGE, REVIEW_STAGE } from '../workflow/build-gate-log';
 import { MergeState } from '../workflow/merge-state';
 import { ReviewStageReceiptService } from '../workflow/review-stage-receipt';
@@ -113,6 +114,7 @@ export class FinishUpsertPrCommand {
     constructor(
         private readonly repoRootFinder: RepoRootFinder,
         private readonly aiBranchName: AiBranchName,
+        private readonly workTicketArgs: WorkTicketArgs,
         private readonly branchNaming: BranchNaming,
         private readonly gitExec: GitExec,
         private readonly buildAffected: BuildAffected,
@@ -156,14 +158,14 @@ export class FinishUpsertPrCommand {
      * the PR link and whatever is still owed. The dashboard computation, the gh round trips and the
      * comment upserts are in the file.
      */
-    async run(): Promise<void> {
+    async run(ticket: WorkTicket): Promise<void> {
         // A /hotfix/ branch is published by wp-upsert-hotfix-pr, never by this stage (issue #1057).
         this.hotfixRedirect.assertNotHotfix('wp-finish-upsert-pr');
         const repoRoot = this.repoRootFinder.resolveRepoRoot(process.cwd());
-        await this.stageConsole.withCapture(repoRoot, FINISH_CONSOLE_LOG, (): Promise<void> => this.runStage(repoRoot));
+        await this.stageConsole.withCapture(repoRoot, FINISH_CONSOLE_LOG, (): Promise<void> => this.runStage(repoRoot, ticket));
     }
 
-    private async runStage(repoRoot: string): Promise<void> {
+    private async runStage(repoRoot: string, ticket: WorkTicket): Promise<void> {
         // Refresh the AI-facing workflow doc so it's present + current for any failure message to cite.
         writeTemplate(repoRoot, 'webpieces.git-workflow.md');
         // 1. REQUIRE stage ② — see assertStageTwoRan. Returns true when its receipt covers THIS commit,
@@ -198,9 +200,7 @@ export class FinishUpsertPrCommand {
         this.verdictGate.assertEveryReviewerRan(scan);
         const review = this.reviewJsonService.loadSummaryJson(summaryJsonPath(repoRoot, featureName), required, '', scan.orangeFixes);
         this.applyRoundAudits(review, scan, config.maxReviewerRounds);
-        // FAIL FAST on a hand-written closing reference in the summary (issue #1310), before the build gate.
-        // renderPrBody re-judges the final bytes; this only moves the common case ahead of a slow build.
-        new IssueReferences().assertNoStrayClosingReferences(review.summary, review.addressesIssues, 'pnpm wp-finish-upsert-pr');
+        this.assertIssueReferences(ticket, review, summaryJsonPath(repoRoot, featureName));
 
         // 2c. For every verdicted checklist, VERIFY (from the harness's own artifacts) that a real reviewer
         //     SUBAGENT actually ran on this branch — the coding agent may not self-certify. Its NAME is not
@@ -212,7 +212,7 @@ export class FinishUpsertPrCommand {
         await this.gitExec.assertCleanTree(repoRoot);
 
         // 3. Build gate, then post the gated body, then push (that ORDER — see GatedPrPublisher).
-        await this.runOrSkipBuildGate(repoRoot, buildAlreadyGreen);
+        await this.runOrSkipBuildGate(repoRoot, buildAlreadyGreen, ticket);
         const base = this.branchNaming.baseBranchName(await this.gitExec.currentBranch(process.cwd()));
 
         process.stdout.write('\n' + SEP + '📋 Dashboard + PR\n' + SEP + '\n');
@@ -231,6 +231,20 @@ export class FinishUpsertPrCommand {
         // not-done outcome carries the commands that fix it. Neither may end up only in a log file.
         this.stageConsole.say(this.banner.render(bannerInput));
         this.stageConsole.say(this.banner.linkDirective(bannerInput));
+    }
+
+    /**
+     * Two FAIL-FAST checks on summary.json's issue references, before the build gate. The ticket this stage
+     * was run for must be one summary.json says the PR addresses (#1491) — catches a mistyped number before
+     * it names a build, or a PR, after the wrong ticket; not asked of `none`. Then a hand-written closing
+     * reference in the summary (issue #1310): renderPrBody re-judges the final bytes; this only moves the
+     * common case ahead of a slow build.
+     */
+    private assertIssueReferences(ticket: WorkTicket, review: PrSummary, summaryPath: string): void {
+        if (!ticket.isNone() && !this.workTicketArgs.isAddressed(ticket, review.addressesIssues)) {
+            throw this.workTicketArgs.notAddressed(ticket, review.addressesIssues, summaryPath);
+        }
+        new IssueReferences().assertNoStrayClosingReferences(review.summary, review.addressesIssues, `pnpm wp-finish-upsert-pr ${ticket.args}`);
     }
 
     private applyRoundAudits(review: PrSummary, scan: ChecklistScan, maxReviewerRounds: number): void {
@@ -252,14 +266,14 @@ export class FinishUpsertPrCommand {
      * since stage ② verified it buys nothing and costs a full `nx affected`. That skip is what makes the
      * three-stage flow cost ONE build rather than two, and it is why moving the gate earlier was affordable.
      */
-    private async runOrSkipBuildGate(repoRoot: string, alreadyGreen: boolean): Promise<void> {
+    private async runOrSkipBuildGate(repoRoot: string, alreadyGreen: boolean, ticket: WorkTicket): Promise<void> {
         if (alreadyGreen) {
             // `say`, for the same reason the gate's own two lines are: a caller watching for a build needs
             // to be told, live, that there is not going to be one.
             this.stageConsole.say('\n🛠️  Build gate: already green for this commit (stage ② receipt) — skipping the rebuild.\n' + await this.skippedBuildLogNote(repoRoot));
             return;
         }
-        await this.buildAffected.runBuildGate(repoRoot, new BuildGateOptions('🛠️  Build gate (authoritative)', 'pnpm wp-finish-upsert-pr', 'Build failed — no PR created/updated.', FINISH_STAGE, QUEUE_PLACE_FIFO));
+        await this.buildAffected.runBuildGate(repoRoot, new BuildGateOptions('🛠️  Build gate (authoritative)', `pnpm wp-finish-upsert-pr ${ticket.args}`, 'Build failed — no PR created/updated.', FINISH_STAGE, QUEUE_PLACE_FIFO, ticket));
     }
 
     /**
@@ -309,7 +323,7 @@ export class FinishUpsertPrCommand {
                 'reviewer that ran judged the PRE-merge code.\n\n' +
                 `Conflicted file(s): ${marker.conflictedFiles.join(', ')}\n\n` +
                 'Resolve them (see .webpieces/instruct-ai/webpieces.mergeprocess.md), then run:\n' +
-                '  pnpm wp-review-upsert-pr\n' +
+                `  pnpm wp-review-upsert-pr ${TICKET_ARGS}\n` +
                 'It validates the resolution, commits it, builds it, and re-briefs the reviewers.',
         );
     }
@@ -331,7 +345,7 @@ export class FinishUpsertPrCommand {
             throw new InformAiError(
                 '⛔ NO PR — stage ② never ran on this branch. That means the 3-point merge is unvalidated,\n' +
                     'the build gate has not run, no diff was extracted, and no reviewer was briefed.\n\n' +
-                    'Run:  pnpm wp-review-upsert-pr\n' +
+                    `Run:  pnpm wp-review-upsert-pr ${TICKET_ARGS}\n` +
                     '(then spawn the reviewers it names, write summary.json, and re-run this command)',
             );
         }

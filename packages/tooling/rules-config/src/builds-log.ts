@@ -6,6 +6,7 @@ import { injectable, bindingScopeValues } from 'inversify';
 import { DotWebpieces, gitCheckout, MachineApi, MemorySampleDto } from '@webpieces/tooling-common';
 import { HOME_CONFIG_DIR } from './home-config';
 import { toError } from '@webpieces/tooling-common/to-error';
+import { BuildTicket } from './build-ticket';
 
 /**
  * `~/.webpieces/builds.log` — the MACHINE-WIDE, append-only ledger of every build this box has started.
@@ -134,35 +135,6 @@ export const MAX_ROW_BYTES = 512;
 const LOCK_RETRY_MS = 50;
 const LOCK_TIMEOUT_MS = 2000;
 
-/**
- * The handle a START row hands back, and the ONLY thing `finish()` accepts. Data-only (a class, per
- * CLAUDE.md), carrying exactly the fields the DONE row needs to pair itself with its START: the uuid,
- * the caller, the repo, and when it began (so `took=` is computed from one clock, not two).
- */
-export class BuildTicket {
-    id: string;
-    by: string;
-    repo: string;
-    startedMs: number;
-
-    /**
-     * How long this build waited in the machine-wide queue before its START, or null when it never queued
-     * (the queue is OFF, or `wp-build --force` skipped it). Non-null adds `waited=` to START and `total=`
-     * to DONE; null leaves both rows byte-for-byte what they were before the queue existed.
-     */
-    waitedMs: number | null = null;
-
-    /** Process-tree RSS peak in MB (#1482): max of the ~10s samples, null if never sampled. Adds `peakMb=` to DONE. */
-    peakMb: number | null = null;
-
-    constructor(id: string, by: string, repo: string, startedMs: number) {
-        this.id = id;
-        this.by = by;
-        this.repo = repo;
-        this.startedMs = startedMs;
-    }
-}
-
 /** Where a build landed when it joined the queue — what its QUEUED row records. Data-only. */
 export class QueuedPlacement {
     /** 1-based place among the WAITING builds; 0 when a slot was free and it starts at once. */
@@ -260,12 +232,15 @@ export class RunningBuild {
     branch: string;
     pid: number;
     startedMs: number;
+    /** The START row's `ticket=` (#1491); '' on a row written by a release older than it. */
+    ticket: string;
 
     // eslint-disable-next-line @typescript-eslint/max-params
     constructor(
         id: string, by: string, repo: string, tree: string,
-        cwd: string, branch: string, pid: number, startedMs: number,
+        cwd: string, branch: string, pid: number, startedMs: number, ticket: string,
     ) {
+        this.ticket = ticket;
         this.id = id;
         this.by = by;
         this.repo = repo;
@@ -341,8 +316,9 @@ export class BuildsLog {
      * able to call `finish()`; the alternative is a nullable return that every call site must branch on
      * for a logging failure that is, by policy, not an error.
      */
-    start(by: string, startDir: string, homeDir: string = this.machine.homeDir()): BuildTicket {
-        const ticket = this.reserve(by, startDir);
+    // eslint-disable-next-line @typescript-eslint/max-params
+    start(by: string, startDir: string, workTicket: string, homeDir: string = this.machine.homeDir()): BuildTicket {
+        const ticket = this.reserve(by, startDir, workTicket);
         this.append(this.startRow(ticket, startDir), homeDir);
         return ticket;
     }
@@ -352,8 +328,8 @@ export class BuildsLog {
      * before the QUEUED row so that QUEUED, START and DONE all carry the same one. `startAfterWait` writes
      * its START once the queue hands it a slot.
      */
-    reserve(by: string, startDir: string): BuildTicket {
-        return new BuildTicket(crypto.randomUUID(), by, this.dotDir.primaryRoot(startDir), Date.now());
+    reserve(by: string, startDir: string, workTicket: string): BuildTicket {
+        return new BuildTicket(crypto.randomUUID(), by, this.dotDir.primaryRoot(startDir), Date.now(), workTicket);
     }
 
     /** The QUEUED row: where the build joined the queue, who it is behind, and its detail file. */
@@ -564,6 +540,7 @@ export class BuildsLog {
             `tree=${this.dotDir.worktreeName(startDir) || 'primary'}`,
             `cwd=${this.clip(startDir)}`,
             `branch=${this.gitBranch(startDir)}`,
+            `ticket=${ticket.workTicket}`,
             `pid=${String(this.machine.pid())}`,
             `wp=${this.executingVersion()}`,
             // Only a build that came through the queue carries it — a null leaves the row as it always was.
@@ -583,6 +560,7 @@ export class BuildsLog {
             `repo=${this.clip(ticket.repo)}`,
             `tree=${this.dotDir.worktreeName(startDir) || 'primary'}`,
             `branch=${this.gitBranch(startDir)}`,
+            `ticket=${ticket.workTicket}`,
             `position=${String(placement.position)}`,
             `length=${String(placement.length)}`,
             `pid=${String(this.machine.pid())}`,
@@ -695,7 +673,7 @@ export class BuildsLog {
         return new RunningBuild(
             id, this.field(line, 'by'), this.field(line, 'repo'), this.field(line, 'tree'),
             this.field(line, 'cwd'), this.field(line, 'branch'), pid,
-            Number.isInteger(startedMs) ? startedMs : 0,
+            Number.isInteger(startedMs) ? startedMs : 0, this.field(line, 'ticket'),
         );
     }
 

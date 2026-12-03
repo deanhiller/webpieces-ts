@@ -104,6 +104,6 @@ export const ENDED_EXPERIMENTS: readonly EndedExperiment[] = [
     new EndedExperiment(
         'experimental.turnOffAllReviewers', AFTER_ISSUE_1494_RELEASE,
         'The reviewer kill switch is DELETED: reviewers can no longer be switched off machine-wide. For an ' +
-        'emergency, use a /hotfix/ branch and pnpm wp-upsert-hotfix-pr, which never spawns reviewers. ' +
+        'emergency, use a /hotfix/ branch and pnpm wp-upsert-hotfix-pr <tracker> <number>, which never spawns reviewers. ' +
         'Delete the key once no repo on this machine pins 0.4.1025 or older.'),
 ];

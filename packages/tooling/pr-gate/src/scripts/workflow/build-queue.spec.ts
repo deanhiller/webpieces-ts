@@ -17,6 +17,7 @@ import { BuildAffected, BuildGateOptions } from './build-affected';
 import { BUILD_STAGE, FINISH_STAGE, REVIEW_STAGE } from './build-gate-log';
 import { RepoConfigFixture } from './repo-config-testkit';
 import { BuildQueueCommand, BuildQueueOptions } from '../commands/build-queue-command';
+import { WorkTicket } from './work-ticket';
 
 /**
  * ══ THE MACHINE-WIDE BUILD QUEUE (#1474) ════════════════════════════════════════════════════════════
@@ -116,7 +117,8 @@ function gate(): BuildAffected {
 }
 
 function opts(place: QueuePlace, stage: string = REVIEW_STAGE): BuildGateOptions {
-    return new BuildGateOptions('🛠️  Build gate', 'pnpm wp-review-upsert-pr', 'Build failed.', stage, place);
+    return new BuildGateOptions('🛠️  Build gate', 'pnpm wp-review-upsert-pr', 'Build failed.', stage, place,
+        new WorkTicket('gh', '1491'));
 }
 
 /** Start a build through the gate in a fresh repo; it runs until the test calls `end()`. */
@@ -379,13 +381,13 @@ describe('what a waiting build shows people and agents', () => {
         const line = output.stdout.slice(before);
         expect(line).toContain('⏳ Build queue: position 1 of 1 waiting, 1 of 1 slots busy');
         expect(line).toContain('ahead:');
-        expect(line).toContain('branch=dean/a stage=build running — waited 0m 00s, building 0m 30s');
+        expect(line).toContain('branch=dean/a ticket=gh-1491 stage=build running — waited 0m 00s, building 0m 30s');
         expect(line).toContain('keep waiting on this same command');
         // .claude/rules/never-tell-an-ai-to-end-its-turn.md — over the string actually emitted.
         expect(/\bend(?:ing|s)? (?:your|the|its) turn\b/i.test(output.stdout)).toBe(false);
 
         // The same view, read-only, is what `wp-build-queue` prints.
-        expect(feature.container.get(BuildQueue).render(home())).toContain('branch=dean/b stage=build queued — waiting 0m 30s');
+        expect(feature.container.get(BuildQueue).render(home())).toContain('branch=dean/b ticket=gh-1491 stage=build queued — waiting 0m 30s');
 
         await a.end();
         await runPolls();
@@ -427,7 +429,7 @@ describe('pnpm wp-build-queue — read-only, from any session', () => {
         const text = await queueView();
         expect(text).toContain('build queue is OFF');
         expect(text).not.toContain('## Memory');
-        expect(text).toContain('branch=dean/a stage=review');
+        expect(text).toContain('branch=dean/a ticket=gh-1491 stage=review');
         await a.end();
         expect(fs.existsSync(dotWebpieces(BUILD_QUEUE_FILE))).toBe(false);
         expect(fs.existsSync(dotWebpieces(BUILD_QUEUE_STATUS_FILE))).toBe(false);

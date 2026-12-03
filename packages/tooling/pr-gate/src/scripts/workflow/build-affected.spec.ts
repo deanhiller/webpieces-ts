@@ -12,6 +12,7 @@ import { BuildGateLog, REVIEW_STAGE } from './build-gate-log';
 import { GateLogFile } from './gate-log-file';
 import { StageOutputLog } from './stage-output-log';
 import { RepoConfigFixture } from './repo-config-testkit';
+import { WorkTicket } from './work-ticket';
 
 const dirs: string[] = [];
 let written = '';
@@ -71,8 +72,8 @@ class TempHomeBuildsLog extends BuildsLog {
         super(new DotWebpieces(), new MachineClient());
     }
 
-    override start(by: string, startDir: string): BuildTicket {
-        return super.start(by, startDir, this.home);
+    override start(by: string, startDir: string, workTicket: string): BuildTicket {
+        return super.start(by, startDir, workTicket, this.home);
     }
 
     override finish(ticket: BuildTicket, termination: BuildTermination): void {
@@ -97,7 +98,8 @@ function gate(): BuildAffected {
 }
 
 function opts(): BuildGateOptions {
-    return new BuildGateOptions('🛠️  Build gate', 'pnpm wp-review-upsert-pr', 'Build failed — nothing was briefed.', REVIEW_STAGE, QUEUE_PLACE_FIFO);
+    return new BuildGateOptions('🛠️  Build gate', 'pnpm wp-review-upsert-pr', 'Build failed — nothing was briefed.', REVIEW_STAGE, QUEUE_PLACE_FIFO,
+        new WorkTicket('gh', '1491'));
 }
 
 /** Swallow the gate's own stdout so the suite output stays readable, and keep what it wrote. */

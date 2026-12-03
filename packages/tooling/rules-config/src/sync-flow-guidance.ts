@@ -6,18 +6,22 @@
 // which flow it is in. Every guard/bin message now renders from HERE, so the two flows can only ever
 // be described one way.
 
+// Every `wp-*` command that BUILDS requires the ticket it builds for (#1491) — two positional args, or
+// `none` alone. Where the printer does not know the ticket, a printed command carries this placeholder.
+export const TICKET_ARGS = '<tracker> <number>';
+
 // The four gated bins, as the AI must type them. Two flows, two halves each.
 export const WP_START_UPDATE = 'pnpm wp-start-update';
 export const WP_FINISH_UPDATE = 'pnpm wp-finish-update';
 export const WP_START_UPSERT_PR = 'pnpm wp-start-upsert-pr';
-export const WP_FINISH_UPSERT_PR = 'pnpm wp-finish-upsert-pr';
+export const WP_FINISH_UPSERT_PR = `pnpm wp-finish-upsert-pr ${TICKET_ARGS}`;
 
 // The dev-deploy trio (#1403), staged like the upsert-pr flow. NOT a way to land anything — it publishes a
 // DISPOSABLE copy of the branch so a shared dev environment can build it, and never opens a PR. Stage ①
 // brings the branch up to date with main (the same 3-point merge as the other two flows); ② checks the
 // branch against origin/dev on a throwaway merge and builds it; ③ publishes the copy ② verified.
 export const WP_START_PUSH_DEV = 'pnpm wp-start-push-dev';
-export const WP_BUILD_PUSH_DEV = 'pnpm wp-build-push-dev';
+export const WP_BUILD_PUSH_DEV = `pnpm wp-build-push-dev ${TICKET_ARGS}`;
 export const WP_FINISH_PUSH_DEV = 'pnpm wp-finish-push-dev';
 
 /**

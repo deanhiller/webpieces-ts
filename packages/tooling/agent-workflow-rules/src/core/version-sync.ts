@@ -427,7 +427,7 @@ export class VersionSyncGuard {
             `     1. Release \`${branch}\` from this worktree (git refuses to check out a branch another`,
             `        worktree holds), then in the main tree: \`git switch ${branch} && pnpm install\` —`,
             `        that install puts the branch's OWN pinned release in charge of it.`,
-            `     2. Make the fix there and publish it with \`pnpm wp-upsert-hotfix-pr\`.`,
+            `     2. Make the fix there and publish it with \`pnpm wp-upsert-hotfix-pr <tracker> <number>\`.`,
         ];
     }
 
@@ -443,7 +443,7 @@ export class VersionSyncGuard {
             `     > ${this.show(quartet.worktree.pinned).trim()} — production's release — while the main tree ${tree.mainRoot} runs ${this.show(quartet.main.installed).trim()}.`,
             `     > A hotfix cannot run in a linked worktree, and its pin must not be raised. Please do this`,
             `     > hotfix in the MAIN tree: check \`${branch}\` out there, \`pnpm install\`, make the fix, and`,
-            `     > publish it with \`pnpm wp-upsert-hotfix-pr\`. Do NOT redo it in another worktree.`,
+            `     > publish it with \`pnpm wp-upsert-hotfix-pr <tracker> <number>\`. Do NOT redo it in another worktree.`,
             `   Do NOT retry this call — RETRYING IS THE BUG. It re-fires this identical deny and buries the`,
             `   ask above; one subagent did it 13 times, 25 across that whole session.`,
             ...(aiType === 'codex' ? this.waitLines(aiType)

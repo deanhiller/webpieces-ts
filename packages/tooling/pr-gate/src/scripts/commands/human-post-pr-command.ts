@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as readline from 'readline';
 import { BranchIdentity, MainSyncStatus, MainSyncStatusService } from '@webpieces/repo-workflow-core';
-import { CliExitError, GateTokenService, PrSummary, RepoRootFinder, ReviewJsonService, loadAndValidate } from '@webpieces/rules-config';
+import { CliExitError, GateTokenService, PrSummary, RepoRootFinder, ReviewJsonService, TICKET_ARGS, loadAndValidate } from '@webpieces/rules-config';
 import { NativeProcessApi } from '@webpieces/tooling-common';
 import { bindingScopeValues, injectable } from 'inversify';
 import { AiBranchName } from '../workflow/git-readAiBranchName';
@@ -12,9 +12,10 @@ import { GitExec } from '../workflow/git-exec';
 import { MergeState } from '../workflow/merge-state';
 import { SquashSettingsEnforcer } from '../workflow/squash-settings-enforcer';
 import { BuildCommand, BuildOptions } from './build-command';
+import { WorkTicket } from '../workflow/work-ticket';
 import { IssueReferences } from '../../dashboard/issue-references';
 
-const RETRY_COMMAND = 'pnpm wp-human-post-pr';
+const RETRY_COMMAND = `pnpm wp-human-post-pr ${TICKET_ARGS}`;
 
 /** The PR identity returned by GitHub after posting. Data-only, per CLAUDE.md. */
 export class HumanPostedPr {
@@ -52,7 +53,7 @@ export class HumanPostPrCommand {
         private readonly processes: NativeProcessApi,
     ) {}
 
-    async run(): Promise<void> {
+    async run(ticket: WorkTicket): Promise<void> {
         const answer = (await this.question('Are you human or AI (human/AI)?\n'))
             .trim()
             .toLowerCase();
@@ -98,7 +99,7 @@ export class HumanPostPrCommand {
 
         const status = await this.mainSyncStatus.computeMainSyncStatus(repoRoot);
         this.assertCurrentMain(status);
-        const buildRan = await this.askToBuild();
+        const buildRan = await this.askToBuild(ticket);
         if (buildRan) await this.gitExec.assertCleanTree(repoRoot);
 
         await this.post(repoRoot, baseBranch, summaryPath, summary, buildRan);
@@ -161,7 +162,7 @@ export class HumanPostPrCommand {
         );
     }
 
-    private async askToBuild(): Promise<boolean> {
+    private async askToBuild(ticket: WorkTicket): Promise<boolean> {
         const answer = (
             await this.question('Run ' + 'wp-build here (If no, CI will run it in the cloud) Y/N?\n')
         )
@@ -171,7 +172,7 @@ export class HumanPostPrCommand {
         if (answer !== 'y' && answer !== 'yes') {
             throw new CliExitError(1, 'Please answer Y or N. No PR was pushed or edited.');
         }
-        await this.buildCommand.runStreaming(new BuildOptions(false));
+        await this.buildCommand.runStreaming(new BuildOptions(false, ticket));
         return true;
     }
 
@@ -203,7 +204,7 @@ export class HumanPostPrCommand {
         process.stdout.write(
             '\nCopy/paste the following instruction into AI:\n\n' +
                 `Write ONLY ${summaryPath}.\n` +
-                'Do not run pnpm wp-review-upsert-pr, pnpm wp-finish-upsert-pr, push, or create/update a PR.\n' +
+                `Do not run pnpm wp-review-upsert-pr ${TICKET_ARGS}, pnpm wp-finish-upsert-pr ${TICKET_ARGS}, push, or create/update a PR.\n` +
                 `Summarize exactly: git diff ${forkPoint} HEAD\n` +
                 `Changed files: git diff --name-only ${forkPoint} HEAD\n\n` +
                 this.reviewJsonService.summaryJsonSchemaHint(summaryPath) +
@@ -220,7 +221,7 @@ export class HumanPostPrCommand {
         if (answer !== 'y' && answer !== 'yes') {
             throw new CliExitError(
                 1,
-                'No PR was pushed or edited. Rerun pnpm wp-human-post-pr when summary.json is ready.',
+                `No PR was pushed or edited. Rerun ${RETRY_COMMAND} when summary.json is ready.`,
             );
         }
     }
@@ -241,11 +242,11 @@ export class HumanPostPrCommand {
         const update =
             status.openPr === ''
                 ? '  pnpm wp-start-update\n  # if conflicts are reported, resolve them, then:\n  pnpm wp-finish-update'
-                : '  pnpm wp-start-upsert-pr\n  pnpm wp-review-upsert-pr\n  pnpm wp-finish-upsert-pr';
+                : `  pnpm wp-start-upsert-pr\n  pnpm wp-review-upsert-pr ${TICKET_ARGS}\n  pnpm wp-finish-upsert-pr ${TICKET_ARGS}`;
         throw new CliExitError(
             1,
             'Your branch is behind origin/main.\n\n' +
-                'Ask AI to run the Webpieces update process, then rerun pnpm wp-human-post-pr.\n' +
+                `Ask AI to run the Webpieces update process, then rerun ${RETRY_COMMAND}.\n` +
                 'This is usually very quick unless you have conflicts.\n\n' +
                 update +
                 '\n\n' +

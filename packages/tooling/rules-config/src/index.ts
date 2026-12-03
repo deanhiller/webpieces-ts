@@ -6,7 +6,7 @@ export { RuleFailError, renderRuleFailForAi, renderRuleFailForHuman } from './ru
 export { Option, formatFixOptions } from './fix-option';
 export { TurnOffRuleCure, LAST_RESORT_TURN_OFF_SECONDS } from './turn-off-rule-cure';
 export { CliExitError } from './cli-exit-error';
-export { CliUsage, CliFlag, CliArgSet, CliArgsCheck, CliArgs } from './cli-args';
+export { CliUsage, CliFlag, CliPositional, CliArgSet, CliArgsCheck, CliArgs } from './cli-args';
 export { runMain } from './run-main';
 
 export { loadAndValidate, assertPolicyTracked, LoadedConfig, ConfigLoader } from './load-config';
@@ -151,7 +151,6 @@ export {
 // `.webpieces/` and would be blind to the sibling it is contending with. See builds-log.ts.
 export {
     BuildsLog,
-    BuildTicket,
     BuildTermination,
     RunningBuild,
     QueuedPlacement,
@@ -187,6 +186,7 @@ export {
     RELEASE_LIVE,
     RELEASE_NOT_WRITTEN,
 } from './builds-log';
+export { BuildTicket } from './build-ticket';
 export type { TerminationReason } from './builds-log';
 export type { ReleaseKind } from './builds-log';
 // The machine-wide build QUEUE (#1474), beside the ledger it reads and for the same machine-scoped
@@ -284,6 +284,7 @@ export {
     WP_START_PUSH_DEV,
     WP_BUILD_PUSH_DEV,
     WP_FINISH_PUSH_DEV,
+    TICKET_ARGS,
 } from './sync-flow-guidance';
 
 // Mode unions + their value arrays — the single source of truth shared with code-rules.

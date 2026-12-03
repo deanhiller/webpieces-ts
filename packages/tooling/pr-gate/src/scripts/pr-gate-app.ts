@@ -13,6 +13,7 @@ import { CheckPrCommand } from './commands/check-pr-command';
 import { ReviewUpsertPrCommand } from './commands/review-upsert-pr-command';
 import { ReapWorktreeCommand } from './commands/reap-worktree-command';
 import { BuildCommand, BuildOptions } from './commands/build-command';
+import { WorkTicket } from './workflow/work-ticket';
 import { AwaitReviewsCommand } from './commands/await-reviews-command';
 import { BuildQueueCommand, BuildQueueOptions } from './commands/build-queue-command';
 import {
@@ -100,7 +101,7 @@ export class PrGateApp {
      * `pnpm install`, run the dev build, record the copy. NOT blocked during a resolve: re-running it is
      * how a resolve continues, and `--abort` is how it ends.
      */
-    buildPushDev(opts: BuildPushDevOptions = new BuildPushDevOptions()): Promise<void> {
+    buildPushDev(opts: BuildPushDevOptions): Promise<void> {
         return this.buildPushDevCommand.run(opts);
     }
 
@@ -190,24 +191,24 @@ export class PrGateApp {
     }
 
     /** `wp-finish-upsert-pr`: finalize merge, authoritative build gate, dashboard, create/update PR. */
-    finishUpsertPr(): Promise<void> {
+    finishUpsertPr(ticket: WorkTicket): Promise<void> {
         this.assertNoResolveInProgress('wp-finish-upsert-pr');
-        return this.finishUpsertPrCommand.run();
+        return this.finishUpsertPrCommand.run(ticket);
     }
 
     /** `wp-human-post-pr`: human-attested post with optional local build and no automated review. */
-    humanPostPr(): Promise<void> {
+    humanPostPr(ticket: WorkTicket): Promise<void> {
         this.assertNoResolveInProgress('wp-human-post-pr');
-        return this.humanPostPrCommand.run();
+        return this.humanPostPrCommand.run(ticket);
     }
 
     /**
      * `wp-upsert-hotfix-pr`: the one command for a `/hotfix/` branch — `hotfix-ci` gate, no merge from
      * main, one fast-forward push, upsert the bannered PR, never auto-merge (issue #1057).
      */
-    upsertHotfixPr(): Promise<void> {
+    upsertHotfixPr(ticket: WorkTicket): Promise<void> {
         this.assertNoResolveInProgress('wp-upsert-hotfix-pr');
-        return this.upsertHotfixPrCommand.run();
+        return this.upsertHotfixPrCommand.run(ticket);
     }
 
     /**
@@ -244,9 +245,9 @@ export class PrGateApp {
      * branch's diff, and brief the reviewer subagents. Unlike the report-only command it replaces, this CAN
      * fail — before any reviewer is spawned, so a broken branch costs no reviewer tokens.
      */
-    reviewUpsertPr(): Promise<void> {
+    reviewUpsertPr(ticket: WorkTicket): Promise<void> {
         this.assertNoResolveInProgress('wp-review-upsert-pr');
-        return this.reviewUpsertPrCommand.run();
+        return this.reviewUpsertPrCommand.run(ticket);
     }
 
     /** `wp-check-pr`: READ-ONLY CI check — verify the PR body carries a valid HMAC gate token for its head sha. */

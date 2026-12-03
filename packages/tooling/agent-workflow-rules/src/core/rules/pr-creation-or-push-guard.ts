@@ -28,7 +28,7 @@ function fixHintFor(upsertPrCommand: string): FixHint {
             'LANDING ON MAIN (a PR, prod-quality, reviewed):\n' +
             `  ${upsertPrCommand}\n` +
             '  It updates the branch from main (3-point merge) and runs the real build (nx affected), then\n' +
-            '  instructs you to write summary.json and run `pnpm wp-finish-upsert-pr`, which assembles the\n' +
+            '  instructs you to write summary.json and run `pnpm wp-finish-upsert-pr <tracker> <number>`, which assembles the\n' +
             '  dashboard and creates/updates the PR — and pushes for you. A failing build = no push, no PR.\n\n' +
             'JUST WANT IT ON THE SHARED DEV SERVER (no PR, not landing on main):\n' +
             `  ${WP_START_PUSH_DEV}  →  ${WP_BUILD_PUSH_DEV}  →  ${WP_FINISH_PUSH_DEV}\n` +
@@ -37,12 +37,12 @@ function fixHintFor(upsertPrCommand: string): FixHint {
             "  feature branch never acquires another developer's commits, which is the whole reason the copy\n" +
             '  exists. Do NOT open a PR to main just to test something in dev.\n\n' +
             'ON A /hotfix/ BRANCH (cut from the production sha, so it must NOT take main):\n' +
-            '  pnpm wp-upsert-hotfix-pr\n' +
+            '  pnpm wp-upsert-hotfix-pr <tracker> <number>\n' +
             '  One command: hotfix-ci (build + test), no merge from main, one fast-forward push, then it\n' +
             '  creates or updates the bannered PR to main and never auto-merges it.\n\n' +
             'All of them push internally as child processes this hook never sees, so the gated commands are\n' +
             'unaffected by this guard. There is nothing to paste or attest to; the commands do the work.\n' +
-            'A HUMAN who has personally inspected the work may run `pnpm wp-human-post-pr` themselves.\n' +
+            'A HUMAN who has personally inspected the work may run `pnpm wp-human-post-pr <tracker> <number>` themselves.\n' +
             'That is an interactive human attestation and visibly skips automated build/review. AI must\n' +
             "never run it for the human or answer `human` on the human's behalf.\n" +
             'Full branch → update → PR flow: READ the instruct-ai git-workflow doc at the absolute path on the violation line above.\n' +
@@ -154,7 +154,7 @@ export class PrCreationOrPushGuardRule extends BashRuleBase<PrLifecycleGuardConf
             new V(
                 1,
                 truncate(ctx.command),
-                `Manual push / direct PR is blocked — AI uses the gated flow (${this.upsertPrCommand}). A human may personally run pnpm wp-human-post-pr; AI never answers its attestation. Full flow: READ ${docPath}.`,
+                `Manual push / direct PR is blocked — AI uses the gated flow (${this.upsertPrCommand}). A human may personally run pnpm wp-human-post-pr <tracker> <number>; AI never answers its attestation. Full flow: READ ${docPath}.`,
             ),
         ];
     }

@@ -77,17 +77,64 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('PrGateCliApp — published command boundary', () => {
     const noArgCommands = [
-        ['wp-finish-upsert-pr', 'finishUpsertPr'],
-        ['wp-human-post-pr', 'humanPostPr'],
-        ['wp-upsert-hotfix-pr', 'upsertHotfixPr'],
         ['wp-start-upsert-pr', 'startUpsertPr'],
         ['wp-start-update', 'startUpdate'],
         ['wp-finish-update', 'finishUpdate'],
         ['wp-sync-main', 'syncMain'],
         ['wp-check-pr', 'checkPr'],
-        ['wp-review-upsert-pr', 'reviewUpsertPr'],
         ['wp-await-reviews', 'awaitReviews'],
     ] as const;
+
+    // Every command that BUILDS takes the ticket it builds for (#1491).
+    const ticketCommands = [
+        ['wp-finish-upsert-pr', 'finishUpsertPr'],
+        ['wp-human-post-pr', 'humanPostPr'],
+        ['wp-upsert-hotfix-pr', 'upsertHotfixPr'],
+        ['wp-review-upsert-pr', 'reviewUpsertPr'],
+    ] as const;
+
+    it.each(ticketCommands)(
+        'routes %s <tracker> <number> to PrGateApp.%s with the sanitized ticket',
+        async (binName: string, method: keyof PrGateApp): Promise<void> => {
+            const call = vi.spyOn(PrGateApp.prototype, method).mockResolvedValue(undefined);
+            const result = await driver.run(binName, ['GH', '1491']);
+            expect(result.exit.code).toBeNull();
+            expect(call.mock.calls[0][0]).toMatchObject({ tracker: 'gh', id: '1491', label: 'gh-1491' });
+        },
+    );
+
+    it.each([...ticketCommands, ['wp-build', 'build'], ['wp-build-push-dev', 'buildPushDev']] as const)(
+        '%s with no ticket refuses BEFORE anything runs, naming the exact lines to type',
+        async (binName: string, method: keyof PrGateApp): Promise<void> => {
+            const call = vi.spyOn(PrGateApp.prototype, method).mockResolvedValue(undefined);
+            const result = await driver.run(binName);
+            expect(call).not.toHaveBeenCalled();
+            expect(result.exit.code).toBe(1);
+            expect(result.stderr.bytes).toContain(`pnpm ${binName} gh 1491`);
+            expect(result.stderr.bytes).toContain(`pnpm ${binName} linear ONE-5705`);
+            expect(result.stderr.bytes).toContain(`pnpm ${binName} none`);
+            expect(result.stderr.bytes).toContain('Fix Option 1');
+        },
+    );
+
+    it('accepts any tracker token, and `none` alone; refuses a lone tracker, `none` with a number, and a third arg',
+        async (): Promise<void> => {
+            const call = vi.spyOn(PrGateApp.prototype, 'reviewUpsertPr').mockResolvedValue(undefined);
+            expect((await driver.run('wp-review-upsert-pr', ['sentry', 'LANG-6D'])).exit.code).toBeNull();
+            expect(call.mock.calls[0][0]).toMatchObject({ label: 'sentry-lang-6d', args: 'sentry lang-6d' });
+            expect((await driver.run('wp-review-upsert-pr', ['none'])).exit.code).toBeNull();
+            expect(call.mock.calls[1][0]).toMatchObject({ tracker: 'none', label: 'none' });
+            expect((await driver.run('wp-review-upsert-pr', ['gh'])).exit.code).toBe(1);
+            expect((await driver.run('wp-review-upsert-pr', ['none', '12'])).exit.code).toBe(1);
+            expect((await driver.run('wp-review-upsert-pr', ['gh', '1', 'extra'])).exit.code).toBe(2);
+            expect(call).toHaveBeenCalledTimes(2);
+        });
+
+    it('shows the ticket arguments in --help', async (): Promise<void> => {
+        const result = await driver.run('wp-review-upsert-pr', ['--help']);
+        expect(result.stdout.bytes).toContain('Usage:  pnpm wp-review-upsert-pr <tracker> <number>');
+        expect(result.exit.code).toBe(0);
+    });
 
     it.each(noArgCommands)(
         'routes %s through the real container to PrGateApp.%s',
@@ -117,8 +164,9 @@ describe('PrGateCliApp — published command boundary', () => {
 
     it('parses wp-build --force', async (): Promise<void> => {
         const call = vi.spyOn(PrGateApp.prototype, 'build').mockResolvedValue(undefined);
-        await driver.run('wp-build', ['--force']);
+        await driver.run('wp-build', ['linear', 'ONE-5705', '--force']);
         expect(call.mock.calls[0][0].force).toBe(true);
+        expect(call.mock.calls[0][0].ticket.label).toBe('linear-one-5705');
     });
 
     it('drives wp-build through the real application and replaces only the build-process boundary', async (): Promise<void> => {
@@ -127,12 +175,12 @@ describe('PrGateCliApp — published command boundary', () => {
             .spyOn(BuildAffected.prototype, 'runBuildGate')
             .mockResolvedValue(undefined);
 
-        const result = await driver.run('wp-build', ['--force']);
+        const result = await driver.run('wp-build', ['gh', '1491', '--force']);
 
         expect(build).toHaveBeenCalledOnce();
         expect(build.mock.calls[0][0]).toBe('/fixture/repo');
         expect(build.mock.calls[0][1]).toMatchObject({
-            rerunCommand: 'pnpm wp-build',
+            rerunCommand: 'pnpm wp-build gh 1491',
             stage: 'build',
         });
         expect(result.exit.code).toBeNull();
@@ -165,8 +213,9 @@ describe('PrGateCliApp — published command boundary', () => {
 
     it('parses wp-build-push-dev --abort', async (): Promise<void> => {
         const call = vi.spyOn(PrGateApp.prototype, 'buildPushDev').mockResolvedValue(undefined);
-        await driver.run('wp-build-push-dev', ['--abort']);
+        await driver.run('wp-build-push-dev', ['--abort', 'gh', '1491']);
         expect(call.mock.calls[0][0]?.abort).toBe(true);
+        expect(call.mock.calls[0][0]?.ticket.label).toBe('gh-1491');
     });
 
     it('rejects the flags the old single-command publish had, rather than ignoring them', async (): Promise<void> => {

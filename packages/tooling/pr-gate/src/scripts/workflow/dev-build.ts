@@ -4,6 +4,7 @@ import { injectable, bindingScopeValues } from 'inversify';
 import { BuildAffected, BuildGateOptions } from './build-affected';
 import { DEV_BUILD_STAGE } from './build-gate-log';
 import { DevDeployRefs } from './dev-deploy-refs';
+import { WorkTicket } from './work-ticket';
 
 const SEP = '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n';
 
@@ -52,9 +53,9 @@ export class DevBuild {
     /**
      * Run the dev build on the CURRENT checkout. Throws CliExitError on a red build, with the `FullLog :`
      * pointer, exactly like `wp-build`. `rerunCommand` is what the failure text tells the reader to run
-     * after fixing it.
+     * after fixing it; `ticket` names the build's processes and ledger rows (#1491).
      */
-    run(repoRoot: string, rerunCommand: string): Promise<void> {
+    run(repoRoot: string, rerunCommand: string, ticket: WorkTicket): Promise<void> {
         const command = this.command(repoRoot);
         return this.buildAffected.runBuildGateWith(repoRoot, command, new BuildGateOptions(
             '🛠️  dev build (commands.push-dev.buildCommand)',
@@ -62,6 +63,7 @@ export class DevBuild {
             'Dev build failed — nothing was published.',
             DEV_BUILD_STAGE,
             QUEUE_PLACE_FIFO,
+            ticket,
         ));
     }
 }

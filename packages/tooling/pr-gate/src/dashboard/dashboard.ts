@@ -339,7 +339,7 @@ export class Dashboard {
         const body = this.gitLogSafe(lines.join('\n'));
         // Judged on the FINAL bytes, which are the squash-commit body: a closing reference no
         // closesIssue:true entry backs refuses here, before anything is published.
-        issues.assertNoStrayClosingReferences(body, input.review.addressesIssues, input.hotfix ? 'pnpm wp-upsert-hotfix-pr' : 'pnpm wp-finish-upsert-pr');
+        issues.assertNoStrayClosingReferences(body, input.review.addressesIssues, input.hotfix ? 'pnpm wp-upsert-hotfix-pr <tracker> <number>' : 'pnpm wp-finish-upsert-pr <tracker> <number>');
         return body;
     }
 

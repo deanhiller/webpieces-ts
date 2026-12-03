@@ -6,6 +6,7 @@ import { MockMachineApi } from '@webpieces/tooling-testkit';
 import { BuildCommand, BuildOptions, TOO_MANY_CONCURRENT_BUILDS } from './build-command';
 import { BuildAffected, BuildGateOptions } from '../workflow/build-affected';
 import { BUILD_STAGE, REVIEW_STAGE, FINISH_STAGE } from '../workflow/build-gate-log';
+import { WorkTicket } from '../workflow/work-ticket';
 
 /** The command under test plus the doubles it was built from. Data-only, per the codebase convention. */
 class Harness {
@@ -40,6 +41,7 @@ function liveBuilds(count: number): RunningBuild[] {
                 'dean/x',
                 999_000 + i,
                 Date.now() - 30_000,
+                'gh-1491',
             ),
     );
 }
@@ -78,7 +80,7 @@ function harness(alreadyRunning = 0, buildQueue = false): Harness {
  * there is no bare `new BuildOptions()` to drift against it.
  */
 function unforced(): BuildOptions {
-    return new BuildOptions(false);
+    return new BuildOptions(false, new WorkTicket('gh', '1491'));
 }
 
 /** The refusal, caught and typed. Fails loudly if the build was allowed to start. */
@@ -118,10 +120,11 @@ describe('wp-build runs the project build through the ONE shared gate', () => {
         expect(h.calls[0].stage).toBe(BUILD_STAGE);
     });
 
-    it('tells the agent to re-run `pnpm wp-build`, the same verb it just ran', async () => {
+    it('tells the agent to re-run `pnpm wp-build` with the same ticket it just ran', async () => {
         const h = harness();
         await h.command.run(unforced());
-        expect(h.calls[0].rerunCommand).toBe('pnpm wp-build');
+        expect(h.calls[0].rerunCommand).toBe('pnpm wp-build gh 1491');
+        expect(h.calls[0].ticket.label).toBe('gh-1491');
     });
 
     /**
@@ -182,7 +185,7 @@ describe('wp-build refuses to pile onto a machine that is already at its build l
         const last = error.fixOptions[error.fixOptions.length - 1].text;
         expect(last).toContain('really stuck');
         expect(last).toContain('really really need wp-build');
-        expect(last).toContain('pnpm wp-build --force');
+        expect(last).toContain('pnpm wp-build gh 1491 --force');
         // The cures live in fixOptions, never pre-numbered into the message itself.
         expect(error.aiMessage).not.toContain('Fix Option');
     });
@@ -201,7 +204,7 @@ describe('wp-build refuses to pile onto a machine that is already at its build l
      */
     it('--force builds anyway, with the identical gate options apart from skipping the queue', async () => {
         const forced = harness(DEFAULT_MAX_CONCURRENT_BUILDS * 3);
-        await forced.command.run(new BuildOptions(true));
+        await forced.command.run(new BuildOptions(true, new WorkTicket('gh', '1491')));
         const normal = harness();
         await normal.command.run(unforced());
         expect(forced.calls.length).toBe(1);
@@ -225,7 +228,7 @@ describe('wp-build with the machine-wide build queue ON waits instead of refusin
 
     it('--force skips the queue', async () => {
         const h = harness(DEFAULT_MAX_CONCURRENT_BUILDS * 3, true);
-        await h.command.run(new BuildOptions(true));
+        await h.command.run(new BuildOptions(true, new WorkTicket('gh', '1491')));
         expect(h.calls[0].queuePlace).toBe(QUEUE_PLACE_SKIP);
     });
 });

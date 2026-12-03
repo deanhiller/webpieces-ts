@@ -99,7 +99,7 @@ export class FeatureBranchGuardRule extends FileRuleBase<BranchStateGuardConfig>
         'You must be on a clean, up-to-date feature branch to edit code. Pick one:',
         [
             new Option('On main → create a feature branch. Already merged → branch off fresh main.', true),
-            new Option('main moved/conflicts, or the branch is too far behind main, NO PR yet → `pnpm wp-start-update` (merge), `/wp-merge` (resolve), `pnpm wp-finish-update`. An OPEN PR? then you MUST use `pnpm wp-start-upsert-pr` → `/wp-merge` → `pnpm wp-finish-upsert-pr` (the merge rewrites the branch, so the PR must be re-pointed in the same run). Never mix a start from one pair with a finish from the other.'),
+            new Option('main moved/conflicts, or the branch is too far behind main, NO PR yet → `pnpm wp-start-update` (merge), `/wp-merge` (resolve), `pnpm wp-finish-update`. An OPEN PR? then you MUST use `pnpm wp-start-upsert-pr` → `/wp-merge` → `pnpm wp-finish-upsert-pr <tracker> <number>` (the merge rewrites the branch, so the PR must be re-pointed in the same run). Never mix a start from one pair with a finish from the other.'),
             new Option('Disable in webpieces.config.json under hookGuards → branch-state-guard (mode OFF) if intentional — that one key governs the Write, Read and Bash halves of this policy together.'),
         ],
     );

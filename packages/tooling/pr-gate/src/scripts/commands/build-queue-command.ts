@@ -64,7 +64,7 @@ export class BuildQueueCommand {
         }
         write(
             'The machine-wide build queue is OFF on this machine: `experimental.maxConcurrentBuilds` is not ' +
-                'set in ~/.webpieces/config.json, so builds start at once and only `pnpm wp-build` checks the ' +
+                'set in ~/.webpieces/config.json, so builds start at once and only `pnpm wp-build <tracker> <number>` checks the ' +
                 `limit (${String(config.maxConcurrentBuilds)}). Setting the key turns the queue on.\n\n` +
                 'Live builds (from ~/.webpieces/builds.log):\n',
         );
@@ -89,7 +89,7 @@ export class BuildQueueCommand {
     }
 
     private describe(build: RunningBuild, now: number): string {
-        return `${build.repo} [tree=${build.tree || 'primary'}] branch=${build.branch || '?'} stage=${build.by} ` +
+        return `${build.repo} [tree=${build.tree || 'primary'}] branch=${build.branch || '?'} ticket=${build.ticket || '?'} stage=${build.by} ` +
             `pid=${String(build.pid)} building ${this.view.duration(now - build.startedMs)} id=${build.id}`;
     }
 

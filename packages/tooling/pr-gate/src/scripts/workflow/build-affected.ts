@@ -9,6 +9,7 @@ import { injectable, bindingScopeValues } from 'inversify';
 import { BuildGateLog } from './build-gate-log';
 import { BuildProcessName } from './build-process-name';
 import { StageOutputLog } from './stage-output-log';
+import { WorkTicket } from './work-ticket';
 
 // Single source of truth for RUNNING the build gate. `wp-start-upsert-pr` runs NO build; stage ②
 // (`wp-review-upsert-pr`) runs it authoritatively before any reviewer is spawned, and stage ③
@@ -34,9 +35,16 @@ export class BuildGateOptions {
     // Required, with no default, for the same reason as `stage`: a hotfix that silently queued FIFO is
     // exactly the miss a default would hide. Inert while the queue is off (HomeConfig.buildQueue).
     queuePlace: QueuePlace;
+    // The ticket this build is for (#1491): it names the build's processes `wp-<tracker>-<number>` and is
+    // recorded as `ticket=` on its ledger rows. Required, with no default — the caller's own args.
+    ticket: WorkTicket;
 
     // eslint-disable-next-line @typescript-eslint/max-params
-    constructor(label: string, rerunCommand: string, failureHeadline: string, stage: string, queuePlace: QueuePlace) {
+    constructor(
+        label: string, rerunCommand: string, failureHeadline: string, stage: string, queuePlace: QueuePlace,
+        ticket: WorkTicket,
+    ) {
+        this.ticket = ticket;
         this.label = label;
         this.rerunCommand = rerunCommand;
         this.failureHeadline = failureHeadline;
@@ -127,8 +135,8 @@ export class BuildAffected {
         const config = this.homeConfig.load(this.machine.homeDir());
         const queued = config.buildQueue && opts.queuePlace !== QUEUE_PLACE_SKIP;
         const ticket: BuildTicket = queued
-            ? this.buildsLog.reserve(opts.stage, repoRoot)
-            : this.buildsLog.start(opts.stage, repoRoot);
+            ? this.buildsLog.reserve(opts.stage, repoRoot, opts.ticket.label)
+            : this.buildsLog.start(opts.stage, repoRoot, opts.ticket.label);
         let preamble = '';
         // Stays this only when something threw BEFORE the build command ran (the queue, the spawn), so the
         // DONE row then says `reason=not-started` rather than blaming a build that never existed.
@@ -147,9 +155,10 @@ export class BuildAffected {
                 this.buildsLog.startAfterWait(ticket, repoRoot, slot.waitedMs);
                 preamble = slot.summary;
             }
-            // Named `wp-<repo>` in Activity Monitor (#1483) — or, when the link cannot be made, plain node and
-            // one line saying so. Resolved AFTER the queue wait, so a node upgrade mid-wait is still linked.
-            const environment = this.processName.environmentFor(repoRoot, process.env);
+            // Named `wp-<tracker>-<number>` in Activity Monitor (#1491; `wp-<repo>` for `none`) — or, when the
+            // link cannot be made, plain node and one line saying so. Resolved AFTER the queue wait, so a node
+            // upgrade mid-wait is still linked.
+            const environment = this.processName.environmentFor(repoRoot, opts.ticket, process.env);
             if (environment.notice !== '') this.stageConsole.say(`${environment.notice}\n`);
             termination = stream
                 ? await this.buildLog.runStreaming(repoRoot, buildCommand, logPath, preamble, environment.env)

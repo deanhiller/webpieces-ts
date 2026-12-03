@@ -13,6 +13,7 @@ import { MergeState } from '../workflow/merge-state';
 import { SquashSettingsEnforcer } from '../workflow/squash-settings-enforcer';
 import { HumanPostedPr, HumanPostPrCommand } from './human-post-pr-command';
 import { BuildCommand } from './build-command';
+import { WorkTicket } from '../workflow/work-ticket';
 
 function asType<T>(value: object): T {
     return value as T;
@@ -169,7 +170,7 @@ describe('wp-human-post-pr attestation and preconditions', () => {
         it(`fails closed for ${JSON.stringify(answer)} before git/GitHub mutations`, async () => {
             const f = fixture();
             const command = new TestCommand([answer], f.deps());
-            await expect(command.run()).rejects.toBeInstanceOf(CliExitError);
+            await expect(command.run(new WorkTicket('gh', '1491'))).rejects.toBeInstanceOf(CliExitError);
             expect(command.fetches).toBe(0);
             expect(f.cleanCalls).toBe(0);
             expect(f.publishCalls).toBe(0);
@@ -185,7 +186,7 @@ describe('wp-human-post-pr attestation and preconditions', () => {
             },
         });
         const command = new TestCommand(['human'], deps);
-        await expect(command.run()).rejects.toThrow(/dirty\.txt/);
+        await expect(command.run(new WorkTicket('gh', '1491'))).rejects.toThrow(/dirty\.txt/);
         expect(command.fetches).toBe(0);
         expect(f.publishCalls).toBe(0);
     });
@@ -195,7 +196,7 @@ describe('wp-human-post-pr attestation and preconditions', () => {
         f.mergeDir = '/merge';
         f.markerValidated = false;
         const command = new TestCommand(['human', 'N'], f.deps());
-        await expect(command.run()).rejects.toThrow(/unvalidated 3-point merge/);
+        await expect(command.run(new WorkTicket('gh', '1491'))).rejects.toThrow(/unvalidated 3-point merge/);
         expect(f.publishCalls).toBe(0);
     });
 });
@@ -205,7 +206,7 @@ describe('summary and freshness gates', () => {
         const f = fixture();
         const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
         const command = new TestCommand(['human', 'N'], f.deps());
-        await expect(command.run()).rejects.toThrow(/No PR was pushed or edited/);
+        await expect(command.run(new WorkTicket('gh', '1491'))).rejects.toThrow(/No PR was pushed or edited/);
         const text = out.mock.calls.map((call): string => String(call[0])).join('');
         expect(text).toContain(f.summaryPath());
         expect(text).toContain(`git diff ${FORK} HEAD`);
@@ -220,14 +221,14 @@ describe('summary and freshness gates', () => {
         command.onQuestion = (question: string): void => {
             if (question.includes('continue?')) f.writeSummary();
         };
-        await command.run();
+        await command.run(new WorkTicket('gh', '1491'));
         expect(f.publishCalls).toBe(1);
     });
 
     it('Y with a still-missing summary points back to wp-human-post-pr', async () => {
         const f = fixture();
         const command = new TestCommand(['human', 'Y'], f.deps());
-        await expect(command.run()).rejects.toThrow(/Then re-run: pnpm wp-human-post-pr/);
+        await expect(command.run(new WorkTicket('gh', '1491'))).rejects.toThrow(/Then re-run: pnpm wp-human-post-pr/);
         expect(f.publishCalls).toBe(0);
     });
 
@@ -238,7 +239,7 @@ describe('summary and freshness gates', () => {
         f.status.openPr = '17';
         f.status.conflictFiles = ['shared.ts'];
         const command = new TestCommand(['human', 'N'], f.deps());
-        await expect(command.run()).rejects.toThrow(/wp-start-upsert-pr[\s\S]*shared\.ts/);
+        await expect(command.run(new WorkTicket('gh', '1491'))).rejects.toThrow(/wp-start-upsert-pr[\s\S]*shared\.ts/);
         expect(f.publishCalls).toBe(0);
     });
 });
@@ -248,7 +249,7 @@ describe('successful human post', () => {
         const f = fixture();
         f.writeSummary();
         const command = new TestCommand(['human', 'N'], f.deps());
-        await command.run();
+        await command.run(new WorkTicket('gh', '1491'));
         expect(f.publishCalls).toBe(1);
         expect(f.ensured).toBe(1);
         expect(command.backfills).toBe(1);
@@ -268,7 +269,7 @@ describe('successful human post', () => {
         const f = fixture();
         f.writeSummary(summaryJson().replace('"Posts the inspected change."', '"Fixes #999. Posts the inspected change."'));
         const command = new TestCommand(['human', 'N'], f.deps());
-        await expect(command.run()).rejects.toThrow(/"Fixes #999"[\s\S]*addressesIssues/);
+        await expect(command.run(new WorkTicket('gh', '1491'))).rejects.toThrow(/"Fixes #999"[\s\S]*addressesIssues/);
         expect(f.publishCalls).toBe(0);
     });
 
@@ -276,7 +277,7 @@ describe('successful human post', () => {
         const f = fixture();
         f.writeSummary();
         const command = new TestCommand(['human', 'Y'], f.deps());
-        await command.run();
+        await command.run(new WorkTicket('gh', '1491'));
         expect(f.builds).toBe(1);
         expect(f.cleanCalls).toBe(2);
         const body = fs.readFileSync(
@@ -291,7 +292,7 @@ describe('successful human post', () => {
         f.writeSummary();
         const command = new TestCommand(['human', 'N'], f.deps());
         command.editStatus = 1;
-        await expect(command.run()).rejects.toThrow(
+        await expect(command.run(new WorkTicket('gh', '1491'))).rejects.toThrow(
             new RegExp(`${f.summaryPath().replace('summary.json', 'pr-body.md')}.*pnpm wp-human-post-pr`),
         );
         expect(fs.existsSync(f.summaryPath())).toBe(true);
@@ -305,7 +306,7 @@ describe('successful human post', () => {
         command.onQuestion = (question: string): void => {
             questions.push(question.trim());
         };
-        await command.run();
+        await command.run(new WorkTicket('gh', '1491'));
         expect(questions).toContain(
             'Run ' + 'wp-build here (If no, CI will run it in the cloud) Y/N?',
         );

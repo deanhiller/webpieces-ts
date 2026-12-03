@@ -15,6 +15,7 @@ import { BuildAffected, BuildGateOptions } from './build-affected';
 import { BUILD_STAGE, REVIEW_STAGE } from './build-gate-log';
 import { RepoConfigFixture } from './repo-config-testkit';
 import { BuildQueueCommand, BuildQueueOptions } from '../commands/build-queue-command';
+import { WorkTicket } from './work-ticket';
 
 /**
  * ══ THE BUILD QUEUE'S LIVE LIMITS AND MEMORY PROFILES (#1482) ══════════════════════════════════════
@@ -52,6 +53,7 @@ class HeldBuild {
         feature.processes.respondToShell(`build-${name}`, (): Promise<ScriptedShellRun> => started);
         this.done = feature.container.get(BuildAffected).runBuildGate(dir, new BuildGateOptions(
             '🛠️  Build gate', 'pnpm wp-review-upsert-pr', 'Build failed.', REVIEW_STAGE, QUEUE_PLACE_FIFO,
+            new WorkTicket('gh', '1491'),
         )).catch((err: Error): void => {
             this.error = err;
         });

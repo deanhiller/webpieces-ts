@@ -13,6 +13,7 @@ import { BUILD_STAGE, REVIEW_STAGE } from './build-gate-log';
 import { MAX_PROCESS_NAME } from '@webpieces/rules-config';
 import { RepoConfigFixture } from './repo-config-testkit';
 import { BuildQueueCommand, BuildQueueOptions } from '../commands/build-queue-command';
+import { WorkTicket } from './work-ticket';
 
 /**
  * ══ BUILD QUEUE VISIBILITY (#1483) ══════════════════════════════════════════════════════════════════
@@ -42,14 +43,14 @@ class HeldBuild {
     readonly done: Promise<void>;
     error: Error | null = null;
 
-    constructor(readonly name: string, readonly dir: string) {
+    constructor(readonly name: string, readonly dir: string, ticket: WorkTicket = new WorkTicket('none', '')) {
         const started = new Promise<ScriptedShellRun>((resolve: (run: ScriptedShellRun) => void): void => {
             this.finish = resolve;
         });
         feature.processes.respondToShell(`build-${name}`, (): Promise<ScriptedShellRun> => started);
         this.done = feature.container.get(BuildAffected)
             .runBuildGate(dir, new BuildGateOptions('🛠️  Build gate', 'pnpm wp-build', 'Build failed.', BUILD_STAGE,
-                QUEUE_PLACE_FIFO))
+                QUEUE_PLACE_FIFO, ticket))
             .catch((err: Error): void => {
                 this.error = err;
             });
@@ -332,8 +333,8 @@ describe('queue WAIT and BUILD time are two numbers', () => {
         feature.timer.setNow(t0 + 90_000 + 45_000);
 
         const text = await queueCommand(new BuildQueueOptions(false, ''));
-        expect(text).toContain('branch=dean/b stage=build running — waited 1m 30s, building 0m 45s');
-        expect(text).toContain('branch=dean/c stage=build queued — waiting 0m 45s');
+        expect(text).toContain('branch=dean/b ticket=none stage=build running — waited 1m 30s, building 0m 45s');
+        expect(text).toContain('branch=dean/c ticket=none stage=build queued — waiting 0m 45s');
         await b.end();
         await runPolls();
         await c.end();
@@ -403,7 +404,78 @@ describe('build processes are named wp-<repo> in Activity Monitor', () => {
         feature.processes.respondToShell('build-r', new ScriptedShellRun('ok\n', new ShellTerminationDto(0, null, null)));
         await feature.container.get(BuildAffected).runBuildGate(dir,
             new BuildGateOptions('🛠️  Build gate', 'pnpm wp-review-upsert-pr', 'Build failed.', REVIEW_STAGE,
-                QUEUE_PLACE_FIFO));
+                QUEUE_PLACE_FIFO, new WorkTicket('none', '')));
         expect((feature.processes.shellEnvs[0]['PATH'] ?? '').startsWith(dotWebpieces('bin', 'monorepo6'))).toBe(true);
+    });
+});
+
+describe('build processes are named after the TICKET they build for (#1491)', () => {
+    const DAY = 24 * 60 * 60 * 1000;
+
+    it('names the processes wp-<tracker>-<number> under ~/.webpieces/bin/<tracker>-<number>/', async () => {
+        const a = new HeldBuild('a', repo('a', 'monorepo6'), new WorkTicket('gh', '1491'));
+        await settle();
+        const bin = dotWebpieces('bin', 'gh-1491');
+        expect(feature.machine.hardLinks.map((l): string => l.linkPath)).toEqual([path.join(bin, 'wp-gh-1491')]);
+        expect((a.env()['PATH'] ?? '').split(path.delimiter)[0]).toBe(bin);
+        await a.end();
+        expect(a.error).toBeNull();
+    });
+
+    it('records the ticket on the ledger rows, and wp-build-queue shows it', async () => {
+        optIn(2);
+        const a = new HeldBuild('a', repo('a', 'monorepo6'), new WorkTicket('linear', 'one-5705'));
+        await settle();
+        expect(rowsFor('START').map((row: string): string => field(row, 'ticket'))).toEqual(['linear-one-5705']);
+        expect(rowsFor('QUEUED').map((row: string): string => field(row, 'ticket'))).toEqual(['linear-one-5705']);
+        const text = await queueCommand(new BuildQueueOptions(false, ''));
+        expect(text).toContain('ticket=linear-one-5705 stage=build running');
+        await a.end();
+    });
+
+    it('cuts a long ticket name to the 32 characters macOS shows, never ending on a dash', async () => {
+        const a = new HeldBuild('a', repo('a', 'monorepo6'), new WorkTicket('sentry', 'abcdefghijklmnopqrstu-vwxyz'));
+        await settle();
+        const name = path.basename(feature.machine.hardLinks[0].linkPath);
+        expect(name).toBe('wp-sentry-abcdefghijklmnopqrstu');
+        expect(name.length).toBeLessThanOrEqual(MAX_PROCESS_NAME);
+        await a.end();
+    });
+
+    it('touches the dir in use and removes sibling dirs untouched for more than 4 days', async () => {
+        const now = Date.parse('2026-12-03T12:00:00Z');
+        feature.timer.setNow(now);
+        const stale = dotWebpieces('bin', 'gh-1');
+        const recent = dotWebpieces('bin', 'gh-2');
+        const inUse = dotWebpieces('bin', 'gh-1491');
+        const loose = dotWebpieces('bin', 'a-file');
+        for (const dir of [stale, recent, inUse]) fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(stale, 'wp-gh-1'), 'old link');
+        fs.writeFileSync(loose, 'not a directory');
+        fs.utimesSync(stale, new Date(now - 5 * DAY), new Date(now - 5 * DAY));
+        fs.utimesSync(recent, new Date(now - 3 * DAY), new Date(now - 3 * DAY));
+        fs.utimesSync(inUse, new Date(now - 30 * DAY), new Date(now - 30 * DAY));
+        fs.utimesSync(loose, new Date(now - 30 * DAY), new Date(now - 30 * DAY));
+
+        const a = new HeldBuild('a', repo('a', 'monorepo6'), new WorkTicket('gh', '1491'));
+        await settle();
+
+        expect(fs.existsSync(stale)).toBe(false);
+        expect(fs.existsSync(recent)).toBe(true);
+        expect(fs.existsSync(loose)).toBe(true);
+        expect(fs.statSync(inUse).mtimeMs).toBe(now);
+        await a.end();
+        expect(a.error).toBeNull();
+    });
+
+    it('a prune that cannot run never fails the build', async () => {
+        const bin = dotWebpieces('bin');
+        fs.mkdirSync(path.dirname(bin), { recursive: true });
+        fs.writeFileSync(bin, 'bin is a file, so nothing under it can be listed or linked');
+        feature.machine.failHardLinks('ENOTDIR: not a directory');
+        const a = new HeldBuild('a', repo('a', 'monorepo6'), new WorkTicket('gh', '1491'));
+        await settle();
+        await a.end();
+        expect(a.error).toBeNull();
     });
 });

@@ -137,7 +137,7 @@ Give the subagent: the task, **the ticket number from the section above** (Linea
 >
 > **2. Implement the whole task.** Split across repos if it spans them — one commit and one PR per repository. Respect the PR-bucket rule: `libraries/kami/**`, `terraform/**`, and everything else are three separate PRs; docs ride along with any bucket.
 >
-> **3. Verify before you push — do NOT build the world.** The gate builds for you: `pnpm wp-review-upsert-pr`
+> **3. Verify before you push — do NOT build the world.** The gate builds for you: `pnpm wp-review-upsert-pr <tracker> <number>`
 > (step 4) runs the repo's configured `commands.pr-gate.buildCommand` and FAILS before any reviewer is spawned
 > if it is red. That is the authoritative verification, it is scoped to your branch's fork point, and it is the
 > same command the PR gate itself runs — so a second full build beforehand buys nothing.
@@ -183,12 +183,12 @@ Give the subagent: the task, **the ticket number from the section above** (Linea
 >
 > ```
 > pnpm wp-start-upsert-pr     # 3-point merge if needed
-> pnpm wp-review-upsert-pr    # build gate, materializes the diff, names reviewers
-> pnpm wp-finish-upsert-pr    # opens the PR
+> pnpm wp-review-upsert-pr <tracker> <number>    # build gate, materializes the diff, names reviewers
+> pnpm wp-finish-upsert-pr <tracker> <number>    # opens the PR
 > ```
 >
 > **Hotfix branch exception.** If the branch contains the exact, case-sensitive `/hotfix/` segment,
-> do not run the three stages — they refuse on it. Run the one command `pnpm wp-upsert-hotfix-pr`
+> do not run the three stages — they refuse on it. Run the one command `pnpm wp-upsert-hotfix-pr <tracker> <number>`
 > (write the `summary.json` it asks for, then run it again). Do not spawn reviewers and do not
 > manufacture verdicts; it runs compilation + tests, never merges main into the branch, pushes once,
 > and posts the permanently-bannered PR without enabling auto-merge.
@@ -201,7 +201,7 @@ Give the subagent: the task, **the ticket number from the section above** (Linea
 >
 > This is not an override of AGENTS.md rule 7. Rule 7 routes that choice to the human ("optional checklists are the human's choice, put that choice to them exactly as the output frames it") — and in a full-cycle run there is no human at the prompt. Required-only is the correct unattended answer, for two reasons the gate itself states: a red from an *optional* reviewer blocks the PR exactly like a required one, so declining them removes a blocking risk you have no human available to adjudicate; and the optional list is computed from the finished diff, so it cannot be asked up front before the cycle starts.
 >
-> If a human genuinely wants an optional checklist run on some diff, that is an attended `pnpm wp-review-upsert-pr` at the prompt — not a `/full-cycle` run. Do not carry an optional-reviewer request into this contract.
+> If a human genuinely wants an optional checklist run on some diff, that is an attended `pnpm wp-review-upsert-pr <tracker> <number>` at the prompt — not a `/full-cycle` run. Do not carry an optional-reviewer request into this contract.
 >
 > Never review your own work, never spawn more reviewer subagents than the gate's `reviewerAgents` cap, and never write a reviewer's verdict file on its behalf — `wp-finish-upsert-pr` checks that a real subagent run produced each verdict.
 >
@@ -328,7 +328,7 @@ Give the subagent: the task, **the ticket number from the section above** (Linea
 > your code.
 >
 > In that case **land the PR** with `pnpm wp-land-pr`. That is safe here for one specific reason: the
-> webpieces gate already **built and tested your branch locally** — `pnpm wp-review-upsert-pr` runs
+> webpieces gate already **built and tested your branch locally** — `pnpm wp-review-upsert-pr <tracker> <number>` runs
 > `commands.pr-gate.buildCommand`, the same command CI runs, and refuses to continue if it is red; and
 > every required reviewer had to return a passing verdict before `wp-finish-upsert-pr` would open the PR
 > at all. The build genuinely ran. Only GitHub's copy of it did not.

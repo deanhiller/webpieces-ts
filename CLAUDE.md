@@ -28,7 +28,7 @@ when you open a matching file; the table says when to read one yourself.
 | `.claude/rules/decorator-object-literal-carve-out.md` | you are about to write an object literal as a DECORATOR argument, or you are reviewing one |
 
 `.claude/review/*.md` are the REVIEWER instruction docs — you read one only when
-`pnpm wp-review-upsert-pr` names it for a checklist you were spawned for.
+`pnpm wp-review-upsert-pr <tracker> <number>` names it for a checklist you were spawned for.
 
 ## Core Principles
 
@@ -156,9 +156,11 @@ Choose the right pattern by use case:
 
 ## Build Verification (CRITICAL)
 
-**RULE: verify with `pnpm wp-build`. Never build the whole monorepo, and never hand-compose a verify
+**RULE: verify with `pnpm wp-build <tracker> <number>`. Never build the whole monorepo, and never hand-compose a verify
 chain of your own.** The build's output goes to a log FILE, not to your terminal: read the log at the
 absolute `FullLog :` path THIS run printed, and never re-run the build to see a different slice of it.
+`<tracker> <number>` is the ticket the work is for (`gh 1491`, `linear ONE-5705`, or `none`), REQUIRED on
+every `wp-*` command that builds — it names the build's processes `wp-<tracker>-<number>` (issue #1491).
 
 Everything else — where the log lands, the machine-wide contention ledger and its refusal, the tighter
 inner loops, `whole-repo-build-guard`, and why `affected` still covers the workspace-global validators —
@@ -172,12 +174,12 @@ Feature" below — do not stop at a green build.
 **RULE: Finishing a feature MEANS posting the PR. They are the same step, not two.**
 
 Commit your work (the tooling never commits for you), then run the gated flow —
-`pnpm wp-start-upsert-pr`, `pnpm wp-review-upsert-pr`, `pnpm wp-finish-upsert-pr`, in that order —
+`pnpm wp-start-upsert-pr`, `pnpm wp-review-upsert-pr <tracker> <number>`, `pnpm wp-finish-upsert-pr <tracker> <number>`, in that order —
 obeying what each command prints on THIS run. What each stage does, and what to spawn between ② and ③,
 is in `.claude/rules/finishing-a-feature.md`.
 
 Exception: an exact `/hotfix/` branch segment is explicit emergency authorization. Publish it with the
-one command `pnpm wp-upsert-hotfix-pr` (it prints the `summary.json` path and schema when the file is
+one command `pnpm wp-upsert-hotfix-pr <tracker> <number>` (it prints the `summary.json` path and schema when the file is
 missing); never spawn reviewers, and never run the three stages on it.
 
 **The ONLY reasons to stop before posting the PR:**
@@ -206,9 +208,9 @@ The landing routes, the squash-body contract, and the cleanup rules (`pnpm wp-la
    or just left exported "so existing code compiles" (see
    `.claude/rules/no-backwards-compat.md`). Delete it; the compile error is how callers get migrated.
 10. ❌ Building the whole monorepo (`pnpm run build-all`, `nx run-many` with no `-p`, `nx affected` with no
-   `--base`, a bare `pnpm exec vitest run`). Run `pnpm wp-build`, or one project, or one spec file
+   `--base`, a bare `pnpm exec vitest run`). Run `pnpm wp-build <tracker> <number>`, or one project, or one spec file
    (see `.claude/rules/build-verification.md`). `whole-repo-build-guard` refuses them and names
-   `pnpm wp-build` in its refusal — it is always on.
+   `pnpm wp-build <tracker> <number>` in its refusal — it is always on.
 11. ❌ Hand-composing a verify chain (`format:check && webpieces:ci && test:affected` and friends), or
    adding a leg to `wp-build`. One command, one config value. Anything that must run on every build goes
    inside `commands.pr-gate.buildCommand`, so the PR gate runs it too.

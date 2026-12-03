@@ -7,9 +7,10 @@ import {
 } from '@webpieces/tooling-common';
 import { toError } from '@webpieces/tooling-common/to-error';
 import {
-    BuildsLog, BuildTicket, MEM_EVENT_DONE, MEM_EVENT_START, MEM_EVENT_TICK, MemoryReading, QueuedPlacement,
+    BuildsLog, MEM_EVENT_DONE, MEM_EVENT_START, MEM_EVENT_TICK, MemoryReading, QueuedPlacement,
     RunningBuild,
 } from './builds-log';
+import { BuildTicket } from './build-ticket';
 import { BuildQueueFile, QueueEntry, QueueState } from './build-queue-file';
 import { BuildQueueLimits, QueueLimits } from './build-queue-limits';
 import { BuildQueueMemory } from './build-queue-memory';
@@ -636,7 +637,7 @@ export class BuildQueue {
         return new QueueEntry(
             request.ticket.id, this.machine.pid(), request.ticket.by, request.ticket.repo,
             this.dotDir.worktreeName(request.startDir) || 'primary', gitCheckout.branch(request.startDir) ?? '',
-            request.hotfix, nowMs, 0, path.join(this.detailDir(home), `${stamp}-${request.ticket.id}.log`),
+            request.ticket.workTicket, request.hotfix, nowMs, 0, path.join(this.detailDir(home), `${stamp}-${request.ticket.id}.log`),
             expected.mb, 0);
     }
 

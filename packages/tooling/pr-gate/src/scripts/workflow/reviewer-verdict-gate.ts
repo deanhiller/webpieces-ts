@@ -97,7 +97,7 @@ export class ReviewerVerdictGate {
         if (scan.optionalNotRun.length === 0) return '';
         return `\n  (Not blocking: ${scan.optionalNotRun.length} OPTIONAL checklist(s) were not run — `
             + `${this.instructions.names(scan.optionalNotRun)}. They do not have to run; re-run\n`
-            + '   pnpm wp-review-upsert-pr if you now want to offer them.)';
+            + '   pnpm wp-review-upsert-pr <tracker> <number> if you now want to offer them.)';
     }
 
     // Unreadable verdict files come FIRST. A reviewer that wrote its verdict in the removed `success` format
@@ -169,14 +169,14 @@ export class ReviewerVerdictGate {
     private footer(anyRefused: boolean, anyOrange: boolean): string {
         if (anyOrange && !anyRefused) {
             return 'Fix every orange finding, commit, record the fixes with pnpm wp-write-review-fixes, then re-run:\n'
-                + 'pnpm wp-finish-upsert-pr. No further review round runs.';
+                + 'pnpm wp-finish-upsert-pr <tracker> <number>. No further review round runs.';
         }
         if (anyRefused) {
             return 'Fix every finding, commit the remediation, record it with pnpm wp-write-review-fixes, then re-run:\n'
-                + 'pnpm wp-review-upsert-pr. The repository round budget decides whether a focused re-review remains.';
+                + 'pnpm wp-review-upsert-pr <tracker> <number>. The repository round budget decides whether a focused re-review remains.';
         }
-        return 'Then re-run: pnpm wp-finish-upsert-pr\n'
-            + '(Each reviewer\'s generated instructions file is already written — re-running pnpm wp-review-upsert-pr\n'
+        return 'Then re-run: pnpm wp-finish-upsert-pr <tracker> <number>\n'
+            + '(Each reviewer\'s generated instructions file is already written — re-running pnpm wp-review-upsert-pr <tracker> <number>\n'
             + ' is only needed if the code changed since it ran.)';
     }
 }

@@ -14,12 +14,16 @@ import { injectable, bindingScopeValues } from 'inversify';
 
 import { BuildAffected, BuildGateOptions } from '../workflow/build-affected';
 import { BUILD_STAGE } from '../workflow/build-gate-log';
+import { WorkTicket } from '../workflow/work-ticket';
 
 /** The rule name the refusal is reported under, so it is greppable from a transcript. */
 export const TOO_MANY_CONCURRENT_BUILDS = 'too-many-concurrent-builds';
 
 /**
- * What `wp-build` was asked to do. Data-only (a class, per CLAUDE.md), with exactly one field so far.
+ * What `wp-build` was asked to do. Data-only (a class, per CLAUDE.md).
+ *
+ * `ticket` is the REQUIRED `<tracker> <number>` (or `none`) the build is for (#1491): it names the build's
+ * processes `wp-<tracker>-<number>` and is recorded on its ledger rows. It changes nothing about WHAT runs.
  *
  * `force` SKIPS THE CONCURRENCY CHECK AND NOTHING ELSE — the refusal while the machine-wide build queue is
  * off, the queue itself while it is on (#1474: "`--force` can stay as 'skip the queue'"). It does not touch the command, and it must never
@@ -29,14 +33,16 @@ export const TOO_MANY_CONCURRENT_BUILDS = 'too-many-concurrent-builds';
  */
 export class BuildOptions {
     force: boolean;
+    ticket: WorkTicket;
 
     // REQUIRED, no default. `new BuildOptions()` and `new BuildOptions(false)` would be two spellings of
     // one decision, and the bare form would keep compiling unchanged if this class ever grew a second
     // field — silently meaning "not forced" at a call site that was never revisited. That is the same
     // argument HomeConfig's constructor makes about its own four required parameters; a defaulted
     // parameter is exactly the shim this repo does not ship.
-    constructor(force: boolean) {
+    constructor(force: boolean, ticket: WorkTicket) {
         this.force = force;
+        this.ticket = ticket;
     }
 }
 
@@ -100,16 +106,17 @@ export class BuildCommand {
         const config = this.homeConfig.load(this.machine.homeDir());
         // Queue OFF (no `experimental.maxConcurrentBuilds`): exactly the refusal this command always had.
         // Queue ON: no refusal at all — the build WAITS for a slot inside runBuildGate (#1474).
-        if (!opts.force && !config.buildQueue) this.assertMachineHasRoom(config);
+        if (!opts.force && !config.buildQueue) this.assertMachineHasRoom(config, opts.ticket);
         // runBuildGate announces the resolved command, runs it, and throws CliExitError on failure so
         // runMain owns the exit — the same three things it does for stage ② and stage ③. It also writes
         // this build's START/DONE pair to the ledger the check above just read.
         const gateOptions = new BuildGateOptions(
             '🛠️  wp-build',
-            'pnpm wp-build',
+            `pnpm wp-build ${opts.ticket.args}`,
             'Build failed.',
             BUILD_STAGE,
             opts.force ? QUEUE_PLACE_SKIP : QUEUE_PLACE_FIFO,
+            opts.ticket,
         );
         return stream
             ? this.buildAffected.runBuildGateStreaming(repoRoot, gateOptions)
@@ -131,7 +138,7 @@ export class BuildCommand {
      * `formatFixOptions`. They are never numbered by hand in the message — the framework owns
      * "Fix Option N:", and a hand-numbered list in a string literal is an automatic review reject.
      */
-    private assertMachineHasRoom(config: HomeConfig): void {
+    private assertMachineHasRoom(config: HomeConfig, ticket: WorkTicket): void {
         const live = this.buildsLog.running();
         const max = config.maxConcurrentBuilds;
         if (live.length < max) return;
@@ -145,12 +152,14 @@ export class BuildCommand {
             [
                 new Option(
                     'Re-use the gate you should be running anyway: `pnpm wp-start-upsert-pr` then\n' +
-                        '`pnpm wp-review-upsert-pr`. Stage ② runs the SAME `commands.pr-gate.buildCommand`\n' +
+                        `\`pnpm wp-review-upsert-pr ${ticket.args}\`. Stage ② runs the SAME ` +
+                        '`commands.pr-gate.buildCommand`\n' +
                         'this would have run, so its green is the same evidence — and it posts the PR.',
                     true,
                 ),
                 new Option(
-                    'Wait for one of the builds above to finish and run `pnpm wp-build` again. A build\n' +
+                    `Wait for one of the builds above to finish and run \`pnpm wp-build ${ticket.args}\` again. ` +
+                        'A build\n' +
                         'that has already died leaves no row: the count only holds live processes.',
                 ),
                 new Option(
@@ -164,7 +173,7 @@ export class BuildCommand {
                 ),
                 new Option(
                     'If you are really stuck and cannot use a gate and really really need wp-build\n' +
-                        'then use `pnpm wp-build --force`.',
+                        `then use \`pnpm wp-build ${ticket.args} --force\`.`,
                 ),
             ],
         );
@@ -178,7 +187,7 @@ export class BuildCommand {
                 const age = Math.max(0, Math.round((Date.now() - build.startedMs) / 1000));
                 return (
                     `  • ${build.repo} [tree=${build.tree || 'primary'}] ` +
-                    `branch=${build.branch || '?'} by=${build.by} pid=${String(build.pid)} ` +
+                    `branch=${build.branch || '?'} ticket=${build.ticket || '?'} by=${build.by} pid=${String(build.pid)} ` +
                     `running for ${String(age)}s`
                 );
             })

@@ -259,7 +259,7 @@ export class ReviewRoundStateService {
         if (holding !== null) {
             throw new InformAiError(`wp-write-review-fixes: the fixes for round ${snap.round} are already recorded in ${out}, and `
                 + `that record still holds (its fixed commit ${holding.toHead.slice(0, 8)} is in HEAD's history), so it is not `
-                + 'overwritten. Nothing more to record: re-run pnpm wp-review-upsert-pr, or pnpm wp-finish-upsert-pr after the last round.');
+                + 'overwritten. Nothing more to record: re-run pnpm wp-review-upsert-pr <tracker> <number>, or pnpm wp-finish-upsert-pr <tracker> <number> after the last round.');
         }
         await this.assertClean(repoRoot);
         const currentHead = await this.git(repoRoot, ['rev-parse', 'HEAD']);

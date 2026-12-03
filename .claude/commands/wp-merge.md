@@ -17,7 +17,7 @@ list, so it can never drift from the real layout. **Read it and follow it exactl
    `merge-explanation.md` next to each file's diffs explaining how you merged it, then run the
    FINISH command that PAIRS with the start command you ran:
    - started with `pnpm wp-start-update` (no PR open) → finish with `pnpm wp-finish-update`
-   - started with `pnpm wp-start-upsert-pr` (a PR is open) → finish with `pnpm wp-finish-upsert-pr`
+   - started with `pnpm wp-start-upsert-pr` (a PR is open) → finish with `pnpm wp-finish-upsert-pr <tracker> <number>`
      (it validates the merge, requires your review.json, and creates/updates the PR)
 
    Never mix the halves — `wp-start-update` + `wp-finish-upsert-pr` is not a flow. The generated

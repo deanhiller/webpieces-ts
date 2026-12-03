@@ -7,6 +7,7 @@ import { GitExec, GitOutcome } from './git-exec';
 import { DevDeployRefs } from './dev-deploy-refs';
 import { PushDevState, PushDevStateStore } from './push-dev-state';
 import { DevBuild } from './dev-build';
+import { WorkTicket } from './work-ticket';
 import { VerifiedDevCopy, VerifiedDevCopyStore } from './verified-dev-copy';
 import { LandedCopyResolver, LandedResolution } from './landed-copy-resolver';
 
@@ -49,7 +50,7 @@ export class DevResolveRunner {
      * Start the check: park on a throwaway branch at the feature head, merge `origin/<devBranch>` into it,
      * and either halt on a conflict or go straight on to install, build and record.
      */
-    async start(repoRoot: string, cfg: DevDeployConfig, state: PushDevState): Promise<void> {
+    async start(repoRoot: string, cfg: DevDeployConfig, state: PushDevState, ticket: WorkTicket): Promise<void> {
         await this.refs.fetchCopies(repoRoot, [state.devBranch]);
         // Pinned to a SHA: the resolution is recorded on top of exactly what was merged, and stage ③
         // refuses to publish when the feature branch has moved since.
@@ -64,7 +65,7 @@ export class DevResolveRunner {
             repoRoot);
         if (!merged.ok) await this.resolveLandedOrHalt(repoRoot, cfg, state, merged);
         process.stdout.write(`  ✓ merged origin/${state.devBranch}\n`);
-        await this.finish(repoRoot, state);
+        await this.finish(repoRoot, state, ticket);
     }
 
     /**
@@ -100,14 +101,14 @@ export class DevResolveRunner {
     }
 
     /** Resume after the conflicted files were resolved and `git add`-ed: commit the merge, then finish. */
-    async resume(repoRoot: string, state: PushDevState): Promise<void> {
+    async resume(repoRoot: string, state: PushDevState, ticket: WorkTicket): Promise<void> {
         await this.assertNoUnmergedPaths(repoRoot);
         await this.gitExec.assertNoUntracked(repoRoot);
         await this.gitExec.runGitChecked(['-C', repoRoot, 'add', '-u'], 'Failed to stage the resolved files (git add -u)');
         await this.gitExec.runGitChecked(['-C', repoRoot, 'commit', '--no-edit'],
             `Failed to commit the resolution of the merge with origin/${state.devBranch}`);
         process.stdout.write(`✅ Committed the resolution of the merge with origin/${state.devBranch}.\n`);
-        await this.finish(repoRoot, state);
+        await this.finish(repoRoot, state, ticket);
     }
 
     /**
@@ -152,9 +153,10 @@ export class DevResolveRunner {
      * packages main does not have yet, so the feature branch's `node_modules` does not link the merged
      * tree (#1403 — a 30-commits-behind branch failed six minutes into its build on exactly that).
      */
-    private async finish(repoRoot: string, state: PushDevState): Promise<void> {
+    private async finish(repoRoot: string, state: PushDevState, ticket: WorkTicket): Promise<void> {
         await this.onThrowaway(repoRoot, state, (): Promise<void> => this.install(repoRoot, state));
-        await this.onThrowaway(repoRoot, state, (): Promise<void> => this.devBuild.run(repoRoot, WP_BUILD_PUSH_DEV));
+        await this.onThrowaway(repoRoot, state, (): Promise<void> => this.devBuild.run(
+            repoRoot, `pnpm wp-build-push-dev ${ticket.args}`, ticket));
         // The install may rewrite the lockfile on the throwaway; drop that before the throwaway moves.
         await this.gitExec.runGitChecked(['-C', repoRoot, 'reset', '--hard', 'HEAD'],
             `Failed to discard what pnpm install changed on ${state.tmpBranch}`);

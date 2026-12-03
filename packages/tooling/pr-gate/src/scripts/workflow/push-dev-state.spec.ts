@@ -93,7 +93,7 @@ describe('PushDevStateStore — refusing other wp-* commands mid-resolve', () =>
         const message = refusal((): void => { store.assertIdle(repo, 'wp-cleanup'); });
         expect(message).toContain('dean/ONE-2275DevResolve');
         expect(message).toContain('pnpm wp-build-push-dev ');
-        expect(message).toContain('pnpm wp-build-push-dev --abort');
+        expect(message).toContain('pnpm wp-build-push-dev <tracker> <number> --abort');
     });
 
     it('blocks nothing once the resolve is finished', (): void => {

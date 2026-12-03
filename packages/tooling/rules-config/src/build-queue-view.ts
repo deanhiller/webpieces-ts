@@ -145,7 +145,7 @@ export class BuildQueueView {
     // A running build shows its queue WAIT and its BUILD time as two numbers (#1483): a 28-minute wait
     // beside a 1-minute build and a 30-minute CPU-starved build are different problems, and one figure hid which.
     private describeRunning(entry: QueueEntry, nowMs: number): string {
-        return `${this.where(entry.repo, entry.tree, entry.branch, entry.by)} running — waited ` +
+        return `${this.where(entry.repo, entry.tree, entry.branch, entry.by, entry.ticket)} running — waited ` +
             `${this.duration(entry.startedMs - entry.enqueuedMs)}, building ${this.duration(nowMs - entry.startedMs)}` +
             `${entry.hotfix ? ' [HOTFIX]' : ''} id=${entry.id} ` +
             `memory ${this.profiles.gb(entry.rssMb)} now of ${this.profiles.gb(entry.expectedPeakMb)} expected`;
@@ -153,12 +153,12 @@ export class BuildQueueView {
 
     // Outside the queue there was no wait to report — only the build time.
     private describeOutside(build: RunningBuild, nowMs: number): string {
-        return `${this.where(build.repo, build.tree, build.branch, build.by)} running — building ` +
+        return `${this.where(build.repo, build.tree, build.branch, build.by, build.ticket)} running — building ` +
             `${this.duration(nowMs - build.startedMs)} (outside the queue) id=${build.id}`;
     }
 
     private describeQueued(entry: QueueEntry, nowMs: number): string {
-        return `${this.where(entry.repo, entry.tree, entry.branch, entry.by)} queued — waiting ` +
+        return `${this.where(entry.repo, entry.tree, entry.branch, entry.by, entry.ticket)} queued — waiting ` +
             `${this.duration(nowMs - entry.enqueuedMs)}${entry.hotfix ? ' [HOTFIX]' : ''} id=${entry.id} ` +
             `expected memory ${this.profiles.gb(entry.expectedPeakMb)}`;
     }
@@ -168,7 +168,8 @@ export class BuildQueueView {
             this.eta(this.estimateMs(entry, position, snapshot.max, homeDir));
     }
 
-    private where(repo: string, tree: string, branch: string, by: string): string {
-        return `${repo} [tree=${tree || 'primary'}] branch=${branch || '?'} stage=${by}`;
+    // eslint-disable-next-line @typescript-eslint/max-params
+    private where(repo: string, tree: string, branch: string, by: string, ticket: string): string {
+        return `${repo} [tree=${tree || 'primary'}] branch=${branch || '?'} ticket=${ticket || '?'} stage=${by}`;
     }
 }
