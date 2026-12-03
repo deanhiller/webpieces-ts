@@ -7,7 +7,7 @@ export { policyFixture, fixtureSchemas, fixtureTuning, fixtureMigrations, fixtur
 // Mocked process edges for feature tests (#1381): script what git and every other program answer.
 export { ProcessCallDto, ScriptedProcessTable } from './process/scripted-process-table';
 export { MockScheduledTask, MockTimerApi } from './process/mock-timer-api';
-export { MockMachineApi } from './process/mock-machine-api';
+export { HardLinkCallDto, MockMachineApi } from './process/mock-machine-api';
 export { MockMemoryProbeApi } from './process/mock-memory-probe-api';
 export { MockProcessExitApi, MockProcessExited } from './process/mock-process-exit-api';
 export type { ScriptedAnswer } from './process/scripted-process-table';

@@ -16,7 +16,7 @@ import { CapturedOutput, PrGateFeature } from '../../__tests__/feature-harness';
 import { BuildAffected, BuildGateOptions } from './build-affected';
 import { BUILD_STAGE, FINISH_STAGE, REVIEW_STAGE } from './build-gate-log';
 import { RepoConfigFixture } from './repo-config-testkit';
-import { BuildQueueCommand } from '../commands/build-queue-command';
+import { BuildQueueCommand, BuildQueueOptions } from '../commands/build-queue-command';
 
 /**
  * ══ THE MACHINE-WIDE BUILD QUEUE (#1474) ════════════════════════════════════════════════════════════
@@ -379,13 +379,13 @@ describe('what a waiting build shows people and agents', () => {
         const line = output.stdout.slice(before);
         expect(line).toContain('⏳ Build queue: position 1 of 1 waiting, 1 of 1 slots busy');
         expect(line).toContain('ahead:');
-        expect(line).toContain('branch=dean/a stage=build running for');
+        expect(line).toContain('branch=dean/a stage=build running — waited 0m 00s, building 0m 30s');
         expect(line).toContain('keep waiting on this same command');
         // .claude/rules/never-tell-an-ai-to-end-its-turn.md — over the string actually emitted.
         expect(/\bend(?:ing|s)? (?:your|the|its) turn\b/i.test(output.stdout)).toBe(false);
 
         // The same view, read-only, is what `wp-build-queue` prints.
-        expect(feature.container.get(BuildQueue).render(home(), 1)).toContain('branch=dean/b stage=build waiting for');
+        expect(feature.container.get(BuildQueue).render(home(), 1)).toContain('branch=dean/b stage=build queued — waiting 0m 30s');
 
         await a.end();
         await runPolls();
@@ -415,7 +415,7 @@ describe('what a waiting build shows people and agents', () => {
 describe('pnpm wp-build-queue — read-only, from any session', () => {
     async function queueView(): Promise<string> {
         let text = '';
-        await feature.container.get(BuildQueueCommand).run((chunk: string): void => {
+        await feature.container.get(BuildQueueCommand).run(new BuildQueueOptions(false, ''), (chunk: string): void => {
             text += chunk;
         });
         return text;
@@ -701,7 +701,7 @@ describe('the memory guard: a free slot is not taken while the machine swaps', (
 describe('pnpm wp-build-queue — memory by concurrency', () => {
     async function queueText(): Promise<string> {
         let text = '';
-        await feature.container.get(BuildQueueCommand).run((chunk: string): void => {
+        await feature.container.get(BuildQueueCommand).run(new BuildQueueOptions(false, ''), (chunk: string): void => {
             text += chunk;
         });
         return text;

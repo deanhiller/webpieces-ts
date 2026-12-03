@@ -189,15 +189,22 @@ describe('PrGateCliApp — published command boundary', () => {
 
     it('routes wp-build-queue to PrGateApp.buildQueue, writing to the invocation stdout', async (): Promise<void> => {
         const call = vi.spyOn(PrGateApp.prototype, 'buildQueue').mockImplementation(
-            (write: (text: string) => void): Promise<void> => {
+            (_options: unknown, write: (text: string) => void): Promise<void> => {
                 write('queue view\n');
                 return Promise.resolve();
             },
         );
         const result = await driver.run('wp-build-queue');
         expect(call).toHaveBeenCalledOnce();
+        expect(call.mock.calls[0][0]).toMatchObject({ releaseGiven: false });
         expect(result.exit.code).toBeNull();
         expect(result.stdout.bytes).toContain('queue view');
+    });
+
+    it('routes wp-build-queue --release <id> with the id', async (): Promise<void> => {
+        const call = vi.spyOn(PrGateApp.prototype, 'buildQueue').mockResolvedValue(undefined);
+        await driver.run('wp-build-queue', ['--release', 'f6a6159d']);
+        expect(call.mock.calls[0][0]).toMatchObject({ releaseGiven: true, release: 'f6a6159d' });
     });
 
     it('passes injected stdin and cwd to wp-write-review', async (): Promise<void> => {

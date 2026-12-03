@@ -161,7 +161,10 @@ export class BuildGateLog {
      * Nothing is truncated. Ordinary AI-facing callers do not stream; the explicitly human-attested
      * PR escape hatch may wrap this with runStreaming(), which follows the same durable file live.
      */
-    async run(repoRoot: string, buildCommand: string, logPath: string, preamble: string): Promise<BuildTermination> {
+    // eslint-disable-next-line @typescript-eslint/max-params
+    async run(
+        repoRoot: string, buildCommand: string, logPath: string, preamble: string, env: NodeJS.ProcessEnv,
+    ): Promise<BuildTermination> {
         this.files.rotate(logPath);
         const fd = fs.openSync(logPath, 'w');
         // The machine-wide build queue's line ("queued at position N … slot acquired after Xm Ys", #1474),
@@ -181,7 +184,7 @@ export class BuildGateLog {
         // the one CliExitError.
         // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
         try {
-            return this.recordTermination(await this.processes.runShellToFile(buildCommand, repoRoot, fd), fd, logPath);
+            return this.recordTermination(await this.processes.runShellToFile(buildCommand, repoRoot, fd, env), fd, logPath);
         } finally {
             clearInterval(timer);
             fs.closeSync(fd);
@@ -189,15 +192,17 @@ export class BuildGateLog {
     }
 
     /** Human-only variant: preserve the durable log and follow its appended bytes live. */
+    // eslint-disable-next-line @typescript-eslint/max-params
     runStreaming(
         repoRoot: string,
         buildCommand: string,
         logPath: string,
         preamble: string,
+        env: NodeJS.ProcessEnv,
     ): Promise<BuildTermination> {
         // run() synchronously rotates and opens the file before reaching its first await, so the follower
         // cannot accidentally replay the previous build that was at this path.
-        const completion = this.run(repoRoot, buildCommand, logPath, preamble);
+        const completion = this.run(repoRoot, buildCommand, logPath, preamble, env);
         const follower = new BuildLogFollower(logPath, this.stageConsole);
         follower.start();
         return completion.finally((): void => follower.stop());

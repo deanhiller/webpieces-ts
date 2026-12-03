@@ -61,8 +61,11 @@ export abstract class NativeProcessApi {
     /**
      * Run `command` through the shell with stdout AND stderr redirected to the open file descriptor
      * `outputFd`, resolving when it exits. For a long build whose full output belongs in a log file and
-     * must not occupy this process's memory.
+     * must not occupy this process's memory. `env` is the command's WHOLE environment — the build gate passes
+     * its own so a build's node processes carry the repo's name (#1483).
      */
-    abstract runShellToFile(command: string, cwd: string, outputFd: number): Promise<ShellTerminationDto>;
+    abstract runShellToFile(
+        command: string, cwd: string, outputFd: number, env: NodeJS.ProcessEnv,
+    ): Promise<ShellTerminationDto>;
 }
 new ProcessEdgeCopies().register(NativeProcessApi);

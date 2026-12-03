@@ -30,6 +30,7 @@ graph TD
     BuildArtifactGate["BuildArtifactGate"]
     BuildCommand["BuildCommand"]
     BuildGateLog["BuildGateLog"]
+    BuildProcessName["BuildProcessName"]
     BuildPushDevCommand["BuildPushDevCommand"]
     BuildQueue["BuildQueue"]
     BuildQueueCommand["BuildQueueCommand"]
@@ -174,6 +175,7 @@ graph TD
     BranchReaper --> MergedBranchesService
     BuildAffected --> BranchIdentity
     BuildAffected --> BuildGateLog
+    BuildAffected --> BuildProcessName
     BuildAffected --> BuildQueue
     BuildAffected --> BuildsLog
     BuildAffected --> HomeConfigService
@@ -191,6 +193,9 @@ graph TD
     BuildGateLog --> GitProcessApi
     BuildGateLog --> NativeProcessApi
     BuildGateLog --> StageOutputLog
+    BuildProcessName --> AtomicFile
+    BuildProcessName --> DotWebpieces
+    BuildProcessName --> MachineApi
     BuildPushDevCommand --> AiBranchName
     BuildPushDevCommand --> BuildAffected
     BuildPushDevCommand --> DevBuild
@@ -213,6 +218,7 @@ graph TD
     BuildQueue --> TimerApi
     BuildQueueCommand --> BuildQueue
     BuildQueueCommand --> BuildQueueMemory
+    BuildQueueCommand --> BuildQueueView
     BuildQueueCommand --> BuildsLog
     BuildQueueCommand --> HomeConfigService
     BuildQueueCommand --> MachineApi

@@ -14,7 +14,7 @@ import { ReviewUpsertPrCommand } from './commands/review-upsert-pr-command';
 import { ReapWorktreeCommand } from './commands/reap-worktree-command';
 import { BuildCommand, BuildOptions } from './commands/build-command';
 import { AwaitReviewsCommand } from './commands/await-reviews-command';
-import { BuildQueueCommand } from './commands/build-queue-command';
+import { BuildQueueCommand, BuildQueueOptions } from './commands/build-queue-command';
 import {
     ReviewBudgetCheckOptions,
     WriteReviewCommand,
@@ -133,8 +133,8 @@ export class PrGateApp {
      * queued ones in order with an estimated start. Read-only, so it is never blocked: not during a
      * dev-deploy resolve, and not in any branch state.
      */
-    buildQueue(write: (text: string) => void): Promise<void> {
-        return this.buildQueueCommand.run(write);
+    buildQueue(options: BuildQueueOptions, write: (text: string) => void): Promise<void> {
+        return this.buildQueueCommand.run(options, write);
     }
 
     /**

@@ -1,7 +1,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { GitProcessClient, NativeProcessClient, PROCESS_KILLED, PROCESS_NOT_STARTED } from '@webpieces/tooling-common';
+import {
+    GitProcessClient, MachineClient, NativeProcessClient, PROCESS_KILLED, PROCESS_NOT_STARTED,
+} from '@webpieces/tooling-common';
 
 import { specTempDirs } from '../spec-temp-dirs';
 
@@ -98,14 +100,14 @@ describe('NativeProcessClient', () => {
         const file = path.join(dir, 'build.log');
         const fd = fs.openSync(file, 'w');
         const ended = await new NativeProcessClient().runShellToFile(
-            'echo out-line; echo err-line 1>&2; awk \'BEGIN{for(i=0;i<5000;i++) print "line-" i}\'; exit 7 # a trailing comment',
-            dir, fd);
+            'echo out-line $WP_SPEC_MARK; echo err-line 1>&2; awk \'BEGIN{for(i=0;i<5000;i++) print "line-" i}\'; exit 7 # a trailing comment',
+            dir, fd, { ...process.env, WP_SPEC_MARK: 'from-env' });
         fs.closeSync(fd);
 
         expect(ended.code).toBe(7);
         expect(ended.signal).toBeNull();
         const body = fs.readFileSync(file, 'utf8');
-        expect(body).toContain('out-line');
+        expect(body).toContain('out-line from-env');
         expect(body).toContain('err-line');
         expect(body.trim().split('\n')).toHaveLength(5002);
         expect(body).toContain('line-4999');
@@ -114,7 +116,7 @@ describe('NativeProcessClient', () => {
     it('runShellToFile reports a command killed by a signal', async () => {
         const dir = scratch();
         const fd = fs.openSync(path.join(dir, 'build.log'), 'w');
-        const ended = await new NativeProcessClient().runShellToFile('kill -TERM $$', dir, fd);
+        const ended = await new NativeProcessClient().runShellToFile('kill -TERM $$', dir, fd, process.env);
         fs.closeSync(fd);
         expect(ended.code).toBeNull();
         expect(ended.signal).toBe('SIGTERM');
@@ -123,8 +125,45 @@ describe('NativeProcessClient', () => {
     it('runShellToFile reports a command that could not be started instead of throwing', async () => {
         const dir = scratch();
         const fd = fs.openSync(path.join(dir, 'build.log'), 'w');
-        const ended = await new NativeProcessClient().runShellToFile('echo never', path.join(dir, 'gone'), fd);
+        const ended = await new NativeProcessClient().runShellToFile('echo never', path.join(dir, 'gone'), fd, process.env);
         fs.closeSync(fd);
         expect(ended.startError).toContain('ENOENT');
+    });
+});
+
+describe('MachineClient — the machine edge speaks ps and link(2) correctly (#1483)', () => {
+    it('reads this process\'s own start time: at or before now, and no earlier than its uptime says', () => {
+        const before = Date.now();
+        const started = new MachineClient().processStartMs(process.pid);
+        expect(started).not.toBeNull();
+        // `ps` lstart is whole seconds, truncated down — hence the margin.
+        expect(started as number).toBeLessThanOrEqual(before);
+        expect(started as number).toBeGreaterThanOrEqual(before - process.uptime() * 1000 - 2_000);
+    });
+
+    it('answers unknown, never a time, for a pid no process holds', () => {
+        expect(new MachineClient().processStartMs(2 ** 31 - 2)).toBeNull();
+    });
+
+    it('hard-links a binary, leaves a current link alone, and replaces a stale one', () => {
+        const dir = scratch();
+        const binary = path.join(dir, 'node');
+        fs.writeFileSync(binary, 'v1');
+        const link = path.join(dir, 'bin', 'repo', 'wp-repo');
+        const machine = new MachineClient();
+        expect(machine.ensureHardLink(binary, link)).toBe('');
+        expect(fs.statSync(link).ino).toBe(fs.statSync(binary).ino);
+        expect(machine.ensureHardLink(binary, link)).toBe('');
+
+        // The node binary was replaced by a new file (an upgrade): the link must follow it.
+        fs.rmSync(binary);
+        fs.writeFileSync(binary, 'v2');
+        expect(machine.ensureHardLink(binary, link)).toBe('');
+        expect(fs.readFileSync(link, 'utf8')).toBe('v2');
+    });
+
+    it('returns why it could not link instead of throwing', () => {
+        const dir = scratch();
+        expect(new MachineClient().ensureHardLink(path.join(dir, 'missing'), path.join(dir, 'l'))).toContain('ENOENT');
     });
 });

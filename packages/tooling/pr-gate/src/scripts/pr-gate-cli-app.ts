@@ -15,6 +15,7 @@ import { bindingScopeValues, injectable } from 'inversify';
 
 import { AwaitChecksArgs } from './commands/await-checks-command';
 import { BuildOptions } from './commands/build-command';
+import { BuildQueueOptions } from './commands/build-queue-command';
 import {
     CleanupOptions,
     CleanupUsage,
@@ -47,6 +48,7 @@ const FILE = '--file';
 const FORCE = '--force';
 const LIST = '--list';
 const PR = '--pr';
+const RELEASE = '--release';
 const REMOVE = '--remove';
 
 /** Stable application boundary for every published `wp-*` command. */
@@ -193,8 +195,9 @@ export class PrGateCliApp {
             return true;
         }
         if (binName === 'wp-build-queue') {
-            this.parse(invocation, this.buildQueueUsage());
-            await this.app.buildQueue((text: string): void => invocation.stdout.write(text));
+            const args = this.parse(invocation, this.buildQueueUsage());
+            const options = new BuildQueueOptions(args.has(RELEASE), args.value(RELEASE));
+            await this.app.buildQueue(options, (text: string): void => invocation.stdout.write(text));
             return true;
         }
         if (binName === 'wp-cleanup') {
@@ -331,7 +334,16 @@ export class PrGateCliApp {
     private buildQueueUsage(): CliUsage {
         return new CliUsage(
             'wp-build-queue',
-            'Show the machine-wide build queue (read-only): running builds, then queued ones with an estimated start.',
+            'Show the machine-wide build queue (read-only): running builds with their queue wait and build time, ' +
+                'then queued ones with an estimated start.',
+            [
+                new CliFlag(
+                    RELEASE,
+                    'Free the slot of a build that died without finishing: write its DONE-FAIL row (exit=137) and ' +
+                        'refresh the status file. Refused for a build that is still running.',
+                    true,
+                ),
+            ],
         );
     }
 

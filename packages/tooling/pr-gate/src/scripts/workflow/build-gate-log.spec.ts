@@ -121,8 +121,8 @@ describe('BuildGateLog rotation', () => {
         const p = await log.pathFor(dir, BUILD_STAGE);
         build('pnpm build', feature.processes.exited(0, 'first-run\n'));
         build('pnpm build', feature.processes.exited(0, 'second-run\n'));
-        await log.run(dir, 'pnpm build', p, '');
-        await log.run(dir, 'pnpm build', p, '');
+        await log.run(dir, 'pnpm build', p, '', process.env);
+        await log.run(dir, 'pnpm build', p, '', process.env);
         expect(fs.readFileSync(p, 'utf8')).toContain('second-run');
         expect(fs.readFileSync(p, 'utf8')).not.toContain('first-run');
         expect(fs.readFileSync(files.backupPathFor(p), 'utf8')).toContain('first-run');
@@ -142,7 +142,7 @@ describe('BuildGateLog capture', () => {
         const log = newLog();
         const p = await log.pathFor(dir, BUILD_STAGE);
         build('pnpm build', feature.processes.exited(0, 'first\nsecond\n'));
-        await log.runStreaming(dir, 'pnpm build', p, '');
+        await log.runStreaming(dir, 'pnpm build', p, '', process.env);
         expect(output.join('')).toContain('first');
         expect(output.join('')).toContain('second');
         expect(fs.readFileSync(p, 'utf8')).toBe('first\nsecond\n');
@@ -153,7 +153,7 @@ describe('BuildGateLog capture', () => {
         const log = newLog();
         const p = await log.pathFor(dir, BUILD_STAGE);
         build('pnpm build', feature.processes.exited(0, 'out-line\nerr-line\n'));
-        const termination = await log.run(dir, 'pnpm build', p, '');
+        const termination = await log.run(dir, 'pnpm build', p, '', process.env);
         expect(termination).toEqual(new BuildTermination(0, null, REASON_SUCCESS));
         // ONE shell command, run in the repo, writing into the log — never a pipeline whose status lies.
         expect(feature.processes.shellCalls.map((c): string => `${c.cwd ?? ''}: ${c.args[0]}`)).toEqual([`${dir}: pnpm build`]);
@@ -172,7 +172,7 @@ describe('BuildGateLog capture', () => {
         const log = newLog();
         const p = await log.pathFor(dir, BUILD_STAGE);
         build('pnpm build', feature.processes.exited(7, 'boom\n'));
-        expect(await log.run(dir, 'pnpm build', p, '')).toEqual(
+        expect(await log.run(dir, 'pnpm build', p, '', process.env)).toEqual(
             new BuildTermination(7, null, REASON_EXIT_CODE),
         );
         expect(fs.readFileSync(p, 'utf8')).toContain('boom');
@@ -184,7 +184,7 @@ describe('BuildGateLog capture', () => {
         const p = await log.pathFor(dir, BUILD_STAGE);
         // A command that never starts fails CLOSED to 1 — a build that never ran is never green.
         build('pnpm build', feature.processes.notStarted('spawn /bin/sh ENOENT'));
-        expect(await log.run(dir, 'pnpm build', p, '')).toEqual(new BuildTermination(1, null, REASON_NOT_STARTED));
+        expect(await log.run(dir, 'pnpm build', p, '', process.env)).toEqual(new BuildTermination(1, null, REASON_NOT_STARTED));
         expect(fs.readFileSync(p, 'utf8')).toContain('The build command could not be started: spawn /bin/sh ENOENT');
     });
 
@@ -195,7 +195,7 @@ describe('BuildGateLog capture', () => {
         const p = await log.pathFor(dir, BUILD_STAGE);
         const many = Array.from({ length: 5000 }, (_v: unknown, i: number): string => `line-${i}`).join('\n') + '\n';
         build('pnpm build', feature.processes.exited(0, many));
-        await log.run(dir, 'pnpm build', p, '');
+        await log.run(dir, 'pnpm build', p, '', process.env);
         const lines = fs.readFileSync(p, 'utf8').trim().split('\n');
         expect(lines.length).toBe(5000);
         expect(lines[4999]).toBe('line-4999');
@@ -206,7 +206,7 @@ describe('BuildGateLog capture', () => {
         const log = newLog();
         const p = await log.pathFor(dir, BUILD_STAGE);
         build('pnpm build # a trailing comment', feature.processes.exited(0, 'kept\n'));
-        expect(await log.run(dir, 'pnpm build # a trailing comment', p, '')).toEqual(
+        expect(await log.run(dir, 'pnpm build # a trailing comment', p, '', process.env)).toEqual(
             new BuildTermination(0, null, REASON_SUCCESS),
         );
         expect(fs.readFileSync(p, 'utf8')).toContain('kept');
@@ -218,7 +218,7 @@ describe('BuildGateLog capture', () => {
         const log = newLog();
         const p = await log.pathFor(dir, BUILD_STAGE);
         build('pnpm build', feature.processes.killed('SIGTERM'));
-        const termination = await log.run(dir, 'pnpm build', p, '');
+        const termination = await log.run(dir, 'pnpm build', p, '', process.env);
         expect(termination).toEqual(new BuildTermination(null, 'SIGTERM', REASON_SIGNAL));
         expect(fs.readFileSync(p, 'utf8')).toContain(
             'Build process termination: exit code null; signal SIGTERM; reason signal.',
@@ -232,7 +232,7 @@ describe('BuildGateLog capture', () => {
         const log = newLog();
         const p = await log.pathFor(dir, BUILD_STAGE);
         build('pnpm build', feature.processes.exited(130, ' NX   Running target ci failed\n\nFailed tasks:\n\n- a:ci\n'));
-        expect(await log.run(dir, 'pnpm build', p, '')).toEqual(new BuildTermination(130, null, REASON_TASKS_FAILED));
+        expect(await log.run(dir, 'pnpm build', p, '', process.env)).toEqual(new BuildTermination(130, null, REASON_TASKS_FAILED));
     });
 
     it('leaves no side files beside the log', async () => {
@@ -240,7 +240,7 @@ describe('BuildGateLog capture', () => {
         const log = newLog();
         const p = await log.pathFor(dir, BUILD_STAGE);
         build('pnpm build', feature.processes.exited(3));
-        await log.run(dir, 'pnpm build', p, '');
+        await log.run(dir, 'pnpm build', p, '', process.env);
         expect(fs.existsSync(`${p}.status`)).toBe(false);
     });
 });
@@ -300,8 +300,8 @@ describe('BuildGateLog messages', () => {
         const p = await log.pathFor(dir, BUILD_STAGE);
         build('pnpm build', feature.processes.exited(0, 'first-run\n'));
         build('pnpm build', feature.processes.exited(0, 'second-run\n'));
-        await log.run(dir, 'pnpm build', p, '');
-        await log.run(dir, 'pnpm build', p, '');
+        await log.run(dir, 'pnpm build', p, '', process.env);
+        await log.run(dir, 'pnpm build', p, '', process.env);
         const msg = log.successMessage(p);
         expect(msg).toContain('Build success');
         expect(msg).toContain(`FullLog : ${p}`);
@@ -317,7 +317,7 @@ describe('BuildGateLog messages', () => {
         const log = newLog();
         const p = await log.pathFor(dir, BUILD_STAGE);
         build('pnpm build', feature.processes.exited(0, 'only-run\n'));
-        await log.run(dir, 'pnpm build', p, '');
+        await log.run(dir, 'pnpm build', p, '', process.env);
         const msg = log.successMessage(p);
         expect(msg).toContain('this is the first, so there is none yet');
         expect(msg).not.toContain('is backed up to build.log.bak every run');
