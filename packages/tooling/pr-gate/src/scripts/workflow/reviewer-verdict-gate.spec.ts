@@ -279,15 +279,15 @@ describe('optional checklists — declined is fine, refused is not', () => {
 });
 
 /**
- * ══ turnOffAllReviewers reaches THIS gate through the scan, and nowhere else ════════════════════════
+ * ══ reviewer suppression reaches THIS gate through the scan, and nowhere else ═══════════════════════
  *
- * `wp-finish-upsert-pr` blocks on `scan.outstanding`, and ChecklistScanner is the ONE place the kill
- * switch is read — so a suppressed scan arrives here already owing nothing and this gate has no
+ * `wp-finish-upsert-pr` blocks on `scan.outstanding`, and ChecklistScanner is the ONE place suppression
+ * (`reviewerAgents: 0`) is decided — so a suppressed scan arrives here already owing nothing and this gate has no
  * flag-awareness of its own. That is the design being pinned: a second check in here would be a second
  * answer to "does this branch owe review?", free to disagree with the one stage ② printed.
  *
  * The fixture therefore builds the scan the SCANNER would build under suppression — every verdict-bearing
- * list empty, `reviewersDisabled` true — rather than mocking the home config, because what finish
+ * list empty, `reviewersDisabled` true — rather than mocking the config, because what finish
  * actually sees is a ChecklistScan and nothing else.
  */
 describe('a SUPPRESSED scan owes nothing, so finish does not block', () => {

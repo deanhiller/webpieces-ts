@@ -271,7 +271,7 @@ describe('migrate', () => {
      * NOT EVERY RETIREMENT IS A RENAME, and the migrator used to assume it was.
      *
      * `whole-repo-build-guard` moved OUT of webpieces.config.json entirely, so its `movedTo` is the PROSE
-     * destination `~/.webpieces/config.json → experimental.whole-repo-build-guard` rather than a sibling
+     * destination (the guard is always on now, issue #1494) rather than a sibling
      * key. The old `section[entry.movedTo] = section[entry.key]` therefore created a hookGuards entry
      * literally NAMED that whole sentence — a key no validator knows, reported as another unknown rule on
      * the very next run. A cure that manufactures a fresh instance of the fault it is curing.

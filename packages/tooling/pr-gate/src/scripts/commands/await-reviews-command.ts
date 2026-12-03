@@ -79,7 +79,7 @@ export class AwaitReviewsCommand {
 
     private reportDisabled(suppressed: readonly RequiredChecklist[]): void {
         this.stageConsole.say(
-            `\n⚫ Every reviewer is switched off on this machine (experimental.turnOffAllReviewers), so `
+            `\n⚫ Every reviewer is switched off for this project (commands.pr-gate.reviewerAgents: 0), so `
             + `${String(suppressed.length)} checklist(s) that would have run are not running. There is `
             + 'nothing to wait for.\n');
     }

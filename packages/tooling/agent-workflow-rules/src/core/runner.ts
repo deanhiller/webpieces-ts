@@ -444,9 +444,8 @@ function misplacedCdBlock(command: string, tree: EffectiveTree): BlockedResult |
  * The KEYLESS bash guards, deliberately kept OUT of the config-driven rule set. They have no
  * webpieces.config.json entry at all, so passing them through checkConfigSync would make every
  * consumer's next Bash call a fault-Y block ("this rule has no entry") for a feature nobody opted into
- * — which is exactly what whole-repo-build-guard did on its first release. Each one decides for itself
- * whether it acts: whole-repo-build-guard reads ~/.webpieces/config.json for a machine-local OPT-IN
- * (absent means OFF); commit-message-substitution-guard and build-output-pipe-guard act unconditionally.
+ * — which is exactly what whole-repo-build-guard did on its first release. All of them act
+ * unconditionally (whole-repo-build-guard's machine-local opt-in was ended by a human on issue #1494).
  * They still honour excludePaths, and they do not run in `rules` mode (code-style-only hook).
  */
 // webpieces-disable no-function-outside-class -- sibling of the module-scope runner helpers; the whole file is functions and a lone class here would break its shape

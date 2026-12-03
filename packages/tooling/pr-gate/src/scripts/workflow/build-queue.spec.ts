@@ -173,7 +173,7 @@ describe('the queue is opt-in: an absent key is exactly the behaviour before the
 
     it('a config file without the key is the same as no file', async () => {
         fs.mkdirSync(dotWebpieces(), { recursive: true });
-        fs.writeFileSync(dotWebpieces('config.json'), JSON.stringify({ experimental: { 'orphan-dir-sweep': false } }));
+        fs.writeFileSync(dotWebpieces('config.json'), JSON.stringify({ experimental: { _doc: 'a file that names no queue key' } }));
         const a = build('a');
         await settle();
         await a.end();

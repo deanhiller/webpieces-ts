@@ -64,16 +64,11 @@ pnpm nx run-many -t ci -p a b        # a couple of projects, named explicitly
 
 `pnpm run build-all` (and `nx run-many` with no `-p`, `nx affected` with no `--base`, and a bare
 `pnpm exec vitest run`) is what `whole-repo-build-guard` refuses, naming `pnpm wp-build` in its place.
-That guard is **EXPERIMENTAL and OFF unless this machine opts in** — the one thing that turns it on is
-
-```json
-{ "experimental": { "whole-repo-build-guard": true } }
-```
-
-in the optional, untracked `~/.webpieces/config.json`. There is no `webpieces.config.json` entry for it.
-A missing file, a missing `experimental` section, a missing key and an explicit `false` are all the same
-state: OFF. That direction is policy — every `experimental.*` flag ships OFF and stays OFF for two
-years. The rule above holds either way: run `pnpm wp-build`, guard or no guard. The `build-all` script
+That guard is **always on**, for every machine, with no switch anywhere: it used to be an experiment
+behind `experimental.whole-repo-build-guard` in `~/.webpieces/config.json`, and a human ended that
+experiment on issue #1494 (Dean, 2026-12-03). A machine whose file still carries the key gets a one-line
+notice that it can be deleted, never a rejection. There is no `webpieces.config.json` entry for it
+either. The `build-all` script
 stays in `package.json` on purpose — a human running it once is fine; an agent running it in a loop is
 the problem, and a PreToolUse hook only ever sees the agent.
 

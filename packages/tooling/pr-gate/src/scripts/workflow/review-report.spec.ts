@@ -567,9 +567,10 @@ describe('carried, stale and rejected verdicts are each printed with their reaso
 });
 
 /**
- * ══ turnOffAllReviewers — the ONE output that must never be quiet ═══════════════════════════════════
+ * ══ reviewerAgents: 0 — the ONE output that must never be quiet ═════════════════════════════════════
  *
- * With the kill switch on, this stage prints the only local warning that an UNREVIEWED PR is about to be
+ * With every reviewer suppressed (the machine-local `turnOffAllReviewers` switch was deleted on #1494, so
+ * the project's `reviewerAgents: 0` is the only way in), this stage prints the only local warning that an UNREVIEWED PR is about to be
  * posted. Two failure modes are pinned here, and they pull in opposite directions:
  *
  *   • too quiet — a suppressed run renders as the ordinary "nothing matched this diff" all-clear, which
@@ -577,9 +578,10 @@ describe('carried, stale and rejected verdicts are each printed with their reaso
  *   • too loud in the wrong way — a spawn block for reviewers that were never briefed, i.e. an
  *     instruction naming an instructions file that does not exist. An agent obeys it and loops.
  */
-describe('turnOffAllReviewers — the suppression is stated, and nothing is offered to spawn', () => {
+describe('suppressed reviewers — the suppression is stated, and nothing is offered to spawn', () => {
     const suppressedInput = (): ReviewReportInput => {
         const input = inputWith(3, 0); // applicable is 0 BY DECREE — the scanner emptied it
+        input.reviewer = new ReviewerAgentPolicy('webpieces-reviewer', 0);
         input.reviewersSuppressed = true;
         input.suppressed = [
             new RequiredChecklist('db-migration-reviewer', POLICY, '', ['db/1.sql'], ['**/*.sql'], true),
@@ -593,13 +595,15 @@ describe('turnOffAllReviewers — the suppression is stated, and nothing is offe
     it('says ALL reviewers were suppressed, in the heading and in the body', () => {
         const text = suppressed();
         expect(text).toContain('ALL REVIEWERS SUPPRESSED');
-        expect(text).toContain('ALL REVIEWER SUBAGENTS ARE SWITCHED OFF');
+        expect(text).toContain('ALL REVIEWER SUBAGENTS ARE DISABLED');
     });
 
-    it('names the FLAG and the FILE it came from — the only actionable thing here', () => {
+    it('names the KEY and the FILE it came from — and never the deleted machine-local switch', () => {
         const text = suppressed();
-        expect(text).toContain('turnOffAllReviewers');
-        expect(text).toContain('~/.webpieces/config.json');
+        expect(text).toContain('commands.pr-gate.reviewerAgents: 0');
+        expect(text).toContain('webpieces.config.json');
+        expect(text).not.toContain('turnOffAllReviewers');
+        expect(text).not.toContain('~/.webpieces/config.json');
     });
 
     it('lists every suppressed checklist and marks the REQUIRED ones as suppressed anyway', () => {
@@ -630,8 +634,8 @@ describe('turnOffAllReviewers — the suppression is stated, and nothing is offe
         expect(text.indexOf(REVIEW_PATH)).toBeLessThan(text.indexOf('pnpm wp-finish-upsert-pr'));
     });
 
-    // OFF is byte-for-byte today's output — the flag adds nothing to a machine that never set it.
-    it('changes NOTHING when the flag is off', () => {
+    // Not suppressed is byte-for-byte the ordinary output.
+    it('changes NOTHING when reviewers are not suppressed', () => {
         expect(report.render(inputWith(3, 0))).toBe(nothingMatched());
         expect(report.render(withOneOwedReviewer())).not.toContain('SUPPRESSED');
     });

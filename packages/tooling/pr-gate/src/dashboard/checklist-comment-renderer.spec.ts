@@ -226,7 +226,7 @@ describe('ChecklistCommentRenderer.render — optional checklists', () => {
 });
 
 /**
- * ══ turnOffAllReviewers on the 2nd comment ══════════════════════════════════════════════════════════
+ * ══ suppressed reviewers (reviewerAgents: 0) on the 2nd comment ═══════════════════════════════════
  *
  * Three sentences in the ordinary comment become FALSE under suppression, and none of them is fixable by
  * adding a line: the roll-up counts matched checklists as "skipped ✅", the provenance line attests that
@@ -236,7 +236,7 @@ describe('ChecklistCommentRenderer.render — optional checklists', () => {
  * The checkbox is the sharpest of the three. `reviewerRan` is true for any REQUIRED checklist that
  * applied, so the ordinary roster would tick every required reviewer's box on a PR none of them opened.
  */
-describe('turnOffAllReviewers — the comment says nobody looked', () => {
+describe('suppressed reviewers — the comment says nobody looked', () => {
     const suppressed = (): string =>
         renderChecklistComment([ranRow('db-reviewer', CK_MISSING), skippedRow('a11y-reviewer')], true, true, 1);
 
@@ -244,10 +244,11 @@ describe('turnOffAllReviewers — the comment says nobody looked', () => {
         expect(suppressed()).toContain('⚫ ALL SUPPRESSED (1 of 2 would have run)');
     });
 
-    it('names the flag and the machine-local file, and says it is not an all-clear', () => {
+    it('names the project key, never the deleted machine-local switch, and says it is not an all-clear', () => {
         const md = suppressed();
-        expect(md).toContain('turnOffAllReviewers');
-        expect(md).toContain('~/.webpieces/config.json');
+        expect(md).toContain('reviewerAgents: 0');
+        expect(md).not.toContain('turnOffAllReviewers');
+        expect(md).not.toContain('~/.webpieces/config.json');
         expect(md).toContain('not an all-clear');
         expect(md).toContain('1 of the suppressed checklist(s) were REQUIRED');
     });

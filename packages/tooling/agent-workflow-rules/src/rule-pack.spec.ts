@@ -84,9 +84,7 @@ it('catalogs the actual keyless guards and reserves fixed invariants outside con
     for (const guard of loadKeylessBashRules('pnpm wp-ci')) {
         const entry = registry.safeguardCatalog().find((entry) => entry.id === guard.name)!;
         expect(entry).toBeDefined();
-        expect(entry.activation).toBe(
-            guard.name === 'whole-repo-build-guard' ? 'experimental' : 'fixed',
-        );
+        expect(entry.activation).toBe('fixed');
     }
     for (const id of Object.values(L0_FAULT_NAMES)) {
         expect(registry.safeguardCatalog().find((entry) => entry.id === id)?.activation).toBe(

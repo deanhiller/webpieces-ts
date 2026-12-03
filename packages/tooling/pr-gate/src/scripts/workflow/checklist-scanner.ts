@@ -1,6 +1,6 @@
 import {
     ChangedFilesOptions, ChecklistDefinition, ChecklistResult, ChecklistReviewContext, DiffScope,
-    HomeConfigService, RequiredChecklist, ReviewJsonService, VERDICT_RED, summaryJsonPath,
+    RequiredChecklist, ReviewJsonService, VERDICT_RED, summaryJsonPath,
 } from '@webpieces/rules-config';
 import { injectable, bindingScopeValues } from 'inversify';
 import { AiBranchName } from './git-readAiBranchName';
@@ -102,8 +102,7 @@ export class ChecklistScan {
      */
     optionalNotRun: RequiredChecklist[];
     /**
-     * TRUE when either this machine's `experimental.turnOffAllReviewers` switch is on or the project sets
-     * `commands.pr-gate.reviewerAgents: 0`, and therefore when `applicable`, `reviewed`,
+     * TRUE when the project sets `commands.pr-gate.reviewerAgents: 0`, and therefore when `applicable`, `reviewed`,
      * `outstanding`, `results`, `optionalNotRun` and `formatErrors` above are ALL EMPTY BY DECREE rather
      * than because nothing matched. Those two states are indistinguishable from the empty lists alone,
      * and telling them apart is the entire reason this field exists: an unreviewed PR must never render
@@ -113,8 +112,9 @@ export class ChecklistScan {
      * suppression, so every reader can still say WHAT was switched off — including which REQUIRED
      * checklists would otherwise have run.
      *
-     * See `HOME_KEY_TURN_OFF_ALL_REVIEWERS` in rules-config for the flag's contract; it is an
-     * `experimental.*` flag, so only a human ever ends it.
+     * The machine-local `experimental.turnOffAllReviewers` kill switch that used to set this too was
+     * DELETED on issue #1494 (a human's decision): reviewers can no longer be switched off machine-wide.
+     * Emergencies use the `/hotfix/` flow (`wp-upsert-hotfix-pr`), which never spawns reviewers.
      */
     reviewersDisabled: boolean;
     /**
@@ -240,9 +240,6 @@ export class ChecklistScanner {
         private readonly diffBasisResolver: DiffBasisResolver,
         private readonly prContextWriter: PrContextWriter,
         private readonly reviewJsonService: ReviewJsonService,
-        // Injected BY TYPE (no Symbol token, per CLAUDE.md) so the ONE reviewer kill switch is read in the
-        // ONE place that computes what a branch owes — see the suppression note on `scan`.
-        private readonly homeConfig: HomeConfigService,
         private readonly scopeHasher: ChecklistScopeHasher,
         private readonly verdictProvenance: VerdictProvenanceService,
         private readonly receipts: ReviewStageReceiptService,
@@ -276,9 +273,8 @@ export class ChecklistScanner {
         const context = opts.contextStage === ''
             ? this.prContextWriter.contextFor(repoRoot, featureName, basis)
             : await this.prContextWriter.ensure(repoRoot, featureName, basis, opts.contextStage, changedFiles);
-        const homeConfig = this.homeConfig.load();
         const projectDisabled = defined.some((d: ChecklistDefinition): boolean => d.reviewer.maxAgents === 0);
-        if (homeConfig.turnOffAllReviewers || projectDisabled) {
+        if (projectDisabled) {
             // EMPTY: applicable, reviewed, outstanding, formatErrors, results, optionalNotRun. INTACT:
             // defined, roster, basis, changedFiles, context — so every downstream reader can still say
             // WHAT was suppressed, which is the difference between an honest record and a silent one.

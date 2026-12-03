@@ -6,7 +6,7 @@ import { InformAiError } from '@webpieces/tooling-common';
 import { toError } from '@webpieces/tooling-common/to-error';
 import {
     DEFAULT_MAX_CONCURRENT_BUILDS, HomeConfig, HomeConfigService,
-    HOME_EXPERIMENTAL_SECTION, HOME_KEY_ORPHAN_DIR_SWEEP,
+    HOME_EXPERIMENTAL_SECTION, HOME_KEY_MAX_CONCURRENT_BUILDS,
     ALLOWED_EXPERIMENTAL, ALLOWED_TOP_LEVEL,
 } from './home-config';
 import { DOCUMENTATION_KEYS, HOME_KEY_DOC, HOME_KEY_AI_DOC } from './home-config-doc-keys';
@@ -88,14 +88,14 @@ describe('_doc / _aiDoc are understood documentation keys, not unknown ones', ()
     it.each(DOCUMENTATION_KEYS)('%s inside experimental is accepted with NO warning', (key: string): void => {
         const home = fakeHome();
         writeConfig(home, JSON.stringify({
-            [HOME_EXPERIMENTAL_SECTION]: { [key]: 'why this machine opted in', [HOME_KEY_ORPHAN_DIR_SWEEP]: true },
+            [HOME_EXPERIMENTAL_SECTION]: { [key]: 'why this machine opted in', [HOME_KEY_MAX_CONCURRENT_BUILDS]: 2 },
         }));
 
         let loaded: HomeConfig | null = null;
         const warnings = captureWarnings((): void => { loaded = new HomeConfigService().load(home); });
 
         expect(warnings).toBe('');
-        expect(loaded?.orphanDirSweep).toBe(true);
+        expect(loaded?.maxConcurrentBuilds).toBe(2);
     });
 
     it('a documentation key changes nothing — it is IGNORED, not a setting', (): void => {
@@ -104,8 +104,7 @@ describe('_doc / _aiDoc are understood documentation keys, not unknown ones', ()
 
         const loaded = new HomeConfigService().load(home);
 
-        expect(loaded.wholeRepoBuildGuard).toBe(false);
-        expect(loaded.orphanDirSweep).toBe(false);
+        expect(loaded.buildQueue).toBe(false);
         expect(loaded.maxConcurrentBuilds).toBe(DEFAULT_MAX_CONCURRENT_BUILDS);
     });
 

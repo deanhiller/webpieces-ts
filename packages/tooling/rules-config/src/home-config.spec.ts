@@ -5,12 +5,10 @@ import * as path from 'path';
 import { InformAiError } from '@webpieces/tooling-common';
 import { toError } from '@webpieces/tooling-common/to-error';
 import {
-    DEFAULT_MAX_CONCURRENT_BUILDS, HomeConfig, HomeConfigService, RETIRED_HOME_CONFIG_KEYS,
-    HOME_EXPERIMENTAL_SECTION, HOME_KEY_WHOLE_REPO_BUILD_GUARD,
-    HOME_KEY_ORPHAN_DIR_SWEEP,
+    DEFAULT_MAX_CONCURRENT_BUILDS, HomeConfig, HomeConfigService, RETIRED_HOME_CONFIG_KEYS, ENDED_EXPERIMENTS,
+    HOME_EXPERIMENTAL_SECTION,
     HOME_KEY_MAX_CONCURRENT_BUILDS,
     HOME_KEY_BUILD_QUEUE_MEMORY_GUARD,
-    HOME_KEY_TURN_OFF_ALL_REVIEWERS,
     ALLOWED_EXPERIMENTAL, ALLOWED_EXPERIMENTAL_NUMBERS, ALLOWED_TOP_LEVEL,
     HOME_KEY_DOC, HOME_KEY_AI_DOC, DOCUMENTATION_KEYS,
 } from './home-config';
@@ -100,25 +98,25 @@ function loadError(home: string): InformAiError {
  */
 describe('ABSENT ~/.webpieces/config.json — the default state, and never an error', () => {
     it('returns all-defaults when the file does not exist', () => {
-        expect(new HomeConfigService().load(fakeHome()).orphanDirSweep).toBe(false);
+        expect(new HomeConfigService().load(fakeHome()).maxConcurrentBuilds).toBe(DEFAULT_MAX_CONCURRENT_BUILDS);
     });
 
     it('returns all-defaults when the ~/.webpieces DIRECTORY does not exist either', () => {
         const home = fakeHome();
         expect(fs.existsSync(path.join(home, '.webpieces'))).toBe(false);
-        expect(new HomeConfigService().load(home).orphanDirSweep).toBe(false);
+        expect(new HomeConfigService().load(home).maxConcurrentBuilds).toBe(DEFAULT_MAX_CONCURRENT_BUILDS);
     });
 
     it('returns all-defaults when ~/.webpieces is a FILE rather than a directory (ENOTDIR)', () => {
         const home = fakeHome();
         fs.writeFileSync(path.join(home, '.webpieces'), 'not a directory\n');
-        expect(new HomeConfigService().load(home).orphanDirSweep).toBe(false);
+        expect(new HomeConfigService().load(home).maxConcurrentBuilds).toBe(DEFAULT_MAX_CONCURRENT_BUILDS);
     });
 
     it('returns all-defaults when a DIRECTORY sits where config.json belongs (EISDIR)', () => {
         const home = fakeHome();
         fs.mkdirSync(path.join(home, '.webpieces', 'config.json'), { recursive: true });
-        expect(new HomeConfigService().load(home).orphanDirSweep).toBe(false);
+        expect(new HomeConfigService().load(home).maxConcurrentBuilds).toBe(DEFAULT_MAX_CONCURRENT_BUILDS);
     });
 
     it('returns all-defaults when the file is unreadable (EACCES)', () => {
@@ -127,7 +125,7 @@ describe('ABSENT ~/.webpieces/config.json — the default state, and never an er
         const home = fakeHome();
         const p = writeConfig(home, '{}');
         fs.chmodSync(p, 0o000);
-        expect(new HomeConfigService().load(home).orphanDirSweep).toBe(false);
+        expect(new HomeConfigService().load(home).maxConcurrentBuilds).toBe(DEFAULT_MAX_CONCURRENT_BUILDS);
         fs.chmodSync(p, 0o600);
     });
 
@@ -135,20 +133,6 @@ describe('ABSENT ~/.webpieces/config.json — the default state, and never an er
         const home = fakeHome();
         new HomeConfigService().load(home);
         expect(fs.readdirSync(home)).toEqual([]);
-    });
-
-    it('defaults every flag OFF on the bare data class too', () => {
-        expect(new HomeConfig(false, false, DEFAULT_MAX_CONCURRENT_BUILDS, false, false, null).wholeRepoBuildGuard).toBe(false);
-        expect(new HomeConfig(false, false, DEFAULT_MAX_CONCURRENT_BUILDS, false, false, null).orphanDirSweep).toBe(false);
-    });
-
-    /**
-     * whole-repo-build-guard reads OFF with no file. It is EXPERIMENTAL, and every experimental flag
-     * ships OFF and stays OFF for two years — a flag that arrives switched on is not an experiment, it
-     * is a behaviour change delivered by an upgrade nobody asked for.
-     */
-    it('reports whole-repo-build-guard OFF when the file does not exist', () => {
-        expect(new HomeConfigService().load(fakeHome()).wholeRepoBuildGuard).toBe(false);
     });
 
     /**
@@ -161,105 +145,59 @@ describe('ABSENT ~/.webpieces/config.json — the default state, and never an er
         const home = fakeHome();
         expect((): HomeConfig => new HomeConfigService().load(home)).not.toThrow();
         const loaded = new HomeConfigService().load(home);
-        expect(loaded.wholeRepoBuildGuard).toBe(false);
-        expect(loaded.orphanDirSweep).toBe(false);
-    });
-});
-
-describe('PRESENT ~/.webpieces/config.json — accepted shapes', () => {
-    it('is ON for the exact documented shape', () => {
-        const home = fakeHome();
-        writeConfig(home, JSON.stringify({ experimental: { 'whole-repo-build-guard': false, 'orphan-dir-sweep': true } }));
-        expect(new HomeConfigService().load(home).orphanDirSweep).toBe(true);
-    });
-
-    it('is OFF for an explicit false — declining a preference is not an error', () => {
-        const home = fakeHome();
-        writeConfig(home, JSON.stringify({ experimental: { 'whole-repo-build-guard': false, 'orphan-dir-sweep': false } }));
-        expect(new HomeConfigService().load(home).orphanDirSweep).toBe(false);
-    });
-
-    it('reads whole-repo-build-guard true and false, independently of orphan-dir-sweep', () => {
-        for (const on of [true, false]) {
-            const home = fakeHome();
-            writeConfig(home, JSON.stringify({ experimental: { 'whole-repo-build-guard': on, 'orphan-dir-sweep': false } }));
-            const loaded = new HomeConfigService().load(home);
-            expect(loaded.wholeRepoBuildGuard).toBe(on);
-            // The two keys are different features and neither implies the other — every key in this
-            // file stays optional and defaults OFF.
-            expect(loaded.orphanDirSweep).toBe(false);
-        }
+        expect(loaded.maxConcurrentBuilds).toBe(DEFAULT_MAX_CONCURRENT_BUILDS);
+        expect(loaded.buildQueue).toBe(false);
     });
 });
 
 /**
- * ══ turnOffAllReviewers — the PR-gate reviewer KILL SWITCH ══════════════════════════════════════════
+ * ══ ISSUE #1494 — three ENDED experiments, and the file must STILL LOAD ═══════════════════════════════
  *
- * The whole contract is on {@link HOME_KEY_TURN_OFF_ALL_REVIEWERS}; what is pinned here is the half a
- * test can see. It defaults OFF in all four flavours of "this machine did not opt in" — no file, no
- * `experimental` section, no key, and an explicit `false` — because those four are one state, and a
- * machine that never created this file must post PRs exactly as it did before this key existed.
- *
- * It is also covered, for free, by the two cross-version invariants above: both walk
- * `ALLOWED_EXPERIMENTAL` itself rather than a hand-written list, so this key is omittable-independently
- * and readable-beside-an-unknown-key without either test naming it. That is asserted below rather than
- * assumed, because "a new key is covered automatically" is exactly the kind of claim that quietly stops
- * being true.
+ * Dean ended `whole-repo-build-guard`, `orphan-dir-sweep` and `turnOffAllReviewers` on issue #1494, with a
+ * hard constraint: ONE `~/.webpieces/config.json` is read by OLD and NEW releases at once, so a newer
+ * release meeting a retired key "ignores it and at most prints a one-line notice saying it can be deleted —
+ * it must NOT reject the file". These tests pin that from the reader's seat: a real file, the real loader,
+ * and what it prints.
  */
-describe('experimental.turnOffAllReviewers', () => {
-    it('is one of the keys the cross-version invariants ENUMERATE — not a special case they miss', () => {
-        expect(ALLOWED_EXPERIMENTAL).toContain(HOME_KEY_TURN_OFF_ALL_REVIEWERS);
+describe('ENDED experiments (#1494) — a file still carrying them loads, with a one-line notice each', () => {
+    const ENDED_1494 = ['whole-repo-build-guard', 'orphan-dir-sweep', 'turnOffAllReviewers'];
+
+    it('records all three in ENDED_EXPERIMENTS, never in the hard-failing RETIRED_HOME_CONFIG_KEYS', () => {
+        for (const key of ENDED_1494) {
+            const dotted = `${HOME_EXPERIMENTAL_SECTION}.${key}`;
+            expect(ENDED_EXPERIMENTS.map((e) => e.key), dotted).toContain(dotted);
+            expect(RETIRED_HOME_CONFIG_KEYS.map((r) => r.key), dotted).not.toContain(dotted);
+            expect(ALLOWED_EXPERIMENTAL, dotted).not.toContain(key);
+        }
     });
 
-    it('is OFF when there is no file at all', () => {
-        expect(new HomeConfigService().load(fakeHome()).turnOffAllReviewers).toBe(false);
+    it('loads a file carrying every ended key, in BOTH values, PLUS unknown future keys — no rejection', () => {
+        for (const value of [true, false]) {
+            const home = fakeHome();
+            const experimental: Record<string, unknown> = { someFutureFlag: true, [HOME_KEY_MAX_CONCURRENT_BUILDS]: 5 };
+            for (const key of ENDED_1494) experimental[key] = value;
+            writeConfig(home, JSON.stringify({ futureSection: { anything: 1 }, experimental }));
+            let loaded: HomeConfig | null = null;
+            const warnings = captureWarnings((): void => { loaded = new HomeConfigService().load(home); });
+            // It LOADED, and the one key this release still reads was read — the ended keys changed nothing.
+            expect(loaded).not.toBeNull();
+            expect((loaded as unknown as HomeConfig).maxConcurrentBuilds).toBe(5);
+            // ONE notice line per ended key, naming it, saying it ended and that it can be deleted.
+            for (const key of ENDED_1494) {
+                const lines = warnings.split('\n').filter((l: string): boolean => l.includes(`"experimental.${key}"`));
+                expect(lines, key).toHaveLength(1);
+                expect(lines[0]).toContain('That experiment ENDED');
+                expect(lines[0]).toContain('Delete');
+            }
+        }
     });
 
-    it('is OFF when the file has no experimental section', () => {
+    it('tells a turnOffAllReviewers holder where emergencies go now, rather than that it was a typo', () => {
         const home = fakeHome();
-        writeConfig(home, JSON.stringify({}));
-        expect(new HomeConfigService().load(home).turnOffAllReviewers).toBe(false);
-    });
-
-    it('is OFF when the experimental section does not name the key', () => {
-        const home = fakeHome();
-        writeConfig(home, JSON.stringify({ experimental: { [HOME_KEY_ORPHAN_DIR_SWEEP]: true } }));
-        expect(new HomeConfigService().load(home).turnOffAllReviewers).toBe(false);
-    });
-
-    it('is OFF for an explicit false — declining is not an error', () => {
-        const home = fakeHome();
-        writeConfig(home, JSON.stringify({ experimental: { [HOME_KEY_TURN_OFF_ALL_REVIEWERS]: false } }));
-        expect(new HomeConfigService().load(home).turnOffAllReviewers).toBe(false);
-    });
-
-    it('is ON only for an explicit true', () => {
-        const home = fakeHome();
-        writeConfig(home, JSON.stringify({ experimental: { [HOME_KEY_TURN_OFF_ALL_REVIEWERS]: true } }));
-        expect(new HomeConfigService().load(home).turnOffAllReviewers).toBe(true);
-    });
-
-    it('does not switch any OTHER flag on — one key, one feature', () => {
-        const home = fakeHome();
-        writeConfig(home, JSON.stringify({ experimental: { [HOME_KEY_TURN_OFF_ALL_REVIEWERS]: true } }));
-        const loaded = new HomeConfigService().load(home);
-        expect(loaded.wholeRepoBuildGuard).toBe(false);
-        expect(loaded.orphanDirSweep).toBe(false);
-        expect(loaded.maxConcurrentBuilds).toBe(DEFAULT_MAX_CONCURRENT_BUILDS);
-    });
-
-    /**
-     * A KNOWN key of the wrong type REJECTS, and that line does not move for this key. `"true"` is
-     * somebody who wrote the file wrongly, not somebody writing for a different release — no release of
-     * webpieces has ever given this key a string meaning — and guessing would silently leave every
-     * reviewer running while its author believed they had turned them off.
-     */
-    it('REJECTS a present-but-wrong-type value, naming the key and the fix', () => {
-        const home = fakeHome();
-        writeConfig(home, JSON.stringify({ experimental: { [HOME_KEY_TURN_OFF_ALL_REVIEWERS]: 'true' } }));
-        const message = loadError(home).message;
-        expect(message).toContain(`${HOME_EXPERIMENTAL_SECTION}.${HOME_KEY_TURN_OFF_ALL_REVIEWERS}`);
-        expect(message).toContain('must be the boolean');
+        writeConfig(home, JSON.stringify({ experimental: { turnOffAllReviewers: true } }));
+        const warnings = captureWarnings((): void => { new HomeConfigService().load(home); });
+        expect(warnings).toContain('wp-upsert-hotfix-pr');
+        expect(warnings).not.toContain('If it is a typo');
     });
 });
 
@@ -300,8 +238,6 @@ describe('PRESENT ~/.webpieces/config.json — rejected shapes', () => {
             // Every PRESENT key was written its OWN declared default, and every ABSENT key reads that same
             // default, so the loaded config is identical whichever key was omitted. That is the policy —
             // "present at its default" and "absent" are one state, per key, with no exception to keep in step.
-            expect(loaded.wholeRepoBuildGuard).toBe(false);
-            expect(loaded.orphanDirSweep).toBe(false);
             expect(loaded.maxConcurrentBuilds).toBe(DEFAULT_MAX_CONCURRENT_BUILDS);
         }
     });
@@ -309,71 +245,16 @@ describe('PRESENT ~/.webpieces/config.json — rejected shapes', () => {
     /**
      * The empty document — with no `experimental` section at all, and with an empty one — is the same
      * case as no file at all, and all three must AGREE key for key: a machine that creates `{}` may not
-     * silently get different behaviour from one with no file. Every flag reads off.
+     * silently get different behaviour from one with no file.
      */
     it('accepts an empty document, reading exactly what the absent file reads', () => {
         for (const body of ['{}', JSON.stringify({ experimental: {} })]) {
             const home = fakeHome();
             writeConfig(home, body);
             const loaded = new HomeConfigService().load(home);
-            expect(loaded.wholeRepoBuildGuard).toBe(false);
-            expect(loaded.orphanDirSweep).toBe(false);
+            expect(loaded.maxConcurrentBuilds).toBe(DEFAULT_MAX_CONCURRENT_BUILDS);
+            expect(loaded.buildQueue).toBe(false);
         }
-    });
-
-    /**
-     * THE DEFAULT, pinned from both sides. `whole-repo-build-guard` is EXPERIMENTAL, so it is OFF until
-     * a machine writes the boolean `true`, and it stays OFF for two years — that is a standing policy
-     * covering every `experimental.*` flag, not a judgement about this one. Absent, an `experimental`
-     * section that does not name it, and an explicit `false` are ONE state, and it is the same state as
-     * having no file: nothing has to be ADDED anywhere to be in it, which is also what separates this
-     * from the required-key outage that got the repo-config spelling retired.
-     */
-    it('is ON only when a machine says true out loud', () => {
-        const home = fakeHome();
-        writeConfig(home, JSON.stringify({ experimental: { [HOME_KEY_WHOLE_REPO_BUILD_GUARD]: true } }));
-        expect(new HomeConfigService().load(home).wholeRepoBuildGuard).toBe(true);
-    });
-
-    it('stays OFF for an explicit false, for a sibling-only section, and for an empty one', () => {
-        for (const experimental of [
-            { [HOME_KEY_WHOLE_REPO_BUILD_GUARD]: false },
-            { [HOME_KEY_ORPHAN_DIR_SWEEP]: true },
-            {},
-        ]) {
-            const home = fakeHome();
-            writeConfig(home, JSON.stringify({ experimental }));
-            expect(new HomeConfigService().load(home).wholeRepoBuildGuard).toBe(false);
-        }
-    });
-
-    /**
-     * Moving the DEFAULT to off did not move this line. A key present with a non-boolean value is a file
-     * somebody wrote wrongly, and it is REJECTED — never quietly read as the default, which would turn a
-     * typed value into a silent no-op.
-     */
-    it('rejects a non-boolean whole-repo-build-guard, showing the value it got', () => {
-        const home = fakeHome();
-        writeConfig(home, JSON.stringify({ experimental: { 'whole-repo-build-guard': 'true' } }));
-        const msg = loadError(home).message;
-        expect(msg).toContain('must be the boolean');
-        expect(msg).toContain('"true"');
-    });
-
-    it('rejects a NUMERIC whole-repo-build-guard too — every non-boolean is an error, not a default', () => {
-        const home = fakeHome();
-        writeConfig(home, JSON.stringify({ experimental: { 'whole-repo-build-guard': 1 } }));
-        const msg = loadError(home).message;
-        expect(msg).toContain('must be the boolean');
-        expect(msg).toContain('1');
-    });
-
-    it('rejects a non-boolean value, showing the value it got', () => {
-        const home = fakeHome();
-        writeConfig(home, JSON.stringify({ experimental: { 'orphan-dir-sweep': 'true' } }));
-        const msg = loadError(home).message;
-        expect(msg).toContain('must be the boolean');
-        expect(msg).toContain('"true"');
     });
 
     it('rejects a non-object experimental section', () => {
@@ -385,7 +266,7 @@ describe('PRESENT ~/.webpieces/config.json — rejected shapes', () => {
     // A PRESENT but unparseable file is the "wrong format" case, not the absent case.
     it('rejects unparseable JSON', () => {
         const home = fakeHome();
-        writeConfig(home, '{ "experimental": { "orphan-dir-sweep": tru');
+        writeConfig(home, '{ "experimental": { "maxConcurrentBuilds": 2');
         expect(loadError(home).message).toContain('not valid JSON');
     });
 
@@ -401,7 +282,7 @@ describe('PRESENT ~/.webpieces/config.json — rejected shapes', () => {
     // agent that cannot work out the right shape has no exit.
     it('always names the file and says deleting it is a valid fix', () => {
         const home = fakeHome();
-        const p = writeConfig(home, JSON.stringify({ experimental: { 'orphan-dir-sweep': 1 } }));
+        const p = writeConfig(home, JSON.stringify({ experimental: { [HOME_KEY_MAX_CONCURRENT_BUILDS]: 0 } }));
         const msg = loadError(home).message;
         expect(msg).toContain(p);
         expect(msg).toContain('deleting it outright is a valid fix');
@@ -494,8 +375,6 @@ describe('an UNKNOWN key is ignored, not rejected — because older releases sha
         const home = fakeHome();
         writeConfig(home, JSON.stringify({ experimental, aSectionFromTheFuture: { nested: 1 } }));
         const loaded = new HomeConfigService().load(home);
-        expect(loaded.wholeRepoBuildGuard).toBe(true);
-        expect(loaded.orphanDirSweep).toBe(true);
         expect(loaded.maxConcurrentBuilds).toBe(DEFAULT_MAX_CONCURRENT_BUILDS + 4);
         // …and the section that IS known is still the only one read, so a future sibling section cannot
         // change what this release does.
@@ -505,20 +384,20 @@ describe('an UNKNOWN key is ignored, not rejected — because older releases sha
     it('loads a file carrying a key from a hypothetical newer release', () => {
         const home = fakeHome();
         writeConfig(home, JSON.stringify({
-            experimental: { 'whole-repo-build-guard': true, 'some-future-flag': true },
+            experimental: { [HOME_KEY_MAX_CONCURRENT_BUILDS]: 2, 'some-future-flag': true },
         }));
         const loaded = new HomeConfigService().load(home);
-        expect(loaded.wholeRepoBuildGuard).toBe(true);
+        expect(loaded.maxConcurrentBuilds).toBe(2);
     });
 
     it('ignores an unknown TOP-LEVEL section, so a future release may add one beside experimental', () => {
         const home = fakeHome();
         writeConfig(home, JSON.stringify({
             preferences: { theme: 'dark' },
-            experimental: { [HOME_KEY_ORPHAN_DIR_SWEEP]: true },
+            experimental: { [HOME_KEY_MAX_CONCURRENT_BUILDS]: 2 },
         }));
         const loaded = new HomeConfigService().load(home);
-        expect(loaded.orphanDirSweep).toBe(true);
+        expect(loaded.maxConcurrentBuilds).toBe(2);
     });
 
     /**
@@ -531,14 +410,14 @@ describe('an UNKNOWN key is ignored, not rejected — because older releases sha
         const warnings = captureWarnings((): void => { new HomeConfigService().load(home); });
         expect(warnings).toContain('experimental.some-future-flag');
         expect(warnings).toContain('IGNORED');
-        expect(warnings).toContain(`"${HOME_EXPERIMENTAL_SECTION}.${HOME_KEY_ORPHAN_DIR_SWEEP}"`);
+        expect(warnings).toContain(`"${HOME_EXPERIMENTAL_SECTION}.${HOME_KEY_MAX_CONCURRENT_BUILDS}"`);
     });
 
     // The "understood here" list is rendered at the LEVEL the bad key was found, so a mistyped section
     // is answered with the sections rather than with a list of flags that could not go there anyway.
     it('warns about an unknown top-level key, listing the sections rather than the flags', () => {
         const home = fakeHome();
-        writeConfig(home, JSON.stringify({ experimentl: { 'orphan-dir-sweep': true } }));
+        writeConfig(home, JSON.stringify({ experimentl: { [HOME_KEY_MAX_CONCURRENT_BUILDS]: 2 } }));
         const warnings = captureWarnings((): void => { new HomeConfigService().load(home); });
         expect(warnings).toContain('"experimentl"');
         expect(warnings).toContain(`Did you mean "${HOME_EXPERIMENTAL_SECTION}"?`);
@@ -550,16 +429,16 @@ describe('an UNKNOWN key is ignored, not rejected — because older releases sha
     // now the suggestion is.
     it('suggests the near match for a one-character typo', () => {
         const home = fakeHome();
-        writeConfig(home, JSON.stringify({ experimental: { 'orphan-dir-sweeped': true } }));
+        writeConfig(home, JSON.stringify({ experimental: { maxConcurrentBuildss: 2 } }));
         const warnings = captureWarnings((): void => { new HomeConfigService().load(home); });
-        expect(warnings).toContain(`Did you mean "${HOME_EXPERIMENTAL_SECTION}.${HOME_KEY_ORPHAN_DIR_SWEEP}"?`);
+        expect(warnings).toContain(`Did you mean "${HOME_EXPERIMENTAL_SECTION}.${HOME_KEY_MAX_CONCURRENT_BUILDS}"?`);
     });
 
     it('suggests the near match for a case-only typo, as it always did', () => {
         const home = fakeHome();
-        writeConfig(home, JSON.stringify({ experimental: { 'ORPHAN-DIR-SWEEP': true } }));
+        writeConfig(home, JSON.stringify({ experimental: { MAXCONCURRENTBUILDS: 2 } }));
         const warnings = captureWarnings((): void => { new HomeConfigService().load(home); });
-        expect(warnings).toContain(`Did you mean "${HOME_EXPERIMENTAL_SECTION}.${HOME_KEY_ORPHAN_DIR_SWEEP}"?`);
+        expect(warnings).toContain(`Did you mean "${HOME_EXPERIMENTAL_SECTION}.${HOME_KEY_MAX_CONCURRENT_BUILDS}"?`);
     });
 
     /**
@@ -585,9 +464,9 @@ describe('an UNKNOWN key is ignored, not rejected — because older releases sha
     // answered with a dead key's migration.
     it('prefers a near KNOWN key over a near RETIRED one', () => {
         const home = fakeHome();
-        writeConfig(home, JSON.stringify({ experimental: { 'orphan-dir-swee': true } }));
+        writeConfig(home, JSON.stringify({ experimental: { maxConcurrentBuild: 2 } }));
         const warnings = captureWarnings((): void => { new HomeConfigService().load(home); });
-        expect(warnings).toContain(`Did you mean "${HOME_EXPERIMENTAL_SECTION}.${HOME_KEY_ORPHAN_DIR_SWEEP}"?`);
+        expect(warnings).toContain(`Did you mean "${HOME_EXPERIMENTAL_SECTION}.${HOME_KEY_MAX_CONCURRENT_BUILDS}"?`);
         expect(warnings).not.toContain('RETIRED');
     });
 
@@ -604,7 +483,7 @@ describe('an UNKNOWN key is ignored, not rejected — because older releases sha
     /** An understood file stays completely silent — the absent-file promise extended to a valid one. */
     it('says nothing at all when every key is understood', () => {
         const home = fakeHome();
-        writeConfig(home, JSON.stringify({ experimental: { [HOME_KEY_WHOLE_REPO_BUILD_GUARD]: true } }));
+        writeConfig(home, JSON.stringify({ experimental: { [HOME_KEY_MAX_CONCURRENT_BUILDS]: 2 } }));
         const warnings = captureWarnings((): void => { new HomeConfigService().load(home); });
         expect(warnings).toBe('');
     });
@@ -620,8 +499,7 @@ describe('an UNKNOWN key is ignored, not rejected — because older releases sha
         writeConfig(home, JSON.stringify({ experimental: { 'some-future-flag': true }, alsoFuture: true }));
         const loaded = new HomeConfigService().load(home);
         const absent = new HomeConfigService().load(fakeHome());
-        expect(loaded.wholeRepoBuildGuard).toBe(absent.wholeRepoBuildGuard);
-        expect(loaded.orphanDirSweep).toBe(absent.orphanDirSweep);
+        expect(loaded.buildQueue).toBe(absent.buildQueue);
         expect(loaded.maxConcurrentBuilds).toBe(absent.maxConcurrentBuilds);
     });
 });

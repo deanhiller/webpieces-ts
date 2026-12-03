@@ -109,8 +109,8 @@ export function matrixL2Row(reason: string): MatrixRef {
  *  1. The runner's AGGREGATE bash lines ("no bash-guard block" / "bash-guard block"). They summarise
  *     the whole guard set's answer for one command, not one row's verdict; the per-guard lines that
  *     DO cite rows are written alongside them by the guards themselves.
- *  2. `whole-repo-build-guard`, which is not a branch-state policy at all — it is the experimental
- *     home-config guard, has no webpieces.config.json entry, and shares this stream only because the
+ *  2. `whole-repo-build-guard`, which is not a branch-state policy at all — it is a keyless, always-on
+ *     guard, has no webpieces.config.json entry, and shares this stream only because the
  *     stream is "bash decisions", not "L2 rows".
  *
  * A NAMED constant rather than an inline `new MatrixRef('L2', '-')`, so `grep MATRIX_L2_UNROWED` lists

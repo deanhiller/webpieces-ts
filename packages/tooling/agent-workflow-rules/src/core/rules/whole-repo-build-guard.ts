@@ -1,7 +1,6 @@
 import { execSync } from 'child_process';
 
-import { DEFAULT_BUILD_COMMAND, HomeConfig, HomeConfigService } from '@webpieces/rules-config';
-import { InformAiError } from '@webpieces/tooling-common';
+import { DEFAULT_BUILD_COMMAND } from '@webpieces/rules-config';
 
 import type { BashContext, Violation } from '@webpieces/hook-runtime';
 import { Violation as V } from '@webpieces/hook-runtime';
@@ -43,33 +42,20 @@ import { WholeRepoBuildScan, WholeRepoBuildHit } from './whole-repo-build-scan';
  * that reads like the guard's advice was wrong. Only `$(git …)` is expanded, and only read-only git;
  * anything else is left verbatim.
  *
- * ─── EXPERIMENTAL, OFF by default, with ONE machine-local opt-in ───────────────────────────────────
- * `experimental.whole-repo-build-guard` in `~/.webpieces/config.json` is this guard's only switch, and
- * it is an OPT-IN: ON requires the explicit boolean `true`. Absent key, absent `experimental` section,
- * absent file, and an explicit `false` are ONE state, and that state is OFF.
+ * ─── ALWAYS ON, with no switch anywhere ─────────────────────────────────────────────────────────────
+ * This guard used to be an experiment, OFF unless a machine opted in with
+ * `experimental.whole-repo-build-guard` in `~/.webpieces/config.json`. A human ended that experiment on
+ * issue #1494 (Dean, 2026-12-03: "I think all our experiments are done honestly" — `whole-repo-build-guard`
+ * becomes "permanent, always ON for everyone"). The key is gone, the OFF branch is gone, and this guard
+ * no longer reads the home config at all. A machine whose file still carries the key gets a one-line
+ * notice from the loader that it can be deleted (`ENDED_EXPERIMENTS`) — never a rejection, because that
+ * file is shared by every webpieces release on the machine.
  *
- * That direction is a standing policy, not a per-flag judgement: EVERY `experimental.*` flag in this
- * codebase ships OFF and stays OFF for two years. A flag that defaults ON is not an experiment — it is
- * a shipped behaviour that skipped its soak period, and it changes what every agent on every machine
- * can do the moment they upgrade. If few machines opt in, that is information about the experiment; it
- * is not a reason to force it on everybody.
- *
- * There is also NO webpieces.config.json entry, for a separate reason: a live incident. This guard
+ * There is still NO webpieces.config.json entry, for a separate reason: a live incident. This guard
  * first shipped with `mode: 'ON'` by default AND a REQUIRED entry under `hookGuards`, and every
  * consumer that upgraded hit fault Y — EVERY Bash call blocked — for a feature they had never asked
- * for. The fault was the REQUIRED KEY: the failure was at config LOAD, before any command was judged,
- * and the cure was "edit a file to get your shell back". Keeping the switch in an OPTIONAL
- * machine-local file is what makes the default state need no file, no key and no edit.
- *
- * Three states, and only three:
- *   - the file does not exist (essentially every machine), or exists without the key → the guard is
- *     OFF, and inert: no block, no log, no message. Every key in that file is optional, because it is
- *     MACHINE-GLOBAL and the repos on one machine pin different webpieces releases — a required key
- *     there is unsatisfiable (see home-config.ts).
- *   - the key is present → its boolean decides, and only `true` arms the guard.
- *   - the file exists and is unparseable, or a key it DOES define has the wrong type → HARD FAILURE
- *     naming the edit. That is a file somebody wrote wrongly, not one written for another release.
- *     Editing that file is an unconditional PASS in the guards, so the block is always self-curable.
+ * for. The fault was the REQUIRED KEY: the failure was at config LOAD, before any command was judged.
+ * A guard with no key at all cannot fail that way.
  *
  * ─── ONE message, because the gate now always captures ─────────────────────────────────────────────
  * There used to be two refusals here, chosen by `experimental.buildGateLogCapture`: one naming the
@@ -100,10 +86,6 @@ export class WholeRepoBuildGuardRule extends BashRuleBase<EmptyRuleConfig> {
     }
 
     private readonly scanner = new CommandScanner();
-    private readonly homeConfig = new HomeConfigService();
-
-    /** Set by check() when the home config is unreadable, so the fix hint names the same repair. */
-    private homeConfigError = '';
 
     readonly description =
         'Block a whole-monorepo build (build-all, an unnarrowed nx run-many, nx affected with no ' +
@@ -118,39 +100,17 @@ export class WholeRepoBuildGuardRule extends BashRuleBase<EmptyRuleConfig> {
     private resolvedCommand = '';
 
     get fixHint(): FixHint {
-        if (this.homeConfigError !== '') {
-            return new FixHint(
-                '~/.webpieces/config.json exists but cannot be read.',
-                'Edit ~/.webpieces/config.json (editing it is always permitted, including right now), or ' +
-                'delete it outright — with no such file every webpieces command behaves exactly as it ' +
-                'does by default.',
-            );
-        }
         const command = this.resolvedCommand !== '' ? this.resolvedCommand : this.buildCommandTemplate();
         return new FixHint(
             'That command builds the WHOLE monorepo. Build only what your change affects.',
             'Build the affected projects, or one project, or one spec file — never the workspace:\n' +
             `  pnpm wp-build   # the gate's own build; runs: ${command}\n` +
             '  pnpm nx run <project>:ci   # one project\n' +
-            '  pnpm exec vitest run <path>   # one suite\n' +
-            'This guard is OFF unless a machine opts in with "experimental": ' +
-            '{ "whole-repo-build-guard": true } in ~/.webpieces/config.json — remove that line to turn ' +
-            'it off again (there is no webpieces.config.json entry for it).',
+            '  pnpm exec vitest run <path>   # one suite',
         );
     }
 
     check(ctx: BashContext): readonly Violation[] {
-        const home = this.loadHome();
-        // A file someone deliberately created must be correct — see the class docstring. Reported for
-        // whatever command happens to be running, because a broken opt-in file is not a build question.
-        if (home instanceof Error) return this.blockOnBrokenHomeConfig(ctx, home);
-
-        // THE OPT-IN. False for every machine that has not said `true` out loud, including every machine
-        // with no `~/.webpieces/config.json` at all. Being off is silent on purpose: no block, no log, no
-        // file touched — the default must be indistinguishable from "this guard does not exist".
-        this.homeConfigError = '';
-        if (!home.wholeRepoBuildGuard) return [];
-
         // Blocklist-shaped, so match on commandCode: stripping heredocs and quoted prose can only ever
         // block LESS, and this repo's own commit messages are full of the command names above.
         const hit = new WholeRepoBuildScan(this.scanner, ctx.effectiveCwd === ctx.workspaceRoot)
@@ -160,36 +120,6 @@ export class WholeRepoBuildGuardRule extends BashRuleBase<EmptyRuleConfig> {
         // Resolved ONCE, here, and read by both the violation message and the fix hint.
         this.resolvedCommand = this.resolvedBuildCommand(ctx.workspaceRoot);
         return this.block(ctx, hit, this.message());
-    }
-
-    /**
-     * The home config, or the Error explaining why it is unusable. NOT a boolean: "absent" is already
-     * folded into the returned HomeConfig (each key's default — for this guard, OFF), so the only thing
-     * left to distinguish is "present and wrong", which must be reported rather than swallowed.
-     */
-    private loadHome(): HomeConfig | Error {
-        // webpieces-disable no-unmanaged-exceptions -- chokepoint: a rejected home config is converted
-        // into this guard's own block, which carries the loader's fix instruction verbatim
-        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
-        try {
-            return this.homeConfig.load();
-        } catch (err: unknown) {
-            const error = toError(err);
-            return error;
-        }
-    }
-
-    private blockOnBrokenHomeConfig(ctx: BashContext, error: Error): readonly Violation[] {
-        this.homeConfigError = error.message;
-        this.logDecision(ctx, 'BLOCK_AI_CURE', 'home-config-invalid');
-        return [new V(1, this.truncate(ctx.command), this.brokenHomeConfigMessage(error))];
-    }
-
-    private brokenHomeConfigMessage(error: Error): string {
-        const detail = error instanceof InformAiError
-            ? error.message
-            : `~/.webpieces/config.json could not be read: ${error.message}`;
-        return `Blocked: ~/.webpieces/config.json is present but unusable.\n\n${detail}`;
     }
 
     // The whole refusal. Short on purpose: it is read mid-task by an agent that needs the ONE command

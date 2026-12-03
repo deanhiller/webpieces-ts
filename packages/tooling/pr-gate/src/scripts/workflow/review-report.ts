@@ -1,7 +1,7 @@
 import * as path from 'path';
 import { injectable, bindingScopeValues } from 'inversify';
 import {
-    HOME_CONFIG_DIR, HOME_CONFIG_FILE, HOME_KEY_TURN_OFF_ALL_REVIEWERS, summaryJsonSchemaHint,
+    summaryJsonSchemaHint,
     ChecklistInstructionsService, RequiredChecklist, REVIEWER_AGENTS_PLACEHOLDER, ReviewerAgentPolicy,
     ReviewerBriefing, ReviewerInstructionsService, VERDICT_RED,
 } from '@webpieces/rules-config';
@@ -52,12 +52,12 @@ export class ReviewReportInput {
     briefings: ReviewerBriefing[];  // one per applicable checklist, already written to disk
     refused: RefusedReviewer[];     // of the owed ones, those that already ran and said no (see RefusedReviewer)
     /**
-     * `experimental.turnOffAllReviewers` is TRUE in `~/.webpieces/config.json`, so NO reviewer ran and
+     * The project sets `commands.pr-gate.reviewerAgents: 0`, so NO reviewer ran and
      * none will — the REQUIRED ones included. Nothing else in this class may be read as evidence of that:
      * `applicableCount` is 0 under suppression exactly as it is on a docs-only PR that matched nothing,
      * and those two must never print the same thing.
      *
-     * When true this stage prints a LOUD banner naming the flag, the file and every suppressed checklist,
+     * When true this stage prints a LOUD banner naming the key, the file and every suppressed checklist,
      * and prints NO spawn block. Reviewers cannot be spawned — there are no briefings and no instructions
      * files — so a block telling an agent to spawn them would be an instruction it cannot obey.
      */
@@ -259,8 +259,8 @@ export class ReviewReport {
     /**
      * THE LOUD BANNER. The one output in this whole flow that says an unreviewed PR is about to be posted.
      *
-     * Everything in it is there because a reader has to be able to act on it or audit it: the FLAG name and
-     * the FILE it was read from (the only actionable thing — nothing in any repo turns this off), the COUNT
+     * Everything in it is there because a reader has to be able to act on it or audit it: the KEY name and
+     * the FILE it was read from (the only actionable thing), the COUNT
      * split by required/optional, and every suppressed checklist BY NAME with REQUIRED marked. A count
      * alone would leave "which required reviewer did I just skip?" unanswerable at the one moment it is
      * being answered.
@@ -270,11 +270,8 @@ export class ReviewReport {
      */
     private suppressionBanner(input: ReviewReportInput): string {
         const required = input.suppressed.filter((r: RequiredChecklist): boolean => r.required);
-        const projectDisabled = input.reviewer.maxAgents === 0;
         const lines: string[] = [
-            projectDisabled
-                ? '⚫ ALL REVIEWER SUBAGENTS ARE DISABLED FOR THIS PROJECT. Nothing reviewed this branch.'
-                : '⚫ ALL REVIEWER SUBAGENTS ARE SWITCHED OFF ON THIS MACHINE. Nothing reviewed this branch.',
+            '⚫ ALL REVIEWER SUBAGENTS ARE DISABLED FOR THIS PROJECT. Nothing reviewed this branch.',
             '',
             `   ${input.suppressed.length} checklist(s) matched this diff and were SUPPRESSED — `
             + `${required.length} of them REQUIRED:`,
@@ -284,23 +281,16 @@ export class ReviewReport {
         }
         lines.push(
             '',
-            ...(projectDisabled ? [
-                '   Switched off by:  commands.pr-gate.reviewerAgents: 0',
-                '   Read from:        webpieces.config.json  (project policy; build and PR gates remain active)',
-            ] : [
-                `   Switched off by:  experimental.${HOME_KEY_TURN_OFF_ALL_REVIEWERS}: true`,
-                `   Read from:        ~/${HOME_CONFIG_DIR}/${HOME_CONFIG_FILE}  (machine-local; no repo config can set this)`,
-            ]),
+            '   Switched off by:  commands.pr-gate.reviewerAgents: 0',
+            '   Read from:        webpieces.config.json  (project policy; build and PR gates remain active)',
             '',
             '   There is NOTHING to spawn — no reviewer was briefed and no instructions file was written,',
             '   so any attempt to spawn one has nothing to read. Do NOT hand-write a verdict file in their',
-            '   place: a fabricated verdict is worse than the absent one this flag deliberately produces.',
+            '   place: a fabricated verdict is worse than the absent one this setting deliberately produces.',
             '',
             '   The dashboard is the whole review product for this PR, and the suppression is carried into',
             '   the PR body — which is the squash-merge commit body — so main\'s history records it.',
-            projectDisabled
-                ? '   To get reviewers back, set reviewerAgents to a positive integer and re-run this command.'
-                : '   To get the reviewers back, set that key to false (or delete it) and re-run this command.',
+            '   To get reviewers back, set reviewerAgents to a positive integer and re-run this command.',
         );
         return lines.join('\n') + '\n';
     }

@@ -1,5 +1,5 @@
 import { ReviewIdentityRenderer } from './review-identity-renderer';
-import { GateDefinition, WEBPIECES_DISABLE, PrSummary, CK_PASS, CK_WARN, CK_OVERRIDDEN, CK_ORANGE_FIXED, CK_FAIL, CK_MISSING, HOME_CONFIG_DIR, HOME_CONFIG_FILE, HOME_KEY_TURN_OFF_ALL_REVIEWERS, HOTFIX_AUDIT_BANNER } from '@webpieces/rules-config';
+import { GateDefinition, WEBPIECES_DISABLE, PrSummary, CK_PASS, CK_WARN, CK_OVERRIDDEN, CK_ORANGE_FIXED, CK_FAIL, CK_MISSING, HOTFIX_AUDIT_BANNER } from '@webpieces/rules-config';
 import { injectable, bindingScopeValues } from 'inversify';
 import { AuthorIdentity } from './author-identity';
 import { IssueReferences } from './issue-references';
@@ -574,12 +574,12 @@ export class Dashboard {
      *   • the COUNT, because "suppressed 4" and "0 applicable" are different facts and both must be
      *     tellable apart forever — an absent bullet says the second while meaning the first;
      *   • "required included", because otherwise it reads as an optional-only skip, which it is not;
-     *   • both supported controls, because this compact input carries the count but not the source.
+     *   • the one supported control (`reviewerAgents: 0` — the machine-local kill switch was deleted on #1494).
      * ⚫ is deliberately outside the verdict palette (🟢🟡🔴🟠⚪ are all taken by checklistStatusText), so
      * nothing here can be mistaken for a verdict a reviewer actually returned.
      */
     private suppressedTail(suppressedCount: number): string {
-        return `⚫ ALL ${suppressedCount} SUPPRESSED (required included) by ` + `reviewer policy (reviewerAgents: 0 or ${HOME_KEY_TURN_OFF_ALL_REVIEWERS} in ` + `~/${HOME_CONFIG_DIR}/${HOME_CONFIG_FILE})`;
+        return `⚫ ALL ${suppressedCount} SUPPRESSED (required included) by reviewer policy (reviewerAgents: 0)`;
     }
 
     private rollupBuckets(rows: readonly ChecklistRow[]): RollupBucket[] {

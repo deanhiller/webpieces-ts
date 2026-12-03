@@ -137,13 +137,13 @@ current?" (don't edit on `main`, don't reason about an already-merged branch, do
 PRs and merges go through the gated flow?". Alongside them sits `whole-repo-build-guard`, which has no
 repo config key at all (don't build the whole monorepo — run `pnpm wp-build`). These encode process, not
 syntax: an agent physically cannot start work in the wrong place. Configured under `hookGuards` in
-`webpieces.config.json` — except `whole-repo-build-guard`, which has no repo-config entry at all: it is
-EXPERIMENTAL and OFF for every tree, and the only way to switch it on is per MACHINE, from the optional
-`~/.webpieces/config.json` (`experimental.whole-repo-build-guard: true`). That split is deliberate, and
-so is the direction of the default. A guard must never become something every consumer has to CONFIGURE
-before their next command works — that is the shape that once blocked every upgrading consumer's shell —
-and every `experimental.*` flag ships OFF for two years besides, because a flag that arrives switched on
-is not an experiment, it is a behaviour change delivered by an upgrade nobody asked for.
+`webpieces.config.json` — except `whole-repo-build-guard`, which has no config entry at all: it is
+always on, for every tree. It began as an experiment switched per MACHINE from the optional
+`~/.webpieces/config.json`, and a human ended that experiment on issue #1494. That it has no key is
+deliberate: a guard must never become something every consumer has to CONFIGURE before their next
+command works — that is the shape that once blocked every upgrading consumer's shell. Every
+`experimental.*` flag still ships OFF and stays OFF for two years unless a human ends that specific
+experiment (`.claude/rules/experiments.md`).
 
 **Build time — `packages/tooling/code-rules/`.** ~30 validators run from `wp-ci`, which the affected
 build (`pnpm nx affected --target=ci --base=<fork point>`) invokes per project. This catches anything

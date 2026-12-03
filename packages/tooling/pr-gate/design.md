@@ -245,7 +245,6 @@ graph TD
     ChecklistScanner --> ChecklistScopeHasher
     ChecklistScanner --> DiffBasisResolver
     ChecklistScanner --> DiffScope
-    ChecklistScanner --> HomeConfigService
     ChecklistScanner --> PrContextWriter
     ChecklistScanner --> ReviewJsonService
     ChecklistScanner --> ReviewRoundStateService
@@ -415,7 +414,6 @@ graph TD
     OpenPrCheck --> BranchNaming
     OpenPrCheck --> NativeProcessApi
     OrphanDirScanner --> GitProcessApi
-    OrphanDirSweeper --> HomeConfigService
     OrphanDirSweeper --> OrphanDirArchiver
     OrphanDirSweeper --> OrphanDirScanner
     PrCommentUpserter --> NativeProcessApi
