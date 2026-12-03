@@ -6,6 +6,7 @@ import * as path from 'path';
 import { renderShim, shimPath, findShimRoot } from './shim';
 import { REVIEWER_AGENT_MARKER, writeReviewerAgent } from './reviewer-agent';
 import { repairRegistrationAt, managedSurfaceDrift, SettingsRepair } from './hook-registration';
+import { SESSION_ENV_BIN, SESSION_START_EVENT } from './session-env-registration';
 import { BASH_CWD_ENV_KEY, BASH_CWD_ENV_VALUE } from './managed-env';
 import { toError } from '@webpieces/tooling-common/to-error';
 
@@ -55,7 +56,7 @@ import { toError } from '@webpieces/tooling-common/to-error';
 // A cure that fixes some of them is worse than no cure, because it reports success. This bin is the
 // sanctioned cure named in fault S's message and is on the L0 allowlist, so it must repair everything.
 //
-// Deliberately imports only ./shim and ./hook-registration (fs + path) + toError,
+// Deliberately imports only ./shim, ./hook-registration, ./session-env-registration (fs + path) + toError,
 // exactly like install-entry: the whole job is to rewrite webpieces-managed files, which never needed
 // the rule engine, and it must stay runnable on a tree too broken to load it.
 // ---------------------------------------------------------------------------
@@ -110,7 +111,7 @@ export function runUpgradeShim(cwd: string): number {
 function reportRepairs(shimFile: string, repairs: readonly SettingsRepair[]): void {
     console.log(`✅ @webpieces: regenerated the managed shim at ${shimFile} — tool calls are re-armed.`);
     if (repairs.length === 0) {
-        console.log('   .claude/settings.json (hook registration + managed env) already matches this release — no change.');
+        console.log('   .claude/settings.json (hook registration + managed env + session hook) already matches this release — no change.');
     }
     for (const repair of repairs) {
         if (repair.registration) {
@@ -127,6 +128,10 @@ function reportRepairs(shimFile: string, repairs: readonly SettingsRepair[]): vo
             console.log(`✅ @webpieces: set env.${BASH_CWD_ENV_KEY}=${BASH_CWD_ENV_VALUE} in ${repair.settingsPath}`);
             console.log('   (pins the Bash cwd to the project root, so the guard hooks resolve identically for every subagent — for');
             console.log('   this session and, because settings env is inherited, for every subagent it spawns).');
+        }
+        if (repair.sessionEnv) {
+            console.log(`✅ @webpieces: registered the ${SESSION_START_EVENT} ${SESSION_ENV_BIN} hook in ${repair.settingsPath}`);
+            console.log('   (from the NEXT session on, every node process an agent starts shows as wp-<repo> in Activity Monitor).');
         }
     }
     console.log('  These files are generated + committed by webpieces; do not revert or hand-edit them.');

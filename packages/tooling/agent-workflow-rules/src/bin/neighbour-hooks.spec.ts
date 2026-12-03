@@ -10,6 +10,7 @@ import { NeighbourHookAnchor, anchorNeighbourHooks, neighbourHooksStale } from '
 import { BASH_CWD_ENV_KEY, BASH_CWD_ENV_VALUE } from './managed-env';
 import { renderShim, shimPath } from './shim';
 import { writeReviewerAgent } from './reviewer-agent';
+import { SESSION_ENV_COMMAND, SESSION_ENV_MATCHER, SESSION_START_EVENT } from './session-env-registration';
 
 
 /**
@@ -49,6 +50,8 @@ function stageRepo(root: string, neighbours: readonly string[]): string {
                 ...neighbours.map((command: string): { matcher: string; hooks: { type: string; command: string }[] } =>
                     ({ matcher: 'Bash', hooks: [{ type: 'command', command }] })),
             ],
+            // The SessionStart process-name hook (#1493) is managed too, so a current repo carries it.
+            [SESSION_START_EVENT]: [{ matcher: SESSION_ENV_MATCHER, hooks: [{ type: 'command', command: SESSION_ENV_COMMAND }] }],
         },
         env: { [BASH_CWD_ENV_KEY]: BASH_CWD_ENV_VALUE },
     };

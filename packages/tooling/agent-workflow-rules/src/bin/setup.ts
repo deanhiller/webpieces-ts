@@ -8,6 +8,7 @@ import { RepoRootFinder, writeTemplate, writeTemplateIfMissing, CONFIG_POLICY_DO
 import { SHIM_MARKER, shimPath, renderShim } from './shim';
 import { REVIEWER_AGENT_MARKER, writeReviewerAgent } from './reviewer-agent';
 import { HookRegistrationEntry, GUARDS_BIN, RULES_BIN, addHookEntry, applyManagedEnv, readSettings, writeSettings, HarnessRegistration, CLAUDE_REGISTRATION, CODEX_REGISTRATION } from './hook-registration';
+import { SessionEnvRegistration, SESSION_ENV_BIN, SESSION_START_EVENT } from './session-env-registration';
 import type { ClaudeSettings, HookCommand, HookEntry } from './settings-shape';
 import { BASH_CWD_ENV_KEY, BASH_CWD_ENV_VALUE } from './managed-env';
 import { CodexTrustProbe } from './codex-trust';
@@ -192,6 +193,11 @@ export function applyHook(hook: HookSpec, chosen: InstallTarget | null, targets:
             // cwd is MEASURED not to drift, which is the whole thing this entry buys under Claude Code.
             if (target.harness.managesEnv && applyManagedEnv(settings)) {
                 console.log(`  ✅ env.${BASH_CWD_ENV_KEY}=${BASH_CWD_ENV_VALUE} → ${target.label} (pins the Bash cwd to the project root, for this session and every subagent)`);
+            }
+            // The SessionStart hook that names every node process of an agent session `wp-<repo>` (#1493) —
+            // same file, same Claude-only gate. See session-env-registration.ts.
+            if (target.harness.managesEnv && new SessionEnvRegistration().apply(settings)) {
+                console.log(`  ✅ hooks.${SESSION_START_EVENT} ${SESSION_ENV_BIN} → ${target.label} (node processes this session starts show as wp-<repo> in Activity Monitor)`);
             }
             writeSettings(target.settingsPath, settings);
             console.log(`  ✅ ${hook.label} → ${target.label}`);

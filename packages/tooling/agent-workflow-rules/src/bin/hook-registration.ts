@@ -8,6 +8,9 @@ import { REVIEWER_AGENT_MARKER, reviewerAgentStale } from './reviewer-agent';
 import { NEIGHBOUR_SURFACE_SUFFIX, anchorNeighbourHooks, neighbourHooksStale } from './neighbour-hooks';
 import type { ClaudeSettings, HookCommand, HookEntry } from './settings-shape';
 import { BASH_CWD_ENV_KEY, BASH_CWD_ENV_VALUE } from './managed-env';
+import { SessionEnvRegistration, SESSION_ENV_SURFACE } from './session-env-registration';
+
+const SESSION_ENV = new SessionEnvRegistration();
 
 /**
  * THE INSTALLED HOOK SURFACE — two hooks per harness, all ABSOLUTE, and the ONE place their spelling is
@@ -58,10 +61,11 @@ import { BASH_CWD_ENV_KEY, BASH_CWD_ENV_VALUE } from './managed-env';
  *
  * ─── Why the registration is a DRIFT SURFACE, not just an install step ─────────────────────────────
  * Nothing used to validate `.claude/settings.json` at all, so a settings file left on a superseded form
- * silently changed who governs. The installed surface is FOUR things (ai-hook.sh, the registration, the
- * managed `env` entry — see managed-env.ts — and the ANCHORING of the NEIGHBOUR hook commands the
- * consumer registers beside ours, see neighbour-hooks.ts), all four are compared against this release,
- * and `wp-upgrade-shim` repairs all four. A cure that fixes three of four is worse than no cure, because
+ * silently changed who governs. The installed surface is FIVE things (ai-hook.sh, the registration, the
+ * managed `env` entry — see managed-env.ts — the SessionStart process-name hook — see
+ * session-env-registration.ts (#1493) — and the ANCHORING of the NEIGHBOUR hook commands the consumer
+ * registers beside ours, see neighbour-hooks.ts), all five are compared against this release, and
+ * `wp-upgrade-shim` repairs all five. A cure that fixes three of four is worse than no cure, because
  * it reports success.
  */
 
@@ -407,7 +411,34 @@ export function repairRegistration(harness: HarnessRegistration, settings: Claud
     // inventing one there would write a key Codex does not read — a managed surface nothing consumes is
     // a surface that can drift with no consequence and no way to notice.
     if (harness.managesEnv && applyManagedEnv(settings)) changed = true;
+    // The SessionStart process-name hook (#1493) rides the same gate: Claude Code only, because only its
+    // SessionStart hooks get a `$CLAUDE_ENV_FILE` to change later commands' PATH through.
+    if (harness.managesEnv && SESSION_ENV.apply(settings)) changed = true;
     return changed;
+}
+
+/**
+ * True when a Claude settings file that registers webpieces hooks lacks the managed SessionStart
+ * process-name hook (#1493) in this release's spelling. Gated on `registeredBins()` exactly like `envStale`.
+ */
+// webpieces-disable no-function-outside-class -- module-scope for the same dependency-free reason as shimCommand above
+export function sessionEnvStale(settings: ClaudeSettings): boolean {
+    if (registeredBins(settings).length === 0) return false;
+    return SESSION_ENV.stale(settings);
+}
+
+/** True when either Claude project settings file under `root` lacks the current SessionStart hook. Claude-only, like envStaleAt. */
+// webpieces-disable no-function-outside-class -- module-scope for the same dependency-free reason as HarnessRegistration's siblings
+export function sessionEnvStaleAt(root: string | null): boolean {
+    if (root === null) return false;
+    // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
+    try {
+        return CLAUDE_REGISTRATION.settingsPaths(root).some((p: string): boolean => sessionEnvStale(readSettings(p)));
+    } catch (err: unknown) {
+        const error = toError(err);
+        void error; // best-effort: unreadable/invalid settings counts as "not stale" so it never wedges a call
+        return false;
+    }
 }
 
 // webpieces-disable no-function-outside-class -- module-scope for the same dependency-free reason as shimCommand above
@@ -520,6 +551,8 @@ export class SettingsRepair {
          * it changed in their file, or it is a silent edit to somebody else's hooks.
          */
         readonly anchoredNeighbours: readonly string[],
+        /** True when the SessionStart process-name hook (#1493) was added or rewritten. */
+        readonly sessionEnv: boolean,
     ) {}
 }
 
@@ -539,6 +572,7 @@ export function repairRegistrationAt(root: string): readonly SettingsRepair[] {
             const settings = readSettings(settingsPath);
             const neededRegistration = registrationStale(harness, settings);
             const neededEnv = harness.managesEnv && envStale(settings);
+            const neededSessionEnv = harness.managesEnv && sessionEnvStale(settings);
             const changedManaged = repairRegistration(harness, settings);
             // AFTER the managed repair, never before: repairRegistration() rewrites the two managed
             // commands, so by the time the neighbour pass runs there is nothing webpieces-owned left for
@@ -549,7 +583,7 @@ export function repairRegistrationAt(root: string): readonly SettingsRepair[] {
             const anchored = registeredBins(settings).length === 0 ? [] : anchorNeighbourHooks(harness.shimAnchor, settings, root);
             if (!changedManaged && anchored.length === 0) continue;
             writeSettings(settingsPath, settings);
-            repairs.push(new SettingsRepair(settingsPath, neededRegistration, neededEnv, anchored));
+            repairs.push(new SettingsRepair(settingsPath, neededRegistration, neededEnv, anchored, neededSessionEnv));
         }
     }
     return repairs;
@@ -599,6 +633,7 @@ export function managedSurfaceDrift(root: string | null): readonly string[] {
         if (neighbourHooksStaleAt(harness, root)) drifted.push(harness.neighbourSurface);
     }
     if (envStaleAt(root)) drifted.push(ENV_SURFACE);
+    if (sessionEnvStaleAt(root)) drifted.push(SESSION_ENV_SURFACE);
     if (reviewerAgentStale(root)) drifted.push(REVIEWER_AGENT_SURFACE);
     return drifted;
 }

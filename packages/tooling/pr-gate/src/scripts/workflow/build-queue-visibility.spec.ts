@@ -10,7 +10,7 @@ import { CheckoutLayout, MockScheduledTask, ScriptedShellRun, specTempDirs } fro
 import { CapturedOutput, PrGateFeature } from '../../__tests__/feature-harness';
 import { BuildAffected, BuildGateOptions } from './build-affected';
 import { BUILD_STAGE, REVIEW_STAGE } from './build-gate-log';
-import { MAX_PROCESS_NAME } from './build-process-name';
+import { MAX_PROCESS_NAME } from '@webpieces/rules-config';
 import { RepoConfigFixture } from './repo-config-testkit';
 import { BuildQueueCommand, BuildQueueOptions } from '../commands/build-queue-command';
 

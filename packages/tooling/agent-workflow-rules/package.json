@@ -38,7 +38,8 @@
         "bin": {
             "wp-ai-guards-hook": "./src/adapters/guards-hook.js",
             "wp-install-ai-hooks": "./src/bin/install-entry.js",
-            "wp-upgrade-shim": "./src/bin/upgrade-shim.js"
+            "wp-upgrade-shim": "./src/bin/upgrade-shim.js",
+            "wp-session-env-hook": "./src/bin/session-env-hook.js"
         }
     },
     "devDependencies": {

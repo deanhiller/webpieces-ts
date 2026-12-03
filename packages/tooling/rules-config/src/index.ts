@@ -447,3 +447,6 @@ export {
 } from './rule-runtime-modules';
 
 export { FirstPathMatch, FirstPathMatchResult, PathMatchCandidate } from './first-path-match';
+// A `node` Activity Monitor names `wp-<…>` (#1483, #1493): ONE implementation for a build's processes
+// (pr-gate's BuildProcessName) and an agent session's (agent-workflow-rules' wp-session-env-hook).
+export { NodeProcessName, NamedNodeDir, NODE_NAME_BIN_DIR, MAX_PROCESS_NAME } from './node-process-name';
