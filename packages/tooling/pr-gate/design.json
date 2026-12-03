@@ -713,6 +713,14 @@
                     "level": 8
                 },
                 {
+                    "id": "NodeProcessName",
+                    "className": "NodeProcessName",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/rules-config/src/node-process-name.ts",
+                    "level": 6
+                },
+                {
                     "id": "OpenPrCheck",
                     "className": "OpenPrCheck",
                     "kind": "class",
@@ -1526,30 +1534,12 @@
                 },
                 {
                     "from": "BuildProcessName",
-                    "to": "AtomicFile",
+                    "to": "NodeProcessName",
                     "injection": "type",
-                    "token": "AtomicFile",
-                    "tokenKey": "class:packages/tooling/tooling-common/src/atomic-file.ts#AtomicFile",
-                    "paramName": "atomic",
-                    "paramType": "AtomicFile"
-                },
-                {
-                    "from": "BuildProcessName",
-                    "to": "DotWebpieces",
-                    "injection": "type",
-                    "token": "DotWebpieces",
-                    "tokenKey": "class:packages/tooling/tooling-common/src/state-dir.ts#DotWebpieces",
-                    "paramName": "dotDir",
-                    "paramType": "DotWebpieces"
-                },
-                {
-                    "from": "BuildProcessName",
-                    "to": "MachineApi",
-                    "injection": "type",
-                    "token": "MachineApi",
-                    "tokenKey": "class:packages/tooling/tooling-common/src/process/machine-api.ts#MachineApi",
-                    "paramName": "machine",
-                    "paramType": "MachineApi"
+                    "token": "NodeProcessName",
+                    "tokenKey": "class:packages/tooling/rules-config/src/node-process-name.ts#NodeProcessName",
+                    "paramName": "nodeName",
+                    "paramType": "NodeProcessName"
                 },
                 {
                     "from": "BuildPushDevCommand",
@@ -3449,6 +3439,33 @@
                     "tokenKey": "class:packages/tooling/repo-workflow-core/src/worktrees.ts#WorktreeService",
                     "paramName": "worktrees",
                     "paramType": "WorktreeService"
+                },
+                {
+                    "from": "NodeProcessName",
+                    "to": "AtomicFile",
+                    "injection": "type",
+                    "token": "AtomicFile",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/atomic-file.ts#AtomicFile",
+                    "paramName": "atomic",
+                    "paramType": "AtomicFile"
+                },
+                {
+                    "from": "NodeProcessName",
+                    "to": "DotWebpieces",
+                    "injection": "type",
+                    "token": "DotWebpieces",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/state-dir.ts#DotWebpieces",
+                    "paramName": "dotDir",
+                    "paramType": "DotWebpieces"
+                },
+                {
+                    "from": "NodeProcessName",
+                    "to": "MachineApi",
+                    "injection": "type",
+                    "token": "MachineApi",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/process/machine-api.ts#MachineApi",
+                    "paramName": "machine",
+                    "paramType": "MachineApi"
                 },
                 {
                     "from": "OpenPrCheck",

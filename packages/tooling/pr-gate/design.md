@@ -100,6 +100,7 @@ graph TD
     MergeState["MergeState"]
     MergedBranchesService["MergedBranchesService"]
     NativeProcessApi["NativeProcessApi"]
+    NodeProcessName["NodeProcessName"]
     OpenPrCheck["OpenPrCheck"]
     OrphanDirArchiver["OrphanDirArchiver"]
     OrphanDirScanner["OrphanDirScanner"]
@@ -196,9 +197,7 @@ graph TD
     BuildGateLog --> NativeProcessApi
     BuildGateLog --> StageOutputLog
     BuildMemoryProfiles --> AtomicFile
-    BuildProcessName --> AtomicFile
-    BuildProcessName --> DotWebpieces
-    BuildProcessName --> MachineApi
+    BuildProcessName --> NodeProcessName
     BuildPushDevCommand --> AiBranchName
     BuildPushDevCommand --> BuildAffected
     BuildPushDevCommand --> DevBuild
@@ -410,6 +409,9 @@ graph TD
     MergedBranchesService --> DotWebpieces
     MergedBranchesService --> WorktreeLockVerdicts
     MergedBranchesService --> WorktreeService
+    NodeProcessName --> AtomicFile
+    NodeProcessName --> DotWebpieces
+    NodeProcessName --> MachineApi
     OpenPrCheck --> BranchNaming
     OpenPrCheck --> NativeProcessApi
     OrphanDirScanner --> GitProcessApi
