@@ -17,6 +17,7 @@ import {
 import {
     ApiErrorBoundary,
     ApiImplementationError,
+    ApiJsonSchema,
     ApiJsonSchemaValidator,
     ApiMethodInfo,
     ApiUnauthorizedError,
@@ -382,7 +383,13 @@ export class McpToolset {
             this.progressReporter(sdkContext),
         );
         const args = (call.params.arguments ?? {}) as DtoValue;
-        const value = await this.dispatcher.call(tool, args, invocation, this.authorizationService);
+        // An OPTIONAL field the implementation set to null is sent ABSENT, exactly as an HTTP caller
+        // would read it, instead of failing the whole call on the one row that held a NULL (#1496).
+        // A null in a REQUIRED field is kept, so the check below still refuses it, naming the fix.
+        const value = ApiJsonSchema.omitOptionalNulls(
+            tool.outputSchema,
+            await this.dispatcher.call(tool, args, invocation, this.authorizationService),
+        );
         const outputFailure = this.outputSchemas.validate(tool.outputSchema, value);
         if (outputFailure) {
             throw new ApiImplementationError(

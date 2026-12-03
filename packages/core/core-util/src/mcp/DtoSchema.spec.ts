@@ -186,7 +186,7 @@ describe('ApiJsonSchemaValidator', () => {
         expect(validator.validate(nullable, { externalId: null })).toBe(undefined);
         expect(messageOf(validator.validate(nullable, {}))).toBe('$.externalId is required');
         expect(messageOf(validator.validate(schema, { name: null }))).toBe(
-            '$.name must not be null',
+            '$.name is required in the DTO but holds null — supply a value, or declare the field optional (or `| null`) in the DTO',
         );
     });
 
@@ -211,7 +211,7 @@ describe('ApiJsonSchemaValidator', () => {
 
     it('still refuses null on a non-nullable optional field — null is a value, not an absence', () => {
         expect(messageOf(validator.validate(schema, { name: 'a', count: null }))).toBe(
-            '$.count must not be null',
+            '$.count is optional in the DTO; omit the field instead of setting it to null',
         );
     });
 });
@@ -258,7 +258,9 @@ describe('ApiJsonSchemaValidator over multi-type and explicitly open schemas (#1
         expect(messageOf(validator.validate(schema, { value: { a: 1 } }))).toBe(
             '$.value must be one of: string, number',
         );
-        expect(messageOf(validator.validate(schema, { value: null }))).toBe('$.value must not be null');
+        expect(messageOf(validator.validate(schema, { value: null }))).toBe(
+            '$.value is required in the DTO but holds null — supply a value, or declare the field optional (or `| null`) in the DTO',
+        );
         const nullable = holding('value', new ApiJsonSchema(['string', 'number', 'null']));
         expect(validator.validate(nullable, { value: null })).toBeUndefined();
     });

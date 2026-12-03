@@ -171,6 +171,89 @@ export class ApiJsonSchema {
         }
         return open;
     }
+
+    /**
+     * A copy of `value` with every OPTIONAL property that holds `null` REMOVED, at every depth the
+     * schema describes — the form an MCP tool's result is validated and sent in (#1496).
+     *
+     * An optional DTO field (`organizationId?: string`) publishes as ABSENT-or-a-string, never `null`.
+     * A row mapper that copies a SQL `NULL` into it compiles (a loosely typed row satisfies `?:`), and
+     * every HTTP caller accepts the reply, so the only place it used to surface was an MCP tool call
+     * failing whole at runtime, on whichever row happened to hold the NULL. Omitting the key gives the
+     * agent the same document it gets when the source omitted the field, and the PUBLISHED schema stays
+     * "absent, not null" — nothing is advertised as nullable that the contract does not declare so.
+     *
+     * Only what the schema says is optional is touched:
+     * - a property in `required` that holds `null` is KEPT, so the validator still refuses it;
+     * - a property whose schema allows `null` (`T | null`) is KEPT — null is its documented value;
+     * - a typed-map entry, an array element and an undeclared key are not "optional fields" and are
+     *   KEPT as they are (their nested objects are still walked);
+     * - a union is walked through the branch its discriminator selects, and left alone without one.
+     *
+     * The input is not modified: an implementation may return an object it also holds elsewhere.
+     */
+    // webpieces-disable no-function-outside-class -- static transform of this class (see baseTypeOf)
+    static omitOptionalNulls(schema: ApiJsonSchema, value: DtoValue): DtoValue {
+        if (value === null || typeof value !== 'object') return value;
+        if (Array.isArray(value)) {
+            const items = schema.items;
+            if (items === undefined) return value;
+            return value.map((element: DtoValue) => ApiJsonSchema.omitOptionalNulls(items, element));
+        }
+        if (schema.oneOf !== undefined) {
+            const branch = ApiJsonSchema.discriminatedBranchOf(schema, value);
+            return branch === undefined ? value : ApiJsonSchema.omitOptionalNulls(branch, value);
+        }
+        if (schema.properties === undefined && typeof schema.additionalProperties !== 'object') {
+            return value;
+        }
+        return ApiJsonSchema.omitOptionalNullsOfObject(schema, value);
+    }
+
+    // webpieces-disable no-function-outside-class -- private static helper of omitOptionalNulls
+    private static omitOptionalNullsOfObject(
+        schema: ApiJsonSchema,
+        value: object,
+    ): Record<string, DtoValue> {
+        const properties = schema.properties ?? {};
+        const required = schema.required ?? [];
+        const extra = schema.additionalProperties;
+        const copy: Record<string, DtoValue> = {};
+        for (const key of Object.keys(value)) {
+            const entry: DtoValue = Object.getOwnPropertyDescriptor(value, key)?.value;
+            const declared = Object.getOwnPropertyDescriptor(properties, key)?.value as
+                | ApiJsonSchema
+                | undefined;
+            if (declared !== undefined) {
+                const omit =
+                    entry === null &&
+                    !required.includes(key) &&
+                    !ApiJsonSchema.allowsNull(declared);
+                if (!omit) copy[key] = ApiJsonSchema.omitOptionalNulls(declared, entry);
+            } else if (typeof extra === 'object' && extra !== null) {
+                copy[key] = ApiJsonSchema.omitOptionalNulls(extra, entry);
+            } else {
+                copy[key] = entry;
+            }
+        }
+        return copy;
+    }
+
+    /** The `oneOf` branch whose discriminator `enum` carries the value's tag, if the union has one. */
+    // webpieces-disable no-function-outside-class -- private static helper of omitOptionalNulls
+    private static discriminatedBranchOf(
+        schema: ApiJsonSchema,
+        value: object,
+    ): ApiJsonSchema | undefined {
+        const property = schema.discriminator?.propertyName;
+        if (property === undefined) return undefined;
+        const held: DtoValue = Object.getOwnPropertyDescriptor(value, property)?.value;
+        return (schema.oneOf ?? []).find((branch: ApiJsonSchema) => {
+            const declared = Object.getOwnPropertyDescriptor(branch.properties ?? {}, property)
+                ?.value as ApiJsonSchema | undefined;
+            return (declared?.enum ?? []).includes(held as string);
+        });
+    }
 }
 
 /**
@@ -440,6 +523,9 @@ export class ApiJsonSchemaValidator {
                 if (failure) return failure;
                 continue;
             }
+            if (entry === null && !ApiJsonSchema.allowsNull(declared)) {
+                return ApiJsonSchemaValidator.nullPropertyFailure(schema, key, `${path}.${key}`);
+            }
             const failure = this.validateAt(declared, entry, `${path}.${key}`);
             if (failure) return failure;
         }
@@ -449,6 +535,29 @@ export class ApiJsonSchemaValidator {
             }
         }
         return undefined;
+    }
+
+    /**
+     * `null` in a DECLARED property that does not allow it, worded so the message names the fix
+     * (#1496). The bare `must not be null` left the reader to work out whether the DTO or the value was
+     * wrong; the two cases have different cures, so they get different text.
+     */
+    // webpieces-disable no-function-outside-class -- private static message builder of this validator
+    private static nullPropertyFailure(
+        schema: ApiJsonSchema,
+        key: string,
+        at: string,
+    ): DtoValidationFailure {
+        if ((schema.required ?? []).includes(key)) {
+            return new DtoValidationFailure(
+                at,
+                `${at} is required in the DTO but holds null — supply a value, or declare the field optional (or \`| null\`) in the DTO`,
+            );
+        }
+        return new DtoValidationFailure(
+            at,
+            `${at} is optional in the DTO; omit the field instead of setting it to null`,
+        );
     }
 
     private validateArray(

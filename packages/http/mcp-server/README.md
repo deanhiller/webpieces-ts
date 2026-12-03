@@ -144,6 +144,18 @@ published schema is open — so a controller leaking an internal field still fai
 implementation error. `McpOpenOutputSchema.feature.spec.ts` proves both halves with the official SDK
 `Client`.
 
+### An optional field returned as `null` is sent absent (#1496)
+
+An optional DTO field (`organizationId?: string`) publishes as absent-or-a-value, never `null`. A row
+mapper that copies a SQL `NULL` into it still compiles, and every `createApiClient` caller accepts the
+reply, so before sending a result the toolset drops every OPTIONAL property holding `null`, at every
+depth the schema describes (`ApiJsonSchema.omitOptionalNulls`). The agent then reads the same document
+whether the source held NULL or omitted the field, and the published schema stays "absent, not null".
+A `null` in a REQUIRED field, or in any non-nullable value, still fails the call as an implementation
+error, and its logged cause names the fix (`… is required in the DTO but holds null — supply a value,
+or declare the field optional (or `| null`) in the DTO`). `McpOptionalNull.feature.spec.ts` drives all
+three cases through the SDK `Client`.
+
 Every `@Endpoint` declares one enum-backed operation, independent of its required HTTP verb
 argument: a GET may deliberately write and a POST may be a read.
 
