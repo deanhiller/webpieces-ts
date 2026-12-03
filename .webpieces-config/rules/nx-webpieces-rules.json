@@ -1,4 +1,25 @@
 {
+  "dependency-catalog": {
+    "mode": "OFF",
+    "turnOffRuleUntilEpoch": 0,
+    "turnOffRuleWhileOnBranch": null
+  },
+  "root-runtime-freeze": {
+    "mode": "OFF",
+    "allowedNames": [],
+    "turnOffRuleUntilEpoch": 0,
+    "turnOffRuleWhileOnBranch": null
+  },
+  "dependency-ownership": {
+    "mode": "OFF",
+    "rootToolPaths": [],
+    "testPaths": [],
+    "artifactProbePaths": [],
+    "toolProviders": [],
+    "dynamicImports": [],
+    "turnOffRuleUntilEpoch": 0,
+    "turnOffRuleWhileOnBranch": null
+  },
   "no-file-import-cycles": {
     "mode": "RUN_EVERY_TIME",
     "ignoreTypeOnly": false,
