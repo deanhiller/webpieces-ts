@@ -46,7 +46,7 @@
                     "kind": "class",
                     "scope": "singleton",
                     "file": "packages/tooling/tooling-common/src/atomic-file.ts",
-                    "level": 8
+                    "level": 7
                 },
                 {
                     "id": "AuthorIdentityResolver",
@@ -145,20 +145,36 @@
                     "level": 2
                 },
                 {
+                    "id": "BuildDaemonClient",
+                    "className": "BuildDaemonClient",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/pr-gate/src/scripts/buildd/build-daemon-client.ts",
+                    "level": 5
+                },
+                {
+                    "id": "BuildDaemonHostApi",
+                    "className": "BuildDaemonHostApi",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/pr-gate/src/scripts/buildd/build-daemon-host-api.ts",
+                    "level": 6
+                },
+                {
+                    "id": "BuildDaemonVersion",
+                    "className": "BuildDaemonVersion",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/pr-gate/src/scripts/buildd/build-daemon-client.ts",
+                    "level": 6
+                },
+                {
                     "id": "BuildGateLog",
                     "className": "BuildGateLog",
                     "kind": "class",
                     "scope": "singleton",
                     "file": "packages/tooling/pr-gate/src/scripts/workflow/build-gate-log.ts",
                     "level": 5
-                },
-                {
-                    "id": "BuildMemoryProfiles",
-                    "className": "BuildMemoryProfiles",
-                    "kind": "class",
-                    "scope": "singleton",
-                    "file": "packages/tooling/rules-config/src/build-memory-profiles.ts",
-                    "level": 7
                 },
                 {
                     "id": "BuildProcessName",
@@ -177,52 +193,12 @@
                     "level": 1
                 },
                 {
-                    "id": "BuildQueue",
-                    "className": "BuildQueue",
-                    "kind": "class",
-                    "scope": "singleton",
-                    "file": "packages/tooling/rules-config/src/build-queue.ts",
-                    "level": 5
-                },
-                {
                     "id": "BuildQueueCommand",
                     "className": "BuildQueueCommand",
                     "kind": "class",
                     "scope": "singleton",
                     "file": "packages/tooling/pr-gate/src/scripts/commands/build-queue-command.ts",
                     "level": 1
-                },
-                {
-                    "id": "BuildQueueFile",
-                    "className": "BuildQueueFile",
-                    "kind": "class",
-                    "scope": "singleton",
-                    "file": "packages/tooling/rules-config/src/build-queue-file.ts",
-                    "level": 6
-                },
-                {
-                    "id": "BuildQueueLimits",
-                    "className": "BuildQueueLimits",
-                    "kind": "class",
-                    "scope": "singleton",
-                    "file": "packages/tooling/rules-config/src/build-queue-limits.ts",
-                    "level": 6
-                },
-                {
-                    "id": "BuildQueueMemory",
-                    "className": "BuildQueueMemory",
-                    "kind": "class",
-                    "scope": "singleton",
-                    "file": "packages/tooling/rules-config/src/build-queue-memory.ts",
-                    "level": 6
-                },
-                {
-                    "id": "BuildQueueView",
-                    "className": "BuildQueueView",
-                    "kind": "class",
-                    "scope": "singleton",
-                    "file": "packages/tooling/rules-config/src/build-queue-view.ts",
-                    "level": 6
                 },
                 {
                     "id": "BuildsLog",
@@ -529,22 +505,6 @@
                     "level": 6
                 },
                 {
-                    "id": "HomeConfigService",
-                    "className": "HomeConfigService",
-                    "kind": "class",
-                    "scope": "singleton",
-                    "file": "packages/tooling/rules-config/src/home-config.ts",
-                    "level": 7
-                },
-                {
-                    "id": "HomeDocKeys",
-                    "className": "HomeDocKeys",
-                    "kind": "class",
-                    "scope": "singleton",
-                    "file": "packages/tooling/rules-config/src/home-config-doc-keys.ts",
-                    "level": 8
-                },
-                {
                     "id": "HotfixPrPublisher",
                     "className": "HotfixPrPublisher",
                     "kind": "class",
@@ -647,14 +607,6 @@
                     "scope": "singleton",
                     "file": "packages/tooling/repo-workflow-core/src/main-sync-status.ts",
                     "level": 4
-                },
-                {
-                    "id": "MemoryProbeApi",
-                    "className": "MemoryProbeApi",
-                    "kind": "class",
-                    "scope": "singleton",
-                    "file": "packages/tooling/tooling-common/src/process/memory-probe-api.ts",
-                    "level": 7
                 },
                 {
                     "id": "MergeBodyTempFile",
@@ -1362,6 +1314,15 @@
                 },
                 {
                     "from": "BuildAffected",
+                    "to": "BuildDaemonClient",
+                    "injection": "type",
+                    "token": "BuildDaemonClient",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/buildd/build-daemon-client.ts#BuildDaemonClient",
+                    "paramName": "daemon",
+                    "paramType": "BuildDaemonClient"
+                },
+                {
+                    "from": "BuildAffected",
                     "to": "BuildGateLog",
                     "injection": "type",
                     "token": "BuildGateLog",
@@ -1380,39 +1341,12 @@
                 },
                 {
                     "from": "BuildAffected",
-                    "to": "BuildQueue",
-                    "injection": "type",
-                    "token": "BuildQueue",
-                    "tokenKey": "class:packages/tooling/rules-config/src/build-queue.ts#BuildQueue",
-                    "paramName": "buildQueue",
-                    "paramType": "BuildQueue"
-                },
-                {
-                    "from": "BuildAffected",
                     "to": "BuildsLog",
                     "injection": "type",
                     "token": "BuildsLog",
                     "tokenKey": "class:packages/tooling/rules-config/src/builds-log.ts#BuildsLog",
                     "paramName": "buildsLog",
                     "paramType": "BuildsLog"
-                },
-                {
-                    "from": "BuildAffected",
-                    "to": "HomeConfigService",
-                    "injection": "type",
-                    "token": "HomeConfigService",
-                    "tokenKey": "class:packages/tooling/rules-config/src/home-config.ts#HomeConfigService",
-                    "paramName": "homeConfig",
-                    "paramType": "HomeConfigService"
-                },
-                {
-                    "from": "BuildAffected",
-                    "to": "MachineApi",
-                    "injection": "type",
-                    "token": "MachineApi",
-                    "tokenKey": "class:packages/tooling/tooling-common/src/process/machine-api.ts#MachineApi",
-                    "paramName": "machine",
-                    "paramType": "MachineApi"
                 },
                 {
                     "from": "BuildAffected",
@@ -1461,24 +1395,42 @@
                 },
                 {
                     "from": "BuildCommand",
-                    "to": "BuildsLog",
+                    "to": "RepoRootFinder",
                     "injection": "type",
-                    "token": "BuildsLog",
-                    "tokenKey": "class:packages/tooling/rules-config/src/builds-log.ts#BuildsLog",
-                    "paramName": "buildsLog",
-                    "paramType": "BuildsLog"
+                    "token": "RepoRootFinder",
+                    "tokenKey": "class:packages/tooling/rules-config/src/repo-root.ts#RepoRootFinder",
+                    "paramName": "repoRootFinder",
+                    "paramType": "RepoRootFinder"
                 },
                 {
-                    "from": "BuildCommand",
-                    "to": "HomeConfigService",
+                    "from": "BuildDaemonClient",
+                    "to": "BuildDaemonHostApi",
                     "injection": "type",
-                    "token": "HomeConfigService",
-                    "tokenKey": "class:packages/tooling/rules-config/src/home-config.ts#HomeConfigService",
-                    "paramName": "homeConfig",
-                    "paramType": "HomeConfigService"
+                    "token": "BuildDaemonHostApi",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/buildd/build-daemon-host-api.ts#BuildDaemonHostApi",
+                    "paramName": "host",
+                    "paramType": "BuildDaemonHostApi"
                 },
                 {
-                    "from": "BuildCommand",
+                    "from": "BuildDaemonClient",
+                    "to": "BuildDaemonVersion",
+                    "injection": "type",
+                    "token": "BuildDaemonVersion",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/buildd/build-daemon-client.ts#BuildDaemonVersion",
+                    "paramName": "version",
+                    "paramType": "BuildDaemonVersion"
+                },
+                {
+                    "from": "BuildDaemonClient",
+                    "to": "DotWebpieces",
+                    "injection": "type",
+                    "token": "DotWebpieces",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/state-dir.ts#DotWebpieces",
+                    "paramName": "dotDir",
+                    "paramType": "DotWebpieces"
+                },
+                {
+                    "from": "BuildDaemonClient",
                     "to": "MachineApi",
                     "injection": "type",
                     "token": "MachineApi",
@@ -1487,13 +1439,22 @@
                     "paramType": "MachineApi"
                 },
                 {
-                    "from": "BuildCommand",
-                    "to": "RepoRootFinder",
+                    "from": "BuildDaemonClient",
+                    "to": "TimerApi",
                     "injection": "type",
-                    "token": "RepoRootFinder",
-                    "tokenKey": "class:packages/tooling/rules-config/src/repo-root.ts#RepoRootFinder",
-                    "paramName": "repoRootFinder",
-                    "paramType": "RepoRootFinder"
+                    "token": "TimerApi",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/process/timer-api.ts#TimerApi",
+                    "paramName": "timer",
+                    "paramType": "TimerApi"
+                },
+                {
+                    "from": "BuildDaemonVersion",
+                    "to": "BuildsLog",
+                    "injection": "type",
+                    "token": "BuildsLog",
+                    "tokenKey": "class:packages/tooling/rules-config/src/builds-log.ts#BuildsLog",
+                    "paramName": "buildsLog",
+                    "paramType": "BuildsLog"
                 },
                 {
                     "from": "BuildGateLog",
@@ -1530,15 +1491,6 @@
                     "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/stage-output-log.ts#StageOutputLog",
                     "paramName": "stageConsole",
                     "paramType": "StageOutputLog"
-                },
-                {
-                    "from": "BuildMemoryProfiles",
-                    "to": "AtomicFile",
-                    "injection": "type",
-                    "token": "AtomicFile",
-                    "tokenKey": "class:packages/tooling/tooling-common/src/atomic-file.ts#AtomicFile",
-                    "paramName": "atomic",
-                    "paramType": "AtomicFile"
                 },
                 {
                     "from": "BuildProcessName",
@@ -1667,121 +1619,13 @@
                     "paramType": "VerifiedDevCopyStore"
                 },
                 {
-                    "from": "BuildQueue",
-                    "to": "AtomicFile",
-                    "injection": "type",
-                    "token": "AtomicFile",
-                    "tokenKey": "class:packages/tooling/tooling-common/src/atomic-file.ts#AtomicFile",
-                    "paramName": "atomic",
-                    "paramType": "AtomicFile"
-                },
-                {
-                    "from": "BuildQueue",
-                    "to": "BuildMemoryProfiles",
-                    "injection": "type",
-                    "token": "BuildMemoryProfiles",
-                    "tokenKey": "class:packages/tooling/rules-config/src/build-memory-profiles.ts#BuildMemoryProfiles",
-                    "paramName": "profiles",
-                    "paramType": "BuildMemoryProfiles"
-                },
-                {
-                    "from": "BuildQueue",
-                    "to": "BuildQueueFile",
-                    "injection": "type",
-                    "token": "BuildQueueFile",
-                    "tokenKey": "class:packages/tooling/rules-config/src/build-queue-file.ts#BuildQueueFile",
-                    "paramName": "file",
-                    "paramType": "BuildQueueFile"
-                },
-                {
-                    "from": "BuildQueue",
-                    "to": "BuildQueueLimits",
-                    "injection": "type",
-                    "token": "BuildQueueLimits",
-                    "tokenKey": "class:packages/tooling/rules-config/src/build-queue-limits.ts#BuildQueueLimits",
-                    "paramName": "limits",
-                    "paramType": "BuildQueueLimits"
-                },
-                {
-                    "from": "BuildQueue",
-                    "to": "BuildQueueMemory",
-                    "injection": "type",
-                    "token": "BuildQueueMemory",
-                    "tokenKey": "class:packages/tooling/rules-config/src/build-queue-memory.ts#BuildQueueMemory",
-                    "paramName": "memory",
-                    "paramType": "BuildQueueMemory"
-                },
-                {
-                    "from": "BuildQueue",
-                    "to": "BuildQueueView",
-                    "injection": "type",
-                    "token": "BuildQueueView",
-                    "tokenKey": "class:packages/tooling/rules-config/src/build-queue-view.ts#BuildQueueView",
-                    "paramName": "view",
-                    "paramType": "BuildQueueView"
-                },
-                {
-                    "from": "BuildQueue",
-                    "to": "BuildsLog",
-                    "injection": "type",
-                    "token": "BuildsLog",
-                    "tokenKey": "class:packages/tooling/rules-config/src/builds-log.ts#BuildsLog",
-                    "paramName": "buildsLog",
-                    "paramType": "BuildsLog"
-                },
-                {
-                    "from": "BuildQueue",
-                    "to": "DotWebpieces",
-                    "injection": "type",
-                    "token": "DotWebpieces",
-                    "tokenKey": "class:packages/tooling/tooling-common/src/state-dir.ts#DotWebpieces",
-                    "paramName": "dotDir",
-                    "paramType": "DotWebpieces"
-                },
-                {
-                    "from": "BuildQueue",
-                    "to": "MachineApi",
-                    "injection": "type",
-                    "token": "MachineApi",
-                    "tokenKey": "class:packages/tooling/tooling-common/src/process/machine-api.ts#MachineApi",
-                    "paramName": "machine",
-                    "paramType": "MachineApi"
-                },
-                {
-                    "from": "BuildQueue",
-                    "to": "TimerApi",
-                    "injection": "type",
-                    "token": "TimerApi",
-                    "tokenKey": "class:packages/tooling/tooling-common/src/process/timer-api.ts#TimerApi",
-                    "paramName": "timer",
-                    "paramType": "TimerApi"
-                },
-                {
                     "from": "BuildQueueCommand",
-                    "to": "BuildQueue",
+                    "to": "BuildDaemonClient",
                     "injection": "type",
-                    "token": "BuildQueue",
-                    "tokenKey": "class:packages/tooling/rules-config/src/build-queue.ts#BuildQueue",
-                    "paramName": "queue",
-                    "paramType": "BuildQueue"
-                },
-                {
-                    "from": "BuildQueueCommand",
-                    "to": "BuildQueueMemory",
-                    "injection": "type",
-                    "token": "BuildQueueMemory",
-                    "tokenKey": "class:packages/tooling/rules-config/src/build-queue-memory.ts#BuildQueueMemory",
-                    "paramName": "memory",
-                    "paramType": "BuildQueueMemory"
-                },
-                {
-                    "from": "BuildQueueCommand",
-                    "to": "BuildQueueView",
-                    "injection": "type",
-                    "token": "BuildQueueView",
-                    "tokenKey": "class:packages/tooling/rules-config/src/build-queue-view.ts#BuildQueueView",
-                    "paramName": "view",
-                    "paramType": "BuildQueueView"
+                    "token": "BuildDaemonClient",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/buildd/build-daemon-client.ts#BuildDaemonClient",
+                    "paramName": "daemon",
+                    "paramType": "BuildDaemonClient"
                 },
                 {
                     "from": "BuildQueueCommand",
@@ -1791,15 +1635,6 @@
                     "tokenKey": "class:packages/tooling/rules-config/src/builds-log.ts#BuildsLog",
                     "paramName": "buildsLog",
                     "paramType": "BuildsLog"
-                },
-                {
-                    "from": "BuildQueueCommand",
-                    "to": "HomeConfigService",
-                    "injection": "type",
-                    "token": "HomeConfigService",
-                    "tokenKey": "class:packages/tooling/rules-config/src/home-config.ts#HomeConfigService",
-                    "paramName": "homeConfig",
-                    "paramType": "HomeConfigService"
                 },
                 {
                     "from": "BuildQueueCommand",
@@ -1818,60 +1653,6 @@
                     "tokenKey": "class:packages/tooling/tooling-common/src/process/timer-api.ts#TimerApi",
                     "paramName": "timer",
                     "paramType": "TimerApi"
-                },
-                {
-                    "from": "BuildQueueFile",
-                    "to": "AtomicFile",
-                    "injection": "type",
-                    "token": "AtomicFile",
-                    "tokenKey": "class:packages/tooling/tooling-common/src/atomic-file.ts#AtomicFile",
-                    "paramName": "atomic",
-                    "paramType": "AtomicFile"
-                },
-                {
-                    "from": "BuildQueueFile",
-                    "to": "MachineApi",
-                    "injection": "type",
-                    "token": "MachineApi",
-                    "tokenKey": "class:packages/tooling/tooling-common/src/process/machine-api.ts#MachineApi",
-                    "paramName": "machine",
-                    "paramType": "MachineApi"
-                },
-                {
-                    "from": "BuildQueueLimits",
-                    "to": "HomeConfigService",
-                    "injection": "type",
-                    "token": "HomeConfigService",
-                    "tokenKey": "class:packages/tooling/rules-config/src/home-config.ts#HomeConfigService",
-                    "paramName": "homeConfig",
-                    "paramType": "HomeConfigService"
-                },
-                {
-                    "from": "BuildQueueMemory",
-                    "to": "MemoryProbeApi",
-                    "injection": "type",
-                    "token": "MemoryProbeApi",
-                    "tokenKey": "class:packages/tooling/tooling-common/src/process/memory-probe-api.ts#MemoryProbeApi",
-                    "paramName": "probe",
-                    "paramType": "MemoryProbeApi"
-                },
-                {
-                    "from": "BuildQueueView",
-                    "to": "BuildMemoryProfiles",
-                    "injection": "type",
-                    "token": "BuildMemoryProfiles",
-                    "tokenKey": "class:packages/tooling/rules-config/src/build-memory-profiles.ts#BuildMemoryProfiles",
-                    "paramName": "profiles",
-                    "paramType": "BuildMemoryProfiles"
-                },
-                {
-                    "from": "BuildQueueView",
-                    "to": "BuildsLog",
-                    "injection": "type",
-                    "token": "BuildsLog",
-                    "tokenKey": "class:packages/tooling/rules-config/src/builds-log.ts#BuildsLog",
-                    "paramName": "buildsLog",
-                    "paramType": "BuildsLog"
                 },
                 {
                     "from": "BuildsLog",
@@ -2835,15 +2616,6 @@
                     "tokenKey": "class:packages/tooling/rules-config/src/repo-root.ts#RepoRootFinder",
                     "paramName": "repoRootFinder",
                     "paramType": "RepoRootFinder"
-                },
-                {
-                    "from": "HomeConfigService",
-                    "to": "HomeDocKeys",
-                    "injection": "type",
-                    "token": "HomeDocKeys",
-                    "tokenKey": "class:packages/tooling/rules-config/src/home-config-doc-keys.ts#HomeDocKeys",
-                    "paramName": "docKeys",
-                    "paramType": "HomeDocKeys"
                 },
                 {
                     "from": "HotfixPrPublisher",

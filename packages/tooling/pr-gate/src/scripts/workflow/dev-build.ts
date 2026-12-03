@@ -1,7 +1,7 @@
-import { CliExitError, QUEUE_PLACE_FIFO, WP_BUILD_PUSH_DEV } from '@webpieces/rules-config';
+import { CliExitError, WP_BUILD_PUSH_DEV } from '@webpieces/rules-config';
 import { injectable, bindingScopeValues } from 'inversify';
 
-import { BuildAffected, BuildGateOptions } from './build-affected';
+import { BuildAffected, BuildGateOptions, QUEUE_PLACE_FIFO } from './build-affected';
 import { DEV_BUILD_STAGE } from './build-gate-log';
 import { DevDeployRefs } from './dev-deploy-refs';
 import { WorkTicket } from './work-ticket';

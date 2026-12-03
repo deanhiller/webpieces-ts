@@ -25,46 +25,50 @@ export const HOME_EXPERIMENTAL_SECTION = 'experimental';
 // (`home-config-retired-keys.ts`), so a file still carrying one loads and prints a one-line notice
 // that it can be deleted — never a rejection, because older releases on the same machine still read it.
 /**
- * How many builds may be live on this machine at once. The FIRST NUMERIC key in this file — see
- * `readOptionalPositiveInteger` for why "known key, wrong type → REJECT" applies to it.
- * applies to the booleans.
+ * TOP-LEVEL, NOT experimental (#1495): how many builds the build daemon (`wp-buildd`) admits at once on this
+ * machine. A positive whole number; absent → `DEFAULT_MAX_CONCURRENT_BUILDS` (20). It is an EMERGENCY HANDLE
+ * to force the pool small — the daemon's real admission control is the used-memory band below.
  *
- * ABSENT: `pnpm wp-build` refuses past `DEFAULT_MAX_CONCURRENT_BUILDS` and nothing else is limited —
- * exactly the behaviour before #1474. PRESENT: the machine-wide build queue is ON (`HomeConfig.buildQueue`)
- * and every build path waits for one of this many slots; nothing refuses.
+ * It used to be `experimental.maxConcurrentBuilds`, whose PRESENCE turned the file-lock build queue on. That
+ * experiment was ENDED by its owner on #1495 (the daemon is on for everyone); the old spelling is now an
+ * `ENDED_EXPERIMENTS` entry — ignored with a one-line notice, never rejected, because releases up to 0.4.1025
+ * still read it from the same machine-global file.
  */
 export const HOME_KEY_MAX_CONCURRENT_BUILDS = 'maxConcurrentBuilds';
 /**
- * The build queue's MEMORY GUARD (#1477): a positive whole number of MB. EXPERIMENTAL, and OFF unless this
- * machine writes it — absent is OFF, with no default threshold, per `.claude/rules/experiments.md`.
- *
- * PRESENT (and the queue on — it does nothing without `maxConcurrentBuilds`): a free slot is NOT taken
- * while the machine is under memory pressure (WARN or CRITICAL), while swap in use has grown by
- * `MEMORY_GUARD_SWAP_RISE_MB` or more since the last `MEM` row, or while the PROJECTED available memory
- * (#1482) would not stay above THIS many MB: available now, less what the running builds are still expected
- * to grow by, less the new build's expected peak — both from `build-memory.json`'s per-repo+stage profiles
- * (`BuildMemoryProfiles`). The build stays at the head of the queue and re-checks on the next poll; its
- * status line and a `HOLD` ledger row say why. With zero builds running it is always admitted, whatever the
- * memory — a box that is simply low on RAM must still make progress.
- *
- * Read LIVE, like `maxConcurrentBuilds` (#1482): a waiting build re-reads both on every poll
- * (`BuildQueueLimits`), so turning the guard on or off reaches builds that are already waiting.
- *
- * ABSENT: memory is still LOGGED (`MEM` rows, whenever the queue is on) and never decides anything.
+ * TOP-LEVEL (#1495): the build daemon's HIGH mark, in GB of USED memory (total minus what the OS can reclaim
+ * without swapping — never swap). Above it the daemon pre-empts the most recently started build. A positive
+ * number; absent → 7/8 of this machine's RAM (56 GB on a 64 GB box), so one default fits every box size.
  */
-export const HOME_KEY_BUILD_QUEUE_MEMORY_GUARD = 'buildQueueMemoryGuard';
+export const HOME_KEY_BUILD_MEMORY_HIGH_MARK_GB = 'buildMemoryHighMarkGb';
+/**
+ * TOP-LEVEL (#1495): the build daemon's LOW mark, in GB of used memory. Below it waiting builds are admitted
+ * (up to `maxConcurrentBuilds`); between the marks nothing is admitted and nothing is killed. A positive
+ * number; absent → 45/64 of this machine's RAM (45 GB on a 64 GB box). A low mark at or above the high mark
+ * is not rejected — the daemon reads it as an empty hold band.
+ */
+export const HOME_KEY_BUILD_MEMORY_LOW_MARK_GB = 'buildMemoryLowMarkGb';
+/**
+ * TOP-LEVEL (#1495, "Priority lanes"): the repos whose builds wait AHEAD of everyone else's. A JSON array of
+ * strings, each a repo's directory basename (`monorepo-nx1`) or an absolute path, matched against the build's
+ * MAIN repo root — so every linked worktree of a priority repo is priority too. Absent → no priority lane.
+ *
+ * Priority only REORDERS the waiting line: hotfix first, then priority repos, then everyone else, FIFO within
+ * each. It never pre-empts a running build and never bypasses the memory band, and a pre-empted build still
+ * goes back to the very front.
+ */
+export const HOME_KEY_PRIORITY_REPOS = 'priorityRepos';
 
 /**
- * The default for `maxConcurrentBuilds` when it is absent.
- *
- * Three, because contention between agents running full sweeps at once was measured at ~3.2x total test
- * time (`.claude/rules/build-verification.md` § "What actually makes builds slow"), and a fourth simultaneous build
- * is well past the
- * point where anybody gains anything. It is a NUMBER rather than an on/off flag because the useful
- * machine-to-machine difference here is core count, not opinion. "0 builds allowed" would be a machine
- * that cannot build at all.
+ * `maxConcurrentBuilds` when absent (#1495): 20 — deliberately high, because the build daemon admits by
+ * used MEMORY and the count is only an emergency ceiling (Dean's decision on #1495). It is not an experiment,
+ * and "0 builds allowed" would be a machine that cannot build at all.
  */
-export const DEFAULT_MAX_CONCURRENT_BUILDS = 3;
+export const DEFAULT_MAX_CONCURRENT_BUILDS = 20;
+/** The build daemon's default high mark as a fraction of total RAM (#1495): 56 GB of a 64 GB box. */
+export const DEFAULT_HIGH_MARK_FRACTION = 56 / 64;
+/** The build daemon's default low mark as a fraction of total RAM (#1495): 45 GB of a 64 GB box. */
+export const DEFAULT_LOW_MARK_FRACTION = 45 / 64;
 
 /**
  * The complete UNDERSTOOD shape. A key not on these lists is ignored with a warning rather than
@@ -84,12 +88,25 @@ export const DEFAULT_MAX_CONCURRENT_BUILDS = 3;
  * sample documents and to assert cross-version invariants, and every entry is assumed to be a setting
  * with a typed value. `warnUnknownKeys` accepts the documentation keys separately, everywhere.
  */
-export const ALLOWED_TOP_LEVEL: readonly string[] = [HOME_EXPERIMENTAL_SECTION];
+/**
+ * The NUMERIC top-level settings (#1495). Split out for the same reason the experimental lists are split by
+ * type: the spec walks it to build a sample document with a valid value for every key.
+ */
+export const ALLOWED_TOP_LEVEL_NUMBERS: readonly string[] = [
+    HOME_KEY_MAX_CONCURRENT_BUILDS, HOME_KEY_BUILD_MEMORY_HIGH_MARK_GB, HOME_KEY_BUILD_MEMORY_LOW_MARK_GB,
+];
+/** The STRING-ARRAY top-level settings (#1495), walked by the spec with a sample `["some-repo"]`. */
+export const ALLOWED_TOP_LEVEL_STRING_LISTS: readonly string[] = [HOME_KEY_PRIORITY_REPOS];
+export const ALLOWED_TOP_LEVEL: readonly string[] = [
+    HOME_EXPERIMENTAL_SECTION, ...ALLOWED_TOP_LEVEL_NUMBERS, ...ALLOWED_TOP_LEVEL_STRING_LISTS,
+];
 /**
  * The understood `experimental.*` keys, by VALUE TYPE — because the spec walks these lists to build a
  * sample document, and a sample that wrote the wrong type into a key would be rejected by the very loader
- * it is testing. Every understood key is numeric today; the boolean list went with the three experiments
- * a human ended on issue #1494. A future boolean key gets its own list beside this one.
+ * it is testing. There is NO understood key today: the boolean list went with the three experiments a human
+ * ended on issue #1494, and the numeric one with the two a human ended on #1495 (`maxConcurrentBuilds` moved
+ * to the top level). A future key gets its own typed list beside this one, and the section itself stays
+ * allowed so a file that still carries ended keys loads.
  *
  * `ALLOWED_EXPERIMENTAL` stays the ONE list the validator warns against — derived, never hand-maintained
  * beside the typed list, so it cannot fall out of step.
@@ -112,7 +129,4 @@ export const ALLOWED_TOP_LEVEL: readonly string[] = [HOME_EXPERIMENTAL_SECTION];
  * human-ended retirement looks like — issue #1494 is one: Dean's decision, recorded on the issue, ended
  * `whole-repo-build-guard`, `orphan-dir-sweep` and `turnOffAllReviewers` (see ENDED_EXPERIMENTS).
  */
-export const ALLOWED_EXPERIMENTAL_NUMBERS: readonly string[] = [
-    HOME_KEY_MAX_CONCURRENT_BUILDS, HOME_KEY_BUILD_QUEUE_MEMORY_GUARD,
-];
-export const ALLOWED_EXPERIMENTAL: readonly string[] = [...ALLOWED_EXPERIMENTAL_NUMBERS];
+export const ALLOWED_EXPERIMENTAL: readonly string[] = [];

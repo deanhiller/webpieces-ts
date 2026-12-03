@@ -27,6 +27,21 @@ export class MemorySampleDto {
 }
 
 /**
+ * One row of the machine's process table (#1495). Data only. `rssMb` counts shared pages once per process,
+ * so a tree's sum reads high — acceptable for a safety decision. `ageSec` is how long the process has run.
+ */
+export class ProcessRowDto {
+    // eslint-disable-next-line @typescript-eslint/max-params
+    constructor(
+        readonly pid: number,
+        readonly ppid: number,
+        readonly rssMb: number,
+        readonly ageSec: number,
+        readonly command: string,
+    ) {}
+}
+
+/**
  * THE memory edge (#1477): what the whole machine's RAM, swap and memory pressure look like right now —
  * what the machine-wide build queue logs as `MEM` rows and, when its memory guard is on, what it holds a
  * free slot on. Production asks the OS (`MemoryProbeClient`: macOS `sysctl` + `vm_stat`, Linux
@@ -46,11 +61,11 @@ export abstract class MemoryProbeApi {
     abstract sample(): Promise<MemorySampleDto | null>;
 
     /**
-     * The resident memory (MB) of `rootPid` and every process descended from it, summed (#1482) — what ONE
-     * build is using right now, as opposed to the whole machine. RSS counts shared pages once per process, so
-     * the sum reads high; that is acceptable for a safety check. Null when the process is gone or this OS
-     * gave no usable answer. Never throws, for the same reason as `sample()`.
+     * The machine's whole process table in ONE call (#1495): every process's pid, parent, resident memory,
+     * age and command line. The build daemon sums each running build's process tree from it and names the
+     * biggest memory users in its alert — one `ps` per 10 s tick for every build, never one per build.
+     * Null when this OS gave no usable answer. Never throws, for the same reason as `sample()`.
      */
-    abstract processTreeRssMb(rootPid: number): Promise<number | null>;
+    abstract processes(): Promise<ProcessRowDto[] | null>;
 }
 new ProcessEdgeCopies().register(MemoryProbeApi);

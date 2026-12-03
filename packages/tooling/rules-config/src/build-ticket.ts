@@ -16,12 +16,12 @@ export class BuildTicket {
 
     /**
      * How long this build waited in the machine-wide queue before its START, or null when it never queued
-     * (the queue is OFF, or `wp-build --force` skipped it). Non-null adds `waited=` to START and `total=`
+     * (the build daemon admitted it at once, or `wp-build --force` skipped it). Non-null adds `waited=` to START and `total=`
      * to DONE; null leaves both rows byte-for-byte what they were before the queue existed.
      */
     waitedMs: number | null = null;
 
-    /** Process-tree RSS peak in MB (#1482): max of the ~10s samples, null if never sampled. Adds `peakMb=` to DONE. */
+    /** Process-tree peak in MB, as the build daemon observed it (#1495); null if never sampled. Adds `peakMb=` to DONE. */
     peakMb: number | null = null;
 
     // eslint-disable-next-line @typescript-eslint/max-params

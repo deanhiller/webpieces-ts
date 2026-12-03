@@ -1,8 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import { BranchIdentity } from '@webpieces/repo-workflow-core';
-import { BuildMemoryProfiles, BuildQueueSnapshot, BuildQueueView, BuildsLog, ChecklistInstructionsService, QueueEntry, RequiredChecklist, ReviewerAgentPolicy, ReviewerBriefing, ReviewerInstructionsService, ReviewJsonService } from '@webpieces/rules-config';
-import { AtomicFile, DotWebpieces } from '@webpieces/tooling-common';
-import { MockMachineApi } from '@webpieces/tooling-testkit';
+import { ChecklistInstructionsService, RequiredChecklist, ReviewerAgentPolicy, ReviewerBriefing, ReviewerInstructionsService, ReviewJsonService } from '@webpieces/rules-config';
+import { MEMORY_PRESSURE_WARN, MemorySampleDto } from '@webpieces/tooling-common';
+import { DaemonBuildRequest, DaemonLease } from '../buildd/build-daemon-client';
+import { DaemonConnection } from '../buildd/build-daemon-host-api';
+import { AcquireMessage, PreemptMessage, WaitMessage } from '../buildd/build-daemon-protocol';
+import { BAND_HOLD, DaemonEntry, DaemonLimits } from '../buildd/build-daemon-policy';
+import { BuildDaemonView, DaemonSnapshot } from '../buildd/build-daemon-view';
 import { ChecklistNotice } from './checklist-notice';
 import { ReviewReport, ReviewReportInput } from './review-report';
 import { ReviewRoundText } from './review-round-text';
@@ -118,23 +122,36 @@ const emitted = (): Map<string, string> => {
     for (const stage of ['wp-start-upsert-pr', 'wp-review-upsert-pr', 'wp-finish-upsert-pr']) {
         rendered.set(`hotfix-redirect: ${stage}`, redirect.message(stage, 'dean/hotfix/fix-timeout'));
     }
-    // Issue #1474: what a build WAITING in the machine-wide queue prints every ~30s, and the full view.
-    const queueView = new BuildQueueView(
-        new BuildsLog(new DotWebpieces(), new MockMachineApi('/no-such-home')), new BuildMemoryProfiles(new AtomicFile()));
-    const running = new QueueEntry('r1', 1, 'review', '/repo', 'primary', 'dean/a', 'gh-1491', false, 0, 1_000, '', 6_000, 1_500);
-    const waiting = new QueueEntry('w1', 2, 'build', '/repo', 'wt', 'dean/b', 'gh-1492', false, 2_000, 0, '', 4_000, 0);
-    const snapshot = new BuildQueueSnapshot(60_000, 1, [running], [], [waiting]);
-    rendered.set('build-queue: waiting line', queueView.waitingLine(snapshot, waiting, '/status.md', '/no-such-home', ''));
-    rendered.set('build-queue: waiting line held for memory', queueView.waitingLine(
-        snapshot, waiting, '/status.md', '/no-such-home', 'memory pressure WARN / swap used 6.2 GB rising (+512 MB since the last MEM row)'));
-    rendered.set('build-queue: full view', queueView.render(snapshot, '/no-such-home'));
+    // Issue #1495: what a build WAITING for the build daemon prints, what a PRE-EMPTED one prints, the daemon's
+    // full view (`wp-build-queue` and the status file), and its desktop alert.
+    let said = '';
+    const lease = new DaemonLease(new DaemonBuildRequest('w1', '/repo', '/repo', 'build', false, ''), 0,
+        (text: string): void => {
+            said += text;
+        });
+    lease.onWait(new WaitMessage('w1', 2, 3, 'used memory 50.0 GB is between the 45.0 GB low mark and the 56.0 GB high mark — holding'));
+    rendered.set('build-daemon: first wait', said);
+    said = '';
+    lease.onAdmit(1_000);
+    lease.onPreemptMessage(new PreemptMessage('w1', 'used memory 60.0 GB is above the 56.0 GB high mark'), 2_000);
+    rendered.set('build-daemon: pre-empted', said);
+    const view = new BuildDaemonView();
+    const entry = (id: string, running: boolean): DaemonEntry => new DaemonEntry(new AcquireMessage(
+        id, '/repo', 'gh 1495', 1, 'build', 'primary', 'dean/a', false, 0, running, running ? 1_000 : 0, 0),
+    null as unknown as DaemonConnection);
+    const snapshot = new DaemonSnapshot(60_000, '0.4.1030', 42,
+        new MemorySampleDto(65_536, 14_336, 0, 0, MEMORY_PRESSURE_WARN), BAND_HOLD,
+        new DaemonLimits(20, 57_344, 46_080), [entry('r1', true)], [entry('w1', false)],
+        'used memory 50.0 GB is between the 45.0 GB low mark and the 56.0 GB high mark — holding', ['Google Chrome 9.1 GB']);
+    rendered.set('build-daemon: full view', view.render(snapshot));
+    rendered.set('build-daemon: desktop alert', view.alertText(snapshot, 'Builds are waiting for memory'));
     return rendered;
 };
 
 describe('no string the gate prints tells an AI to end its turn', () => {
     it('renders something for every case, so an empty map cannot pass this file', () => {
         const rendered = emitted();
-        expect(rendered.size).toBe(OUTCOMES.size * 2 + 16);
+        expect(rendered.size).toBe(OUTCOMES.size * 2 + 17);
         expect([...rendered.values()].filter((text: string): boolean => text.length > 0).length)
             .toBeGreaterThan(OUTCOMES.size);
     });

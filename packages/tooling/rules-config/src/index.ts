@@ -121,8 +121,8 @@ export { ConfigPruner, PruneResult, PrunedKey } from './config-pruner';
 export { validateChecklistDocs } from './checklist-docs-validator';
 // The OPTIONAL machine-local `~/.webpieces/config.json`: absent (the normal state for every consumer) means
 // each key's declared default, silently; present means STRICT about what it understands and FORWARD-COMPATIBLE
-// about what it does not. A retired key (its own retirement table), a known key of the wrong TYPE and an
-// unparseable document all REJECT; a key this release simply does not recognise is IGNORED with a warning,
+// about what it does not. A known key of the wrong TYPE and an unparseable document REJECT; a retired key
+// and a key this release simply does not recognise are IGNORED with a warning (#1495),
 // because the file is machine-global and the repos reading it pin different releases — rejecting a newer
 // release's key would hard-block every repo on the machine that is not yet on it. See home-config.ts.
 // `isHomeConfigPath` is what grants the file its unconditional Write/Edit PASS in the hook guards, which is
@@ -137,7 +137,11 @@ export {
     HOME_CONFIG_FILE,
     HOME_EXPERIMENTAL_SECTION,
     HOME_KEY_MAX_CONCURRENT_BUILDS,
-    HOME_KEY_BUILD_QUEUE_MEMORY_GUARD,
+    HOME_KEY_BUILD_MEMORY_HIGH_MARK_GB,
+    HOME_KEY_BUILD_MEMORY_LOW_MARK_GB,
+    HOME_KEY_PRIORITY_REPOS,
+    DEFAULT_HIGH_MARK_FRACTION,
+    DEFAULT_LOW_MARK_FRACTION,
     DEFAULT_MAX_CONCURRENT_BUILDS,
     HOME_KEY_DOC,
     HOME_KEY_AI_DOC,
@@ -155,12 +159,8 @@ export {
     RunningBuild,
     QueuedPlacement,
     MemoryReading,
-    MemoryRowDto,
+    BuildMemoryDto,
     BUILD_MEM,
-    BUILD_HOLD,
-    MEM_EVENT_START,
-    MEM_EVENT_DONE,
-    MEM_EVENT_TICK,
     BUILDS_LOG_FILE,
     BUILDS_LOCK_FILE,
     BUILD_QUEUED,
@@ -172,6 +172,7 @@ export {
     REASON_SIGNAL,
     REASON_NOT_STARTED,
     REASON_EXIT_CODE,
+    REASON_PREEMPTED,
     REASON_RELEASED,
     MAX_BUILDS_LOG_BYTES,
     BUILDS_LOG_GENERATIONS,
@@ -189,37 +190,6 @@ export {
 export { BuildTicket } from './build-ticket';
 export type { TerminationReason } from './builds-log';
 export type { ReleaseKind } from './builds-log';
-// The machine-wide build QUEUE (#1474), beside the ledger it reads and for the same machine-scoped
-// reason. ON only while `experimental.maxConcurrentBuilds` is set in `~/.webpieces/config.json`
-// (`HomeConfig.buildQueue`); a machine that never opted in never touches any of these files.
-export { BuildQueueFile, QueueEntry, QueueState, BUILD_QUEUE_FILE, BUILD_QUEUE_LOCK_FILE, NO_SWAP_BASELINE } from './build-queue-file';
-export { BuildQueueView, BuildQueueSnapshot, ETA_SAMPLE_SIZE } from './build-queue-view';
-export {
-    BuildQueue,
-    QueueRequest,
-    QueueSlot,
-    QUEUE_PLACE_FIFO,
-    QUEUE_PLACE_HOTFIX_FIRST,
-    QUEUE_PLACE_SKIP,
-    BUILD_QUEUE_STATUS_FILE,
-    BUILD_DETAIL_DIR,
-    BUILD_DETAIL_KEEP,
-    QUEUE_POLL_MS,
-    QUEUE_STATUS_EVERY_MS,
-    MEM_SAMPLE_EVERY_MS,
-    HOLD_ROW_EVERY_MS,
-    RSS_SAMPLE_EVERY_MS,
-} from './build-queue';
-// The queue's LIVE limits (#1482): re-read from ~/.webpieces/config.json under the queue lock on every
-// decision, and the per-repo+stage memory profiles admission projects with.
-export { BuildQueueLimits, QueueLimits } from './build-queue-limits';
-export {
-    BuildMemoryProfiles, BuildMemoryProfile, BuildMemoryProfilesDoc, ExpectedPeak, BUILD_MEMORY_FILE, BUILD_MEMORY_WINDOW,
-} from './build-memory-profiles';
-export type { QueuePlace } from './build-queue';
-// The queue's view of MEMORY (#1477): MEM rows at every transition and once a minute while full, and the
-// opt-in memory guard (`experimental.buildQueueMemoryGuard`) that holds a free slot while the box swaps.
-export { BuildQueueMemory, MEMORY_GUARD_SWAP_RISE_MB } from './build-queue-memory';
 // The orphan-directory sweep: the corpse an `nx g move` leaves on every clone, which git cannot remove
 // because an ignored dist/ or node_modules/ outlives every tracked file under it. See orphan-dir-scan.ts
 // for why the predicate is git's own `clean -Xdn` answer rather than a hand-rolled ignore walk.

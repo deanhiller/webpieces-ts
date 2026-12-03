@@ -5,7 +5,11 @@ import {
     MockGitProcessApi, MockMachineApi, MockMemoryProbeApi, MockNativeProcessApi, MockTimerApi, specTempDirs,
 } from '@webpieces/tooling-testkit';
 
+import { BuildsLog } from '@webpieces/rules-config';
 import { PrGateContainer } from '../scripts/pr-gate-container';
+import { BuildDaemonVersion } from '../scripts/buildd/build-daemon-client';
+import { BuildDaemonHostApi } from '../scripts/buildd/build-daemon-host-api';
+import { FixedDaemonVersion, MockBuildDaemonHost } from './mock-build-daemon-host';
 
 /**
  * A feature test's program: the SHIPPED container (`new PrGateContainer().create()`, the one every `wp-*` bin
@@ -13,6 +17,9 @@ import { PrGateContainer } from '../scripts/pr-gate-container';
  * production DAG; `git`, `processes` and `timer` are what the outside world answers (and the clock), and
  * `machine` is the computer itself — a throwaway HOME (so `~/.webpieces` is a temp dir) and a process table
  * the test edits (#1474) — and `memory` is what that computer's RAM, swap and pressure read as (#1477).
+ * `daemon` is the build daemon's OS edge (#1495): an in-memory socket whose `startDaemon` runs the REAL
+ * `wp-buildd` in this process, and `version` is the webpieces release the client (and, unless the test says
+ * otherwise, the daemon) runs.
  *
  * A checkout's on-disk layout without git is `checkoutLayout` in `@webpieces/tooling-testkit`.
  */
@@ -24,6 +31,8 @@ export class PrGateFeature {
         readonly timer: MockTimerApi,
         readonly machine: MockMachineApi,
         readonly memory: MockMemoryProbeApi,
+        readonly daemon: MockBuildDaemonHost,
+        readonly version: FixedDaemonVersion,
     ) {}
 
     static async create(): Promise<PrGateFeature> {
@@ -38,7 +47,11 @@ export class PrGateFeature {
         (await container.rebind(TimerApi)).toConstantValue(timer);
         (await container.rebind(MachineApi)).toConstantValue(machine);
         (await container.rebind(MemoryProbeApi)).toConstantValue(memory);
-        return new PrGateFeature(container, git, processes, timer, machine, memory);
+        const daemon = new MockBuildDaemonHost(container);
+        (await container.rebind(BuildDaemonHostApi)).toConstantValue(daemon);
+        const version = new FixedDaemonVersion(container.get(BuildsLog));
+        (await container.rebind(BuildDaemonVersion)).toConstantValue(version);
+        return new PrGateFeature(container, git, processes, timer, machine, memory, daemon, version);
     }
 }
 

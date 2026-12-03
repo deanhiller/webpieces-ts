@@ -1,9 +1,9 @@
 import * as fs from 'fs';
-import { loadAndValidate, QUEUE_PLACE_FIFO, writeTemplate, PrGateConfig, RepoRootFinder, RequiredChecklist, ReviewerBriefing, ReviewerInstructionsService, ReviewJsonService, summaryJsonSchemaHint } from '@webpieces/rules-config';
+import { loadAndValidate, writeTemplate, PrGateConfig, RepoRootFinder, RequiredChecklist, ReviewerBriefing, ReviewerInstructionsService, ReviewJsonService, summaryJsonSchemaHint } from '@webpieces/rules-config';
 import { injectable, bindingScopeValues } from 'inversify';
 import { ActiveHatch, ActiveHatchReport } from '../workflow/active-hatches';
 import { AiBranchName } from '../workflow/git-readAiBranchName';
-import { BuildAffected, BuildGateOptions } from '../workflow/build-affected';
+import { BuildAffected, BuildGateOptions, QUEUE_PLACE_FIFO } from '../workflow/build-affected';
 import { WorkTicket } from '../workflow/work-ticket';
 import { REVIEW_STAGE } from '../workflow/build-gate-log';
 import { BuildArtifactGate } from '../workflow/build-artifact-gate';

@@ -123,10 +123,12 @@ git diff <base>...HEAD -- packages/ | grep -nE '^-.*\b(isEnabled|is[A-Z][A-Za-z]
 ```
 
 Then, for **every** `experimental.*` key in `ALLOWED_EXPERIMENTAL`, confirm it still has at least one
-reader after the diff:
+reader after the diff. Read the list from `home-config-keys.ts` itself rather than from this doc — it was
+empty when this was written, because humans ended every experiment it held on #1494 and #1495 — and
+substitute its keys below:
 
 ```bash
-for k in maxConcurrentBuilds buildQueueMemoryGuard; do
+for k in <each key in ALLOWED_EXPERIMENTAL>; do
   echo "== $k"; grep -rn "$k" packages --include='*.ts' | grep -v '\.spec\.ts' | head
 done
 ```

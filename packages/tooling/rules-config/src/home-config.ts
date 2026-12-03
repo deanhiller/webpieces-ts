@@ -11,8 +11,8 @@ import {
 } from './home-config-retired-keys';
 import {
     ALLOWED_EXPERIMENTAL, ALLOWED_TOP_LEVEL, DEFAULT_MAX_CONCURRENT_BUILDS,
-    HOME_CONFIG_DIR, HOME_CONFIG_FILE, HOME_EXPERIMENTAL_SECTION, HOME_KEY_BUILD_QUEUE_MEMORY_GUARD,
-    HOME_KEY_MAX_CONCURRENT_BUILDS,
+    HOME_CONFIG_DIR, HOME_CONFIG_FILE, HOME_EXPERIMENTAL_SECTION, HOME_KEY_BUILD_MEMORY_HIGH_MARK_GB,
+    HOME_KEY_BUILD_MEMORY_LOW_MARK_GB, HOME_KEY_MAX_CONCURRENT_BUILDS, HOME_KEY_PRIORITY_REPOS,
 } from './home-config-keys';
 
 export { DOCUMENTATION_KEYS, HOME_KEY_DOC, HOME_KEY_AI_DOC, HomeDocKeys };
@@ -34,10 +34,10 @@ export { RetiredHomeConfigKey, RETIRED_HOME_CONFIG_KEYS, EndedExperiment, ENDED_
  * This file is MACHINE-GLOBAL: ONE document on the disk, read by EVERY repo on the machine, and those
  * repos are pinned to DIFFERENT webpieces releases. Two rules follow, and they are not negotiable:
  *
- *   (a) NO KEY MAY EVER BE REQUIRED.  `readOptionalPositiveInteger` and `positiveIntegerOrAbsent` are
- *       the ONLY readers, and BOTH are optional-by-construction. There is no `readRequiredBoolean`, no
- *       `RequiredHomeFlag`, no `REQUIRED_HOME_FLAGS` — those existed once and were deleted; do not
- *       reintroduce them under any name, in any type.
+ *   (a) NO KEY MAY EVER BE REQUIRED.  `readOptionalPositiveInteger`, `positiveNumberOrAbsent` and
+ *       `stringListOrAbsent` are the ONLY readers, and ALL are optional-by-construction. There is no
+ *       `readRequiredBoolean`, no `RequiredHomeFlag`, no `REQUIRED_HOME_FLAGS` — those existed once and were
+ *       deleted; do not reintroduce them under any name, in any type.
  *   (b) AN UNKNOWN KEY IS IGNORED, never rejected.  `warnUnknownKeys` warns; nothing throws.
  *
  * Both halves are needed, and either one alone still leaves a file that some installed release rejects:
@@ -55,15 +55,16 @@ export { RetiredHomeConfigKey, RETIRED_HOME_CONFIG_KEYS, EndedExperiment, ENDED_
  * silently escaping it.
  *
  * ─── PRESENT IS STRICT ABOUT WHAT IT UNDERSTANDS, AND FORWARD-COMPATIBLE ABOUT WHAT IT DOES NOT ───────
- * Once the bytes are readable, someone DELIBERATELY created this file, and three of the four failure
+ * Once the bytes are readable, someone DELIBERATELY created this file, and two of the four failure
  * modes are REJECTED exactly as webpieces.config.json rejects them (see `retired-config-keys.ts`), with
  * an error naming the exact fix and no `??` fallback anywhere:
  *
  *   UNPARSEABLE   not JSON, or not a single JSON object          → REJECT
- *   RETIRED KEY   listed in RETIRED_HOME_CONFIG_KEYS             → REJECT, carrying the migration
+ *   RETIRED KEY   listed in RETIRED_HOME_CONFIG_KEYS             → IGNORED, the warning carrying its
+ *                 instruction (#1495: a newer release must never reject what an older one wrote)
  *   WRONG TYPE    a KNOWN key holding a value of the wrong type  → REJECT
- *                 (anything but a positive whole number for a numeric key — see
- *                  `readOptionalPositiveInteger`)
+ *                 (anything but a positive whole number for `maxConcurrentBuilds`, anything but a
+ *                  positive number for a GB mark, anything but an array of strings for `priorityRepos`)
  *   UNKNOWN KEY   a key no version of this validator has heard of → IGNORED, with a warning
  *   ENDED KEY     an experiment a human ended (ENDED_EXPERIMENTS) → IGNORED, with a one-line notice
  *                 that it can be deleted — never rejected, because OLDER releases on the same machine
@@ -117,7 +118,7 @@ export { RetiredHomeConfigKey, RETIRED_HOME_CONFIG_KEYS, EndedExperiment, ENDED_
  * future release adding a second section (`preferences`, say) beside `experimental` would otherwise be
  * unreadable by every older release on the machine, which is precisely the sequencing being deleted here.
  *
- * ─── REJECTING IS STILL SELF-RECOVERABLE, FOR THE THREE ROWS THAT STILL REJECT ────────────────────────
+ * ─── REJECTING IS STILL SELF-RECOVERABLE, FOR THE TWO ROWS THAT STILL REJECT ──────────────────────────
  * A Write/Edit targeting THIS path is an unconditional PASS in the hook guards (see `isHomeConfigPath`,
  * wired into ai-hook-rules' runner beside the webpieces.config.json pass), so an agent can always repair
  * the file the loader just rejected.
@@ -151,8 +152,10 @@ export { RetiredHomeConfigKey, RETIRED_HOME_CONFIG_KEYS, EndedExperiment, ENDED_
  */
 export {
     HOME_CONFIG_DIR, HOME_CONFIG_FILE, HOME_EXPERIMENTAL_SECTION,
-    HOME_KEY_MAX_CONCURRENT_BUILDS, DEFAULT_MAX_CONCURRENT_BUILDS, HOME_KEY_BUILD_QUEUE_MEMORY_GUARD,
-    ALLOWED_TOP_LEVEL, ALLOWED_EXPERIMENTAL_NUMBERS, ALLOWED_EXPERIMENTAL,
+    HOME_KEY_MAX_CONCURRENT_BUILDS, DEFAULT_MAX_CONCURRENT_BUILDS, HOME_KEY_BUILD_MEMORY_HIGH_MARK_GB,
+    HOME_KEY_BUILD_MEMORY_LOW_MARK_GB, DEFAULT_HIGH_MARK_FRACTION, DEFAULT_LOW_MARK_FRACTION,
+    HOME_KEY_PRIORITY_REPOS, ALLOWED_TOP_LEVEL_STRING_LISTS,
+    ALLOWED_TOP_LEVEL, ALLOWED_TOP_LEVEL_NUMBERS, ALLOWED_EXPERIMENTAL,
 } from './home-config-keys';
 
 /**
@@ -177,12 +180,16 @@ export {
  * nor adding one may be an error.
  */
 
-/** `HomeConfig.buildQueue` for no file: the queue is OFF (it is on only when the key is PRESENT). */
-const BUILD_QUEUE_OFF_WHEN_ABSENT = false;
-/** `HomeConfig.buildQueueMemoryGuardMb` for no file and for a file without the key: the guard is OFF. */
-const MEMORY_GUARD_OFF_WHEN_ABSENT = null;
-/** The value a rejection of `buildQueueMemoryGuard` shows as an EXAMPLE — never applied as a default. */
-const MEMORY_GUARD_EXAMPLE_MB = 2048;
+/**
+ * A GB mark's value for no file and for a file without the key: null, meaning "the build daemon derives it
+ * from this machine's RAM" (`DEFAULT_HIGH_MARK_FRACTION` / `DEFAULT_LOW_MARK_FRACTION`). The loader never
+ * reads RAM itself — that is the daemon's memory edge.
+ */
+const MARK_FROM_RAM_WHEN_ABSENT = null;
+/** `priorityRepos` for no file and for a file without the key: no priority lane. */
+const NO_PRIORITY_REPOS: readonly string[] = [];
+/** The value a rejection of a GB mark shows as an EXAMPLE — never applied as a default. */
+const MARK_EXAMPLE_GB = 45;
 
 // Read errors that mean "the file is not there / not reachable" rather than "the file is wrong". Every
 // one of these resolves to the all-defaults config, silently. Widened deliberately past ENOENT: the
@@ -193,48 +200,43 @@ const ABSENT_ERROR_CODES: readonly string[] = ['ENOENT', 'ENOTDIR', 'EACCES', 'E
 /** The parsed `~/.webpieces/config.json`. Data-only (per CLAUDE.md — classes, not interfaces, for data). */
 export class HomeConfig {
     /**
-     * How many builds may be live on this MACHINE at once. Live is counted from `~/.webpieces/builds.log`
-     * — see `builds-log.ts`, and `decisions/0006-the-build-ledger-is-machine-global.md` for why that file
-     * lives outside any repo.
-     *
-     * `DEFAULT_MAX_CONCURRENT_BUILDS` when absent, and then it means exactly what it meant before #1474:
-     * the limit at which an ad-hoc `pnpm wp-build` REFUSES, while the gate stages are never refused. When
-     * the key is PRESENT it is the slot count of the machine-wide build queue — see {@link buildQueue}.
+     * TOP-LEVEL `maxConcurrentBuilds` (#1495): how many builds the build daemon admits at once —
+     * `DEFAULT_MAX_CONCURRENT_BUILDS` (20) when absent. An emergency ceiling; memory decides first.
      */
     maxConcurrentBuilds: number;
 
     /**
-     * True ONLY when `experimental.maxConcurrentBuilds` is explicitly present in this file (#1474). It turns
-     * on the machine-wide build queue (`~/.webpieces/build-queue.json`, see `build-queue.ts`): every build
-     * path — `wp-build`, both PR-gate stages, the dev build and the hotfix build — WAITS for one of
-     * `maxConcurrentBuilds` slots instead of anything refusing, and the ledger gains its QUEUED rows.
-     *
-     * False — no file, or a file without the key — is byte-for-byte the behaviour before the queue
-     * existed: no queue file is read or written, no build waits, and `wp-build` keeps its refusal at
-     * `DEFAULT_MAX_CONCURRENT_BUILDS`. Opt-in by the key's presence was decided on #1474 ("Absent means no
-     * queue, exactly today's behaviour"); it is not derived from the number, because the default value and
-     * an explicit `3` must be distinguishable.
+     * TOP-LEVEL `buildMemoryHighMarkGb` (#1495), or null: the build daemon then uses 7/8 of total RAM. Above
+     * it the daemon pre-empts the most recently started build. Full contract on
+     * {@link HOME_KEY_BUILD_MEMORY_HIGH_MARK_GB}.
      */
-    buildQueue: boolean;
+    buildMemoryHighMarkGb: number | null;
 
     /**
-     * EXPERIMENTAL (#1477): the build queue's memory guard — the minimum available MB below which a free
-     * slot is held — or NULL, meaning OFF. Null for no file and for a file without
-     * `experimental.buildQueueMemoryGuard`; there is no default threshold. Full contract on
-     * {@link HOME_KEY_BUILD_QUEUE_MEMORY_GUARD}. Only meaningful while {@link buildQueue} is on.
+     * TOP-LEVEL `buildMemoryLowMarkGb` (#1495), or null: the build daemon then uses 45/64 of total RAM. Below
+     * it waiting builds are admitted. Full contract on {@link HOME_KEY_BUILD_MEMORY_LOW_MARK_GB}.
      */
-    buildQueueMemoryGuardMb: number | null;
+    buildMemoryLowMarkGb: number | null;
 
-    // ALL THREE required, no defaults: a defaulted parameter is an old spelling that still typechecks with
-    // a changed meaning, which is exactly the shim this repo does not ship. The six-argument arity this
-    // class had before issue #1494 ended `whole-repo-build-guard`, `orphan-dir-sweep` and
-    // `turnOffAllReviewers` is DELETED rather than overloaded, per `.claude/rules/no-backwards-compat.md`:
-    // the compile errors ARE the migration. The absent-file state is constructed in exactly one place —
-    // load()'s absent-file branch.
-    constructor(maxConcurrentBuilds: number, buildQueue: boolean, buildQueueMemoryGuardMb: number | null) {
+    /**
+     * TOP-LEVEL `priorityRepos` (#1495): repo basenames or absolute paths whose builds wait ahead of everyone
+     * but hotfixes. Empty when absent. Full contract on {@link HOME_KEY_PRIORITY_REPOS}.
+     */
+    priorityRepos: readonly string[];
+
+    // ALL FOUR required, no defaults: a defaulted parameter is an old spelling that still typechecks with a
+    // changed meaning, which is exactly the shim this repo does not ship. The arities this class had before
+    // issue #1494 ended three experiments and #1495 replaced the build queue with the build daemon are
+    // DELETED rather than overloaded, per `.claude/rules/no-backwards-compat.md`: the compile errors ARE the
+    // migration. The absent-file state is constructed in exactly one place — load()'s absent-file branch.
+    constructor(
+        maxConcurrentBuilds: number, buildMemoryHighMarkGb: number | null, buildMemoryLowMarkGb: number | null,
+        priorityRepos: readonly string[],
+    ) {
         this.maxConcurrentBuilds = maxConcurrentBuilds;
-        this.buildQueue = buildQueue;
-        this.buildQueueMemoryGuardMb = buildQueueMemoryGuardMb;
+        this.buildMemoryHighMarkGb = buildMemoryHighMarkGb;
+        this.buildMemoryLowMarkGb = buildMemoryLowMarkGb;
+        this.priorityRepos = priorityRepos;
     }
 }
 
@@ -243,9 +245,9 @@ export class HomeConfig {
  * Loads and validates `~/.webpieces/config.json`, and resolves whether a path IS that file (for the
  * guard carve-out that keeps a rejection repairable).
  *
- * Strict about everything it UNDERSTANDS (a retired key, a known key of the wrong type, and a document
- * that is not JSON all throw); forward-compatible about everything it does not (an unknown key is
- * ignored with a warning). The class docblock at the top of this file has the reasoning.
+ * Strict about everything it UNDERSTANDS (a known key of the wrong type, and a document that is not JSON,
+ * both throw); forward-compatible about everything else (an unknown key AND a retired key are ignored with
+ * a warning — #1495). The class docblock at the top of this file has the reasoning.
  */
 @injectable(bindingScopeValues.Singleton)
 export class HomeConfigService {
@@ -271,7 +273,7 @@ export class HomeConfigService {
         // on why a defaulted parameter is a shim.
         if (raw === null) {
             return new HomeConfig(
-                DEFAULT_MAX_CONCURRENT_BUILDS, BUILD_QUEUE_OFF_WHEN_ABSENT, MEMORY_GUARD_OFF_WHEN_ABSENT);
+                DEFAULT_MAX_CONCURRENT_BUILDS, MARK_FROM_RAM_WHEN_ABSENT, MARK_FROM_RAM_WHEN_ABSENT, NO_PRIORITY_REPOS);
         }
         return this.validate(this.parse(raw, this.configPath(homeDir)), this.configPath(homeDir));
     }
@@ -348,7 +350,6 @@ export class HomeConfigService {
 
     // webpieces-disable no-any-unknown -- see parse(); the document is user-authored and unvalidated
     private validate(raw: Record<string, unknown>, file: string): HomeConfig {
-        this.assertNotRetired(raw, file);
         this.docKeys.assertAreStrings(raw, '', (m: string): string => this.error(file, m));
         this.warnUnknownKeys(Object.keys(raw), ALLOWED_TOP_LEVEL, '');
         const section = raw[HOME_EXPERIMENTAL_SECTION];
@@ -361,12 +362,10 @@ export class HomeConfigService {
             (m: string): string => this.error(file, m));
         this.warnUnknownKeys(Object.keys(experimental), ALLOWED_EXPERIMENTAL, `${HOME_EXPERIMENTAL_SECTION}.`);
         return new HomeConfig(
-            this.readOptionalPositiveInteger(
-                experimental, HOME_KEY_MAX_CONCURRENT_BUILDS, file, DEFAULT_MAX_CONCURRENT_BUILDS),
-            // The queue's opt-in IS the key's presence (#1474). Its value is validated by the integer read above.
-            experimental[HOME_KEY_MAX_CONCURRENT_BUILDS] !== undefined,
-            this.positiveIntegerOrAbsent(experimental, HOME_KEY_BUILD_QUEUE_MEMORY_GUARD, file,
-                'or delete the key to turn the memory guard OFF') ?? MEMORY_GUARD_OFF_WHEN_ABSENT,
+            this.readOptionalPositiveInteger(raw, HOME_KEY_MAX_CONCURRENT_BUILDS, file, DEFAULT_MAX_CONCURRENT_BUILDS),
+            this.positiveNumberOrAbsent(raw, HOME_KEY_BUILD_MEMORY_HIGH_MARK_GB, file) ?? MARK_FROM_RAM_WHEN_ABSENT,
+            this.positiveNumberOrAbsent(raw, HOME_KEY_BUILD_MEMORY_LOW_MARK_GB, file) ?? MARK_FROM_RAM_WHEN_ABSENT,
+            this.stringListOrAbsent(raw, HOME_KEY_PRIORITY_REPOS, file) ?? NO_PRIORITY_REPOS,
         );
     }
 
@@ -388,61 +387,51 @@ export class HomeConfigService {
     // webpieces-disable no-any-unknown -- see parse()
     // eslint-disable-next-line @typescript-eslint/max-params
     private readOptionalPositiveInteger(
-        experimental: Record<string, unknown>, key: string, file: string, whenAbsent: number,
+        section: Record<string, unknown>, key: string, file: string, whenAbsent: number,
     ): number {
-        return this.positiveIntegerOrAbsent(experimental, key, file,
-            `or delete the key to use the default of ${String(whenAbsent)}`) ?? whenAbsent;
-    }
-
-    /**
-     * The shared half of the numeric readers: the key's value when present and a positive whole number,
-     * null when ABSENT, and a REJECTION naming the value for anything else. `deleteMeans` finishes the
-     * rejection's fix — what deleting the key does — because that differs per key: a default for
-     * `maxConcurrentBuilds`, OFF for the memory guard (which has no default threshold).
-     */
-    // webpieces-disable no-any-unknown -- see parse()
-    // eslint-disable-next-line @typescript-eslint/max-params
-    private positiveIntegerOrAbsent(
-        experimental: Record<string, unknown>, key: string, file: string, deleteMeans: string,
-    ): number | null {
-        const value = experimental[key];
-        if (value === undefined) return null;
+        const value = section[key];
+        if (value === undefined) return whenAbsent;
         if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
             throw new InformAiError(this.error(file,
-                `"${HOME_EXPERIMENTAL_SECTION}.${key}" must be a POSITIVE WHOLE NUMBER (1 or more), not ` +
-                `${JSON.stringify(value)}. Write it as a bare JSON number, e.g. ` +
-                `"${key}": ${String(this.exampleFor(key))} — ${deleteMeans}.`));
+                `"${key}" must be a POSITIVE WHOLE NUMBER (1 or more), not ${JSON.stringify(value)}. Write it as a ` +
+                `bare JSON number, e.g. "${key}": ${String(DEFAULT_MAX_CONCURRENT_BUILDS)} — or delete the key to ` +
+                `use the default of ${String(whenAbsent)}.`));
         }
         return value;
     }
 
-    private exampleFor(key: string): number {
-        return key === HOME_KEY_BUILD_QUEUE_MEMORY_GUARD ? MEMORY_GUARD_EXAMPLE_MB : DEFAULT_MAX_CONCURRENT_BUILDS;
-    }
-
-    // Retired keys are checked BEFORE unknown-key reporting: "unknown key" would send an agent deleting a
-    // key whose value it should be MOVING, which is the whole reason the retirement table exists.
+    /**
+     * `priorityRepos` (#1495): the list when present and an array of non-empty strings, null when ABSENT, and
+     * a REJECTION naming the value for anything else.
+     */
     // webpieces-disable no-any-unknown -- see parse()
-    private assertNotRetired(raw: Record<string, unknown>, file: string): void {
-        for (const entry of RETIRED_HOME_CONFIG_KEYS) {
-            if (!this.isPresentAt(raw, entry.key)) continue;
-            const destination = entry.movedTo === ''
-                ? 'It was removed with no replacement.'
-                : `It moved to "${entry.movedTo}".`;
+    private stringListOrAbsent(section: Record<string, unknown>, key: string, file: string): readonly string[] | null {
+        const value = section[key];
+        if (value === undefined) return null;
+        if (!Array.isArray(value) || value.some((v: unknown): boolean => typeof v !== 'string' || v.trim() === '')) {
             throw new InformAiError(this.error(file,
-                `"${entry.key}" is RETIRED. ${destination} ${entry.instruction}`));
+                `"${key}" must be a JSON ARRAY of repo names or absolute paths, not ${JSON.stringify(value)}. ` +
+                `Write it as e.g. "${key}": ["monorepo-nx1"] — or delete the key to have no priority lane.`));
         }
+        // webpieces-disable no-any-unknown -- elements of a parsed JSON array, every one checked to be a string above
+        return value.map((v: unknown): string => String(v).trim());
     }
 
-    // Is `dotted` (one or two segments — the file is two levels deep by construction) actually present?
+    /**
+     * A build-daemon GB mark (#1495): its value when present and a positive number (a fraction is fine —
+     * 44.5 GB is a real mark), null when ABSENT, and a REJECTION naming the value for anything else.
+     */
     // webpieces-disable no-any-unknown -- see parse()
-    private isPresentAt(raw: Record<string, unknown>, dotted: string): boolean {
-        const parts = dotted.split('.');
-        if (parts.length === 1) return raw[parts[0]] !== undefined;
-        const section = raw[parts[0]];
-        if (typeof section !== 'object' || section === null || Array.isArray(section)) return false;
-        // webpieces-disable no-any-unknown -- narrowed to a non-null, non-array object one line above
-        return (section as Record<string, unknown>)[parts[1]] !== undefined;
+    private positiveNumberOrAbsent(section: Record<string, unknown>, key: string, file: string): number | null {
+        const value = section[key];
+        if (value === undefined) return null;
+        if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+            throw new InformAiError(this.error(file,
+                `"${key}" must be a POSITIVE NUMBER of GB, not ${JSON.stringify(value)}. Write it as a bare JSON ` +
+                `number, e.g. "${key}": ${String(MARK_EXAMPLE_GB)} — or delete the key to derive it from this ` +
+                'machine\'s RAM.'));
+        }
+        return value;
     }
 
     /**
@@ -453,6 +442,7 @@ export class HomeConfigService {
      * validator right above accepted it.
      */
     private quotedKeys(allowed: readonly string[], prefix: string): string {
+        if (allowed.length === 0) return 'nothing';
         return allowed.map((key: string): string => `"${prefix}${key}"`).join(', ');
     }
 
@@ -499,12 +489,15 @@ export class HomeConfigService {
         // It configures nothing.
         for (const key of found) {
             if (allowed.includes(key) || this.docKeys.isDocumentationKey(key)) continue;
+            const dotted = `${prefix}${key}`;
             const near = this.nearestKnownKey(key, allowed);
-            const guess = near !== ''
-                ? ` Did you mean "${prefix}${near}"?`
-                : this.endedExperimentHint(`${prefix}${key}`)
-                  || this.nearRetiredHint(`${prefix}${key}`)
-                  || ' If it is a typo, fix the spelling; if it is from a NEWER @webpieces than this repo pins, upgrade this repo to use it.';
+            // A key spelled EXACTLY as an ended experiment or a retired key is that key — answered as such
+            // before any did-you-mean, which would otherwise dress it up as a typo of a live key.
+            const guess = this.endedExperimentHint(dotted)
+                || this.exactRetiredHint(dotted)
+                || (near !== '' ? ` Did you mean "${prefix}${near}"?` : '')
+                || this.nearRetiredHint(dotted)
+                || ' If it is a typo, fix the spelling; if it is from a NEWER @webpieces than this repo pins, upgrade this repo to use it.';
             this.warn(
                 `"${prefix}${key}" is not a key this @webpieces release understands, so it was IGNORED ` +
                 `and had NO effect.${guess} Understood here: ${this.quotedKeys(allowed, prefix)}.`);
@@ -512,13 +505,22 @@ export class HomeConfigService {
     }
 
     /**
+     * An EXACT retired key (#1495), answered with its migration instruction — or '' when it is not one. It is
+     * IGNORED with that instruction, never rejected, because one machine-global file is read by old and new
+     * releases at once.
+     */
+    private exactRetiredHint(dottedKey: string): string {
+        const entry = RETIRED_HOME_CONFIG_KEYS.find((e: RetiredHomeConfigKey): boolean => e.key === dottedKey);
+        if (entry === undefined) return '';
+        const destination = entry.movedTo === '' ? 'it was removed with no replacement' : `it moved to "${entry.movedTo}"`;
+        return ` That key is RETIRED: ${destination}. ${entry.instruction}`;
+    }
+
+    /**
      * A near-miss of a RETIRED key, pointed at its migration — or '' when nothing retired is close.
      *
-     * The gap this closes: `assertNotRetired` matches a retired key EXACTLY, so `captureBuildGateLog`
-     * throws with its migration instruction while `captureBuildGateLogg` — one stray character away, and
-     * a far likelier thing to type — falls through to the generic "IGNORED, might be from a newer
-     * release" line. That is the least helpful of the three answers offered to the reader whose intent is the
-     * clearest, so the retired table is consulted here too, at the same distance-2 threshold.
+     * Without the distance-2 match, `captureBuildGateLogg` — one stray character away, and a far likelier
+     * thing to type — would fall through to the generic "IGNORED, might be from a newer release" line.
      *
      * It only ever produces a WARNING, never a throw: this release cannot know whether the reader meant
      * the retired key or a newer one, and guessing wrong in the throwing direction is what the whole

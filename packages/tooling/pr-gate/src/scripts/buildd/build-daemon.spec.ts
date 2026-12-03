@@ -1,0 +1,451 @@
+import { describe, it, expect, afterEach, beforeEach } from 'vitest';
+import * as fs from 'fs';
+import * as path from 'path';
+import { CliExitError } from '@webpieces/rules-config';
+import { MEMORY_PRESSURE_WARN, MemorySampleDto, ProcessRowDto, ShellTerminationDto } from '@webpieces/tooling-common';
+import { CheckoutLayout, MockScheduledTask, ScriptedShellRun, specTempDirs } from '@webpieces/tooling-testkit';
+
+import { CapturedOutput, PrGateFeature } from '../../__tests__/feature-harness';
+import { MemoryConnection } from '../../__tests__/mock-build-daemon-host';
+import { BuildAffected, BuildGateOptions, QUEUE_PLACE_FIFO, QUEUE_PLACE_HOTFIX_FIRST, QueuePlace } from '../workflow/build-affected';
+import { BUILD_STAGE } from '../workflow/build-gate-log';
+import { WorkTicket } from '../workflow/work-ticket';
+import { RepoConfigFixture } from '../workflow/repo-config-testkit';
+import { BuildQueueCommand, BuildQueueOptions } from '../commands/build-queue-command';
+import {
+    AcquireMessage, AdmitMessage, BUILDD_PROTOCOL, BUILDD_SOCKET_FILE, DaemonCodec, DaemonMessage, HelloMessage,
+    PreemptMessage, ReleaseMessage, StatusMessage, TakeoverMessage, UpgradeAdvice, WaitMessage,
+} from './build-daemon-protocol';
+
+/**
+ * ══ THE BUILD DAEMON (#1495) ═════════════════════════════════════════════════════════════════════════
+ *
+ * Feature tests through the ONE build runner (`BuildAffected`) and `wp-build-queue`, resolved from the
+ * shipped container. The edges are mocked: the build command (a build the TEST holds open), the clock (the
+ * daemon's 10 s tick is a scheduled task the test runs), the machine's memory and process table, and the
+ * daemon's socket — an in-memory pair whose `startDaemon` runs the REAL `wp-buildd` in this process.
+ */
+
+let feature: PrGateFeature;
+let output: CapturedOutput;
+const GB = 1024;
+
+beforeEach(async () => {
+    feature = await PrGateFeature.create();
+    output = CapturedOutput.start();
+});
+
+afterEach(() => {
+    output.stop();
+});
+
+/** One build the test controls: each run of its command stays open until `end()`. */
+class HeldBuild {
+    readonly done: Promise<void>;
+    error: Error | null = null;
+    private finishers: ((run: ScriptedShellRun) => void)[] = [];
+
+    constructor(readonly name: string, readonly dir: string, place: QueuePlace = QUEUE_PLACE_FIFO) {
+        feature.processes.respondToShell(`build-${name}`, (): Promise<ScriptedShellRun> =>
+            new Promise<ScriptedShellRun>((resolve: (run: ScriptedShellRun) => void): void => {
+                this.finishers.push(resolve);
+            }));
+        this.done = feature.container.get(BuildAffected)
+            .runBuildGate(dir, new BuildGateOptions(
+                '🛠️  Build gate', 'pnpm wp-build gh 1495', 'Build failed.', BUILD_STAGE, place, new WorkTicket('gh', '1495')))
+            .catch((err: Error): void => {
+                this.error = err;
+            });
+    }
+
+    async end(): Promise<void> {
+        const finish = this.finishers.pop();
+        finish?.(new ScriptedShellRun(`${this.name} built\n`, new ShellTerminationDto(0, null, null)));
+        await this.done;
+    }
+
+    /** How many times its command has been started. */
+    runs(): number {
+        return feature.processes.shellCalls.filter((c): boolean => c.args[0] === `build-${this.name}`).length;
+    }
+}
+
+function home(...parts: string[]): string {
+    return path.join(feature.machine.homeDir(), '.webpieces', ...parts);
+}
+
+// webpieces-disable no-any-unknown -- the user's config file is arbitrary JSON by definition
+function homeConfig(config: Record<string, unknown>): void {
+    fs.mkdirSync(home(), { recursive: true });
+    fs.writeFileSync(home('config.json'), JSON.stringify(config));
+}
+
+function configure(dir: string, name: string): void {
+    const fixture = new RepoConfigFixture();
+    const config = fixture.load();
+    // webpieces-disable no-any-unknown -- narrowing one nested section
+    const commands = config['commands'] as Record<string, Record<string, unknown>>;
+    commands['pr-gate']['buildCommand'] = `build-${name}`;
+    fixture.writeTo(dir, config);
+    feature.git.respond(['-C', dir, 'rev-parse', '--short', 'HEAD'], feature.git.ok('abc1234\n'));
+}
+
+function repo(name: string, base = `repo-${name}`): string {
+    const dir = path.join(specTempDirs.makeReal('wp-buildd-'), base);
+    new CheckoutLayout().primary(dir, `dean/${name}`);
+    configure(dir, name);
+    return dir;
+}
+
+function build(name: string, dir: string = repo(name), place: QueuePlace = QUEUE_PLACE_FIFO): HeldBuild {
+    return new HeldBuild(name, dir, place);
+}
+
+async function settle(): Promise<void> {
+    for (let i = 0; i < 50; i += 1) await new Promise<void>((resolve: () => void): void => void setImmediate(resolve));
+}
+
+/** Run every pending task with this description (the daemon tick, a client's reconnect retry), then settle. */
+async function runTasks(description: string): Promise<void> {
+    const tasks = feature.timer.getScheduledTasks()
+        .filter((t: MockScheduledTask): boolean => t.task.description === description);
+    for (const task of tasks) task.run();
+    await settle();
+}
+
+async function tick(): Promise<void> {
+    await runTasks('buildd tick');
+}
+
+/** The machine reads `usedGb` of `totalGb` used (used = total − available, as the probe reports it). */
+function memory(usedGb: number, totalGb = 64): void {
+    feature.memory.set(new MemorySampleDto(totalGb * GB, (totalGb - usedGb) * GB, 0, 0, MEMORY_PRESSURE_WARN));
+}
+
+async function queueText(): Promise<string> {
+    let text = '';
+    await feature.container.get(BuildQueueCommand).run(new BuildQueueOptions(false, ''), (chunk: string): void => {
+        text += chunk;
+    });
+    return text;
+}
+
+function ledger(kind: string): string[] {
+    const file = home('builds.log');
+    if (!fs.existsSync(file)) return [];
+    return fs.readFileSync(file, 'utf8').split('\n').filter((l: string): boolean => l.startsWith(`${kind}\t`));
+}
+
+/** A raw client on the daemon's socket — what an OTHER release's client looks like on the wire. */
+async function rawClient(): Promise<MemoryConnection> {
+    const connection = await feature.daemon.connect(home(BUILDD_SOCKET_FILE));
+    if (connection === null) throw new Error('no daemon listening');
+    return connection as MemoryConnection;
+}
+
+async function exchange(connection: MemoryConnection, message: DaemonMessage): Promise<DaemonMessage[]> {
+    const received: DaemonMessage[] = [];
+    connection.onMessage((m: DaemonMessage): void => void received.push(m));
+    connection.send(message);
+    await settle();
+    return received;
+}
+
+/** Start a daemon by running one quick build through it. */
+async function daemonRunning(): Promise<void> {
+    const warm = build('warm');
+    await settle();
+    await warm.end();
+}
+
+describe('the contract: one feature test per message', () => {
+    it('hello — answers its protocol and version, and offers upgrade{latest} only to an OLDER client', async () => {
+        feature.version.version = '0.4.1030';
+        await daemonRunning();
+        const older = await exchange(await rawClient(), new HelloMessage(BUILDD_PROTOCOL, '0.4.1024', null));
+        expect(older).toEqual([new HelloMessage(BUILDD_PROTOCOL, '0.4.1030', new UpgradeAdvice('0.4.1030'))]);
+        const same = await exchange(await rawClient(), new HelloMessage(BUILDD_PROTOCOL, '0.4.1030', null));
+        expect(same).toEqual([new HelloMessage(BUILDD_PROTOCOL, '0.4.1030', null)]);
+    });
+
+    it('acquire → admit when there is room', async () => {
+        await daemonRunning();
+        const replies = await exchange(await rawClient(), new AcquireMessage(
+            'raw-1', '/repos/r', '', 4242, 'build', 'primary', 'dean/x', false, 1, false, 0, 0));
+        expect(replies).toEqual([new AdmitMessage('raw-1')]);
+    });
+
+    it('acquire → wait{position,length,reason} when every slot is busy, then admit on release', async () => {
+        homeConfig({ maxConcurrentBuilds: 1 });
+        const a = build('a');
+        await settle();
+        const client = await rawClient();
+        const replies = await exchange(client, new AcquireMessage(
+            'raw-2', '/repos/r', 'gh 1495', 4242, 'build', 'primary', 'dean/x', false, 1, false, 0, 0));
+        expect(replies).toEqual([new WaitMessage('raw-2', 1, 1, 'all 1 build slots are busy')]);
+        await a.end();
+        await settle();
+        expect(client.sentLines).toHaveLength(1);
+        expect(a.error).toBeNull();
+    });
+
+    it('release → answers the peak process-tree memory it observed, which lands as peakMb= on DONE', async () => {
+        feature.machine.setPid(9100);
+        feature.memory.setProcesses([new ProcessRowDto(9100, 1, 200, 60, 'node wp-build'),
+            new ProcessRowDto(9101, 9100, 3000, 50, 'node nx')]);
+        const a = build('a');
+        await settle();
+        await tick();
+        await a.end();
+        const done = ledger('DONE-SUCCESS');
+        expect(done).toHaveLength(1);
+        expect(done[0]).toContain('peakMb=3200');
+    });
+
+    it('preempt — the newest build above the high mark is stopped, requeued FIRST, and re-run', async () => {
+        memory(8);
+        feature.machine.setPid(9200);
+        feature.memory.setProcesses([new ProcessRowDto(9200, 1, 6 * GB, 60, 'node nx')]);
+        feature.timer.setNow(1_000);
+        const a = build('a');
+        await settle();
+        feature.timer.setNow(2_000);
+        const b = build('b');
+        await settle();
+        expect([a.runs(), b.runs()]).toEqual([1, 1]);
+
+        memory(60);
+        await tick();
+        expect(output.stdout).toContain('this build was PRE-EMPTED');
+        expect(ledger('DONE-FAIL').filter((r: string): boolean => r.includes('reason=preempted'))).toHaveLength(1);
+        expect(await queueText()).toMatch(/## Waiting\n1\. .*branch=dean\/b.*pre-empted 1x/);
+
+        memory(30);
+        await tick();
+        expect(b.runs()).toBe(2);
+        await b.end();
+        await a.end();
+        expect([a.error, b.error]).toEqual([null, null]);
+        expect(ledger('DONE-SUCCESS')).toHaveLength(2);
+    });
+
+    it('preempt — never the only running build: it holds, and the desktop alert says why', async () => {
+        memory(8);
+        homeConfig({ maxConcurrentBuilds: 4 });
+        const a = build('a');
+        await settle();
+        // The daemon reads memory once per tick (ONE sampler) — this tick is what sees the climb.
+        memory(60);
+        await tick();
+        const b = build('b');
+        await settle();
+        await tick();
+        expect(a.runs()).toBe(1);
+        expect(b.runs()).toBe(0);
+        expect(feature.daemon.alerts).toHaveLength(1);
+        expect(feature.daemon.alerts[0].message).toContain('the only build running is never pre-empted');
+        expect(feature.daemon.alerts[0].message).toContain('1 build(s) waiting');
+        memory(8);
+        await tick();
+        expect(b.runs()).toBe(1);
+        await b.end();
+        await a.end();
+    });
+
+    it('status — wp-build-queue shows the daemon\'s view: band, memory, running and waiting', async () => {
+        memory(20);
+        homeConfig({ maxConcurrentBuilds: 1 });
+        const a = build('a');
+        await settle();
+        const b = build('b');
+        await settle();
+        const text = await queueText();
+        expect(text).toContain('Band: LOW');
+        expect(text).toContain('used 20.0 GB of 64.0 GB');
+        expect(text).toMatch(/## Running\n- .*branch=dean\/a/);
+        expect(text).toMatch(/## Waiting\n1\. .*branch=dean\/b/);
+        expect(text).toContain('Why the next build is not admitted: all 1 build slots are busy.');
+        expect(fs.readFileSync(home('build-queue.status.md'), 'utf8')).toContain('## Waiting');
+        await a.end();
+        await settle();
+        await b.end();
+    });
+
+    it('takeover — a newer daemon is accepted; an equal or older one is refused', async () => {
+        feature.version.version = '0.4.1030';
+        await daemonRunning();
+        expect(await exchange(await rawClient(), new TakeoverMessage('0.4.1029', false)))
+            .toEqual([new TakeoverMessage('0.4.1030', false)]);
+        expect(feature.daemon.stops).toEqual([]);
+        expect(await exchange(await rawClient(), new TakeoverMessage('0.4.1031', false)))
+            .toEqual([new TakeoverMessage('0.4.1030', true)]);
+        expect(feature.daemon.stops).toEqual(['taken over by wp-buildd 0.4.1031']);
+    });
+
+    it('additive only — an unknown message type, unknown fields and a broken line are ignored', async () => {
+        const codec = new DaemonCodec();
+        expect(codec.decode('{"type":"teleport","id":"x"}')).toBeNull();
+        expect(codec.decode('not json')).toBeNull();
+        expect(codec.decode('{"type":"admit","id":"x","futureField":{"deep":true}}')).toEqual(new AdmitMessage('x'));
+        // A field a FUTURE release adds to acquire, and one an older release never sent, both decode.
+        const acquire = codec.decode('{"type":"acquire","id":"y","repo":"/r","pid":1,"stage":"build","priority":9}');
+        expect(acquire).toEqual(new AcquireMessage('y', '/r', '', 1, 'build', '', '', false, 0, false, 0, 0));
+        for (const m of [new ReleaseMessage('z', 12), new StatusMessage('text'), new PreemptMessage('p', 'why'),
+            new WaitMessage('w', 2, 3, 'hold')]) {
+            expect(codec.decode(codec.encode(m).trimEnd())).toEqual(m);
+        }
+    });
+});
+
+describe('the waiting line: hotfix → priorityRepos → everyone else', () => {
+    it('orders by lane, FIFO within each, and shows [HOTFIX] and [PRIORITY]', async () => {
+        homeConfig({ maxConcurrentBuilds: 1, priorityRepos: ['monorepo-nx1'] });
+        const running = build('running');
+        await settle();
+        feature.timer.setNow(1_000);
+        const plain = build('plain');
+        await settle();
+        feature.timer.setNow(2_000);
+        const priority = build('prio', repo('prio', 'monorepo-nx1'));
+        await settle();
+        feature.timer.setNow(3_000);
+        const hotfix = build('hot', repo('hot'), QUEUE_PLACE_HOTFIX_FIRST);
+        await settle();
+
+        const waiting = (await queueText()).split('## Waiting\n')[1].split('\n').filter((l: string): boolean => /^\d\./.test(l));
+        expect(waiting[0]).toMatch(/branch=dean\/hot .*\[HOTFIX\]/);
+        expect(waiting[1]).toMatch(/branch=dean\/prio .*\[PRIORITY\]/);
+        expect(waiting[2]).toMatch(/branch=dean\/plain/);
+
+        await running.end();
+        await settle();
+        expect([hotfix.runs(), priority.runs(), plain.runs()]).toEqual([1, 0, 0]);
+        await hotfix.end();
+        await settle();
+        expect(priority.runs()).toBe(1);
+        await priority.end();
+        await settle();
+        await plain.end();
+    });
+
+    it('a worktree of a priority repo is priority too — the lane is matched on the MAIN repo root', async () => {
+        homeConfig({ maxConcurrentBuilds: 1, priorityRepos: ['monorepo-nx1'] });
+        const running = build('running');
+        await settle();
+        const root = specTempDirs.makeReal('wp-buildd-wt-');
+        const primary = path.join(root, 'monorepo-nx1');
+        const worktree = path.join(primary, '.claude', 'worktrees', 'agent-7');
+        new CheckoutLayout().primaryWithWorktree(primary, worktree, 'dean/wt');
+        configure(worktree, 'wt');
+        const wt = build('wt', worktree);
+        await settle();
+        expect(await queueText()).toMatch(/1\. .*\[tree=agent-7\].*\[PRIORITY\]/);
+        await running.end();
+        await settle();
+        await wt.end();
+    });
+
+    it('priority never bypasses the memory band', async () => {
+        homeConfig({ maxConcurrentBuilds: 4, priorityRepos: ['monorepo-nx1'] });
+        memory(8);
+        const running = build('running');
+        await settle();
+        memory(50);
+        await tick();
+        const priority = build('prio', repo('prio', 'monorepo-nx1'));
+        await settle();
+        await tick();
+        expect(priority.runs()).toBe(0);
+        expect(await queueText()).toContain('holding');
+        memory(8);
+        await tick();
+        expect(priority.runs()).toBe(1);
+        await priority.end();
+        await running.end();
+    });
+});
+
+describe('one daemon, newest version wins, upgrades never fail a build', () => {
+    it('a newer client takes an older daemon over; the build already running keeps going', async () => {
+        feature.version.version = '0.4.1024';
+        const old = build('old');
+        await settle();
+        expect(feature.daemon.startedVersions).toEqual(['0.4.1024']);
+
+        feature.version.version = '0.4.1030';
+        const fresh = build('fresh');
+        await settle();
+        // Both clients reach the new daemon through the client's own retry (the old one is gone, the new one binding).
+        for (let i = 0; i < 5 && fresh.runs() === 0; i += 1) await runTasks('buildd connect retry');
+        expect(feature.daemon.startedVersions).toEqual(['0.4.1024', '0.4.1030']);
+        expect(feature.daemon.stops).toEqual(['taken over by wp-buildd 0.4.1030']);
+        expect(output.stdout).toContain('takes it over');
+        expect(fresh.runs()).toBe(1);
+        expect(old.runs()).toBe(1);
+        expect(await queueText()).toContain('wp-buildd 0.4.1030');
+        await fresh.end();
+        await old.end();
+        expect([old.error, fresh.error]).toEqual([null, null]);
+    });
+
+    it('an OLDER client in the primary clone is served, and told the real upgrade step once', async () => {
+        feature.daemon.nextDaemonVersion = '0.4.1030';
+        feature.version.version = '0.4.1024';
+        const dir = repo('a');
+        const a = build('a', dir);
+        await settle();
+        await a.end();
+        expect(a.error).toBeNull();
+        expect(output.stdout).toContain(`in this primary clone (${dir}) set the @webpieces/webpieces-tooling catalog ` +
+            'pin in pnpm-workspace.yaml to 0.4.1030, then run pnpm install. This build continues.');
+        expect(output.stdout.split('webpieces 0.4.1030 is available').length - 1).toBe(1);
+    });
+
+    it('an OLDER client in a linked worktree says to tell the MAIN agent, and never to upgrade here', async () => {
+        feature.daemon.nextDaemonVersion = '0.4.1030';
+        feature.version.version = '0.4.1024';
+        const root = specTempDirs.makeReal('wp-buildd-wt-');
+        const primary = path.join(root, 'monorepo');
+        const worktree = path.join(primary, '.claude', 'worktrees', 'agent-3');
+        new CheckoutLayout().primaryWithWorktree(primary, worktree, 'dean/wt');
+        configure(worktree, 'wt');
+        const w = build('wt', worktree);
+        await settle();
+        await w.end();
+        expect(w.error).toBeNull();
+        expect(output.stdout).toContain(`Tell the MAIN agent: webpieces 0.4.1030 is available; upgrade it in ${primary}. ` +
+            'Do not upgrade from this worktree');
+        expect(output.stdout).not.toContain('pnpm-workspace.yaml');
+    });
+
+    it('if no daemon can be started the build FAILS and nothing runs', async () => {
+        feature.daemon.launchFailure = 'spawn EACCES';
+        const a = build('a');
+        await settle();
+        await a.done;
+        expect(a.error).toBeInstanceOf(CliExitError);
+        expect(a.error?.message).toContain('This build did NOT run');
+        expect(a.runs()).toBe(0);
+        expect(output.stdout).toContain('could not launch wp-buildd: spawn EACCES');
+    });
+
+    it('wp-build-queue never starts a daemon', async () => {
+        expect(await queueText()).toContain('No build daemon (wp-buildd) is running');
+        expect(feature.daemon.startedVersions).toEqual([]);
+    });
+
+    it('one MEM row per tick while builds run, with each build\'s memory', async () => {
+        memory(10);
+        feature.machine.setPid(9300);
+        feature.memory.setProcesses([new ProcessRowDto(9300, 1, 2 * GB, 60, 'node nx')]);
+        const a = build('a');
+        await settle();
+        await tick();
+        await tick();
+        const rows = ledger('MEM');
+        expect(rows).toHaveLength(2);
+        expect(rows[0]).toContain('band=LOW');
+        expect(rows[0]).toMatch(/builds=[0-9a-f]{8}:2048/);
+        await a.end();
+    });
+});

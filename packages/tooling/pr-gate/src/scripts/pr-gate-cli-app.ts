@@ -331,8 +331,8 @@ export class PrGateCliApp {
     private buildQueueUsage(): CliUsage {
         return new CliUsage(
             'wp-build-queue',
-            'Show the machine-wide build queue (read-only): running builds with their queue wait and build time, ' +
-                'then queued ones with an estimated start.',
+            'Show the machine-wide build daemon\'s view: running builds with their wait time, build time and ' +
+                'memory, then the waiting line in order, the memory band and why the next build is not admitted.',
             [
                 new CliFlag(
                     RELEASE,

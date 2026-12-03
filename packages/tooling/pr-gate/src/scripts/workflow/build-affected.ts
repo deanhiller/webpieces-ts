@@ -1,11 +1,10 @@
 import {
-    loadAndValidate, CliExitError, DEFAULT_BUILD_COMMAND, BuildsLog, BuildTermination, BuildTicket, BuildQueue,
-    REASON_NOT_STARTED,
-    HomeConfigService, HOTFIX_BUILD_COMMAND, QueuePlace, QueueRequest, QUEUE_PLACE_HOTFIX_FIRST, QUEUE_PLACE_SKIP,
+    loadAndValidate, CliExitError, DEFAULT_BUILD_COMMAND, BuildsLog, BuildTermination, BuildTicket,
+    HOTFIX_BUILD_COMMAND, QueuedPlacement, REASON_NOT_STARTED, REASON_PREEMPTED,
 } from '@webpieces/rules-config';
 import { BranchIdentity } from '@webpieces/repo-workflow-core';
-import { MachineApi } from '@webpieces/tooling-common';
 import { injectable, bindingScopeValues } from 'inversify';
+import { BuildDaemonClient, DaemonBuildRequest, DaemonLease } from '../buildd/build-daemon-client';
 import { BuildGateLog } from './build-gate-log';
 import { BuildProcessName } from './build-process-name';
 import { StageOutputLog } from './stage-output-log';
@@ -17,6 +16,14 @@ import { WorkTicket } from './work-ticket';
 // changed projects. The fallback command itself lives in @webpieces/rules-config as
 // DEFAULT_BUILD_COMMAND — whole-repo-build-guard prints the same string, and one definition is what
 // keeps the refusal message naming the build that actually runs.
+
+/** Where a build waits in the build daemon's line (#1495). */
+export const QUEUE_PLACE_FIFO = 'FIFO';
+/** `wp-upsert-hotfix-pr`: ahead of every ordinary waiter (still behind a pre-empted build, still in the band). */
+export const QUEUE_PLACE_HOTFIX_FIRST = 'HOTFIX_FIRST';
+/** `wp-build --force`: the daemon is not asked at all. */
+export const QUEUE_PLACE_SKIP = 'SKIP';
+export type QueuePlace = typeof QUEUE_PLACE_FIFO | typeof QUEUE_PLACE_HOTFIX_FIRST | typeof QUEUE_PLACE_SKIP;
 
 /**
  * The caller-supplied framing for the build gate (label, re-run command, failure headline, stage id). Kept
@@ -30,10 +37,10 @@ export class BuildGateOptions {
     // WHICH stage's gate this is — REVIEW_STAGE, FINISH_STAGE or BUILD_STAGE. Required, with no default:
     // it decides the captured log's filename, and a default would silently make two stages share one file.
     stage: string;
-    // WHERE this build goes in the machine-wide build queue (#1474) — QUEUE_PLACE_FIFO for every ordinary
+    // WHERE this build waits in the build daemon's line (#1495) — QUEUE_PLACE_FIFO for every ordinary
     // build, QUEUE_PLACE_HOTFIX_FIRST for wp-upsert-hotfix-pr, QUEUE_PLACE_SKIP for `wp-build --force`.
     // Required, with no default, for the same reason as `stage`: a hotfix that silently queued FIFO is
-    // exactly the miss a default would hide. Inert while the queue is off (HomeConfig.buildQueue).
+    // exactly the miss a default would hide.
     queuePlace: QueuePlace;
     // The ticket this build is for (#1491): it names the build's processes `wp-<tracker>-<number>` and is
     // recorded as `ticket=` on its ledger rows. Required, with no default — the caller's own args.
@@ -61,9 +68,7 @@ export class BuildAffected {
         private readonly buildsLog: BuildsLog,
         private readonly stageConsole: StageOutputLog,
         private readonly branchIdentity: BranchIdentity,
-        private readonly buildQueue: BuildQueue,
-        private readonly homeConfig: HomeConfigService,
-        private readonly machine: MachineApi,
+        private readonly daemon: BuildDaemonClient,
         private readonly processName: BuildProcessName,
     ) {}
 
@@ -128,47 +133,10 @@ export class BuildAffected {
         const logPath = await this.buildLog.pathFor(repoRoot, opts.stage);
         this.stageConsole.say(this.buildLog.startLine(logPath));
         this.stageConsole.say(`\n${opts.label}: ${buildCommand}\n`);
-        // THE MACHINE-WIDE BUILD QUEUE (#1474) — only when `experimental.maxConcurrentBuilds` is set in
-        // ~/.webpieces/config.json. Off, this is the exact path it always was: one START row, no wait, no
-        // queue file touched. On, the build waits here for a slot (nothing refuses), and its START carries
-        // `waited=` so the wait is never counted in `took=`.
-        const config = this.homeConfig.load(this.machine.homeDir());
-        const queued = config.buildQueue && opts.queuePlace !== QUEUE_PLACE_SKIP;
-        const ticket: BuildTicket = queued
-            ? this.buildsLog.reserve(opts.stage, repoRoot, opts.ticket.label)
-            : this.buildsLog.start(opts.stage, repoRoot, opts.ticket.label);
-        let preamble = '';
-        // Stays this only when something threw BEFORE the build command ran (the queue, the spawn), so the
-        // DONE row then says `reason=not-started` rather than blaming a build that never existed.
-        let termination = new BuildTermination(1, null, REASON_NOT_STARTED);
-        // webpieces-disable no-unmanaged-exceptions -- chokepoint: the DONE row must be written, and the queue
-        // slot given back, whether the build passed, failed, or the spawn itself blew up; the throw is
-        // re-raised untouched below
-        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
-        try {
-            if (queued) {
-                // No limits in the request (#1482): the queue re-reads them from ~/.webpieces/config.json
-                // under its lock on every poll, so an edit reaches a build that is already waiting.
-                const slot = await this.buildQueue.acquire(
-                    new QueueRequest(ticket, repoRoot, opts.queuePlace === QUEUE_PLACE_HOTFIX_FIRST, logPath),
-                    (text: string): void => this.stageConsole.say(text));
-                this.buildsLog.startAfterWait(ticket, repoRoot, slot.waitedMs);
-                preamble = slot.summary;
-            }
-            // Named `wp-<tracker>-<number>` in Activity Monitor (#1491; `wp-<repo>` for `none`) — or, when the
-            // link cannot be made, plain node and one line saying so. Resolved AFTER the queue wait, so a node
-            // upgrade mid-wait is still linked.
-            const environment = this.processName.environmentFor(repoRoot, opts.ticket, process.env);
-            if (environment.notice !== '') this.stageConsole.say(`${environment.notice}\n`);
-            termination = stream
-                ? await this.buildLog.runStreaming(repoRoot, buildCommand, logPath, preamble, environment.env)
-                : await this.buildLog.run(repoRoot, buildCommand, logPath, preamble, environment.env);
-        } finally {
-            // The build's memory samples become ONE number, `peakMb=` on the DONE row (#1482), before it is written.
-            if (queued) this.buildQueue.endSampling(ticket);
-            this.buildsLog.finish(ticket, termination);
-            if (queued) await this.buildQueue.release(ticket.id);
-        }
+        const say = (text: string): void => this.stageConsole.say(text);
+        const termination = opts.queuePlace === QUEUE_PLACE_SKIP
+            ? await this.runUnqueued(repoRoot, buildCommand, logPath, stream, opts)
+            : await this.runAdmitted(repoRoot, buildCommand, logPath, stream, opts, say);
         const buildCode =
             termination.code === null || termination.signal !== null ? 1 : termination.code;
         if (buildCode !== 0) {
@@ -178,6 +146,84 @@ export class BuildAffected {
             );
         }
         this.stageConsole.say(this.buildLog.successMessage(logPath));
+    }
+
+    /** `wp-build --force`: no daemon — one START row, the build, one DONE row. */
+    private async runUnqueued(
+        repoRoot: string, buildCommand: string, logPath: string, stream: boolean, opts: BuildGateOptions,
+    ): Promise<BuildTermination> {
+        const ticket = this.buildsLog.start(opts.stage, repoRoot, opts.ticket.label);
+        // Stays this only when something threw BEFORE the build command ran, so the DONE row then says
+        // `reason=not-started` rather than blaming a build that never existed.
+        let termination = new BuildTermination(1, null, REASON_NOT_STARTED);
+        // webpieces-disable no-unmanaged-exceptions -- chokepoint: the DONE row must be written whether the build
+        // passed, failed, or the spawn itself blew up; the throw is re-raised untouched
+        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
+        try {
+            termination = await this.spawn(repoRoot, buildCommand, logPath, stream, opts.ticket, '', null);
+        } finally {
+            this.buildsLog.finish(ticket, termination);
+        }
+        return termination;
+    }
+
+    /**
+     * THE BUILD DAEMON (#1495). Every build but `wp-build --force` waits here until `wp-buildd` admits it —
+     * and if no daemon can be started or reached it FAILS rather than running unqueued. The build stays this
+     * process's child; the daemon only decides. When the daemon pre-empts it, the build is stopped, its DONE
+     * row says `reason=preempted`, and it waits again (first in line) under a fresh ticket.
+     */
+    // eslint-disable-next-line @typescript-eslint/max-params
+    private async runAdmitted(
+        repoRoot: string, buildCommand: string, logPath: string, stream: boolean, opts: BuildGateOptions,
+        say: (text: string) => void,
+    ): Promise<BuildTermination> {
+        let ticket = this.buildsLog.reserve(opts.stage, repoRoot, opts.ticket.label);
+        const request = new DaemonBuildRequest(ticket.id, repoRoot, ticket.repo, opts.stage,
+            opts.queuePlace === QUEUE_PLACE_HOTFIX_FIRST, opts.ticket.label);
+        let lease: DaemonLease | null = null;
+        let termination = new BuildTermination(1, null, REASON_NOT_STARTED);
+        // webpieces-disable no-unmanaged-exceptions -- chokepoint: the slot is given back to the daemon and the DONE
+        // row written whether the build passed, failed or never started; the throw is re-raised untouched
+        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
+        try {
+            lease = await this.daemon.acquire(request, say);
+            const current = (): BuildTicket => ticket;
+            lease.onQueued((placement: QueuedPlacement): void => this.buildsLog.queued(current(), repoRoot, placement));
+            for (;;) {
+                const waitedMs = await lease.admitted();
+                this.buildsLog.startAfterWait(ticket, repoRoot, waitedMs);
+                const controller = new AbortController();
+                lease.onPreempt((): void => controller.abort());
+                const preamble = waitedMs >= 1000
+                    ? `Waited ${String(Math.round(waitedMs / 1000))}s for the build daemon to admit this build.\n` : '';
+                termination = await this.spawn(
+                    repoRoot, buildCommand, logPath, stream, opts.ticket, preamble, controller.signal);
+                if (!lease.takePreempted()) return termination;
+                this.buildsLog.finish(ticket, new BuildTermination(termination.code, termination.signal, REASON_PREEMPTED));
+                ticket = this.buildsLog.reserve(opts.stage, repoRoot, opts.ticket.label);
+                termination = new BuildTermination(1, null, REASON_NOT_STARTED);
+            }
+        } finally {
+            // The daemon's observed process-tree peak becomes `peakMb=` on the DONE row.
+            if (lease !== null) ticket.peakMb = await this.daemon.release(lease);
+            this.buildsLog.finish(ticket, termination);
+        }
+    }
+
+    // The spawn: named `wp-<tracker>-<number>` in Activity Monitor (#1491; `wp-<repo>` for `none`) — or, when
+    // the link cannot be made, plain node and one line saying so — resolved AFTER the wait, so a node upgrade
+    // mid-wait is still linked.
+    // eslint-disable-next-line @typescript-eslint/max-params
+    private async spawn(
+        repoRoot: string, buildCommand: string, logPath: string, stream: boolean, workTicket: WorkTicket,
+        preamble: string, signal: AbortSignal | null,
+    ): Promise<BuildTermination> {
+        const environment = this.processName.environmentFor(repoRoot, workTicket, process.env);
+        if (environment.notice !== '') this.stageConsole.say(`${environment.notice}\n`);
+        return stream
+            ? this.buildLog.runStreaming(repoRoot, buildCommand, logPath, preamble, environment.env, signal)
+            : this.buildLog.run(repoRoot, buildCommand, logPath, preamble, environment.env, signal);
     }
 
     /**

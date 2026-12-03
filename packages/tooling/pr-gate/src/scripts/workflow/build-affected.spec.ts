@@ -4,10 +4,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { PrGateFeature } from '../../__tests__/feature-harness';
 import { BranchIdentity } from '@webpieces/repo-workflow-core';
-import { BuildsLog, BuildTicket, BuildTermination, CliExitError, QUEUE_PLACE_FIFO } from '@webpieces/rules-config';
-import { DotWebpieces , MachineClient } from '@webpieces/tooling-common';
+import { CliExitError } from '@webpieces/rules-config';
 import { toError } from '@webpieces/tooling-common/to-error';
-import { BuildAffected, BuildGateOptions } from './build-affected';
+import { BuildAffected, BuildGateOptions, QUEUE_PLACE_FIFO } from './build-affected';
 import { BuildGateLog, REVIEW_STAGE } from './build-gate-log';
 import { GateLogFile } from './gate-log-file';
 import { StageOutputLog } from './stage-output-log';
@@ -17,27 +16,22 @@ import { WorkTicket } from './work-ticket';
 const dirs: string[] = [];
 let written = '';
 let feature: PrGateFeature;
-/** The throwaway HOME this test's ledger writes `.webpieces/builds.log` under. */
+/**
+ * The throwaway HOME this test's ledger writes `.webpieces/builds.log` under — the mock machine's, which the
+ * REAL `BuildsLog` (and the in-process build daemon every build now goes through, #1495) both use, so no
+ * spec ever appends a row to the developer's own `~/.webpieces/builds.log`.
+ */
 let ledgerHome = '';
 
 beforeEach(async () => {
     feature = await PrGateFeature.create();
-    // The REAL ledger code, writing to a throwaway HOME (see TempHomeBuildsLog below).
-    ledgerHome = tempHome();
-    (await feature.container.rebind(BuildsLog)).toConstantValue(new TempHomeBuildsLog(ledgerHome));
+    ledgerHome = feature.machine.homeDir();
 });
 
 afterEach(() => {
     for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
     written = '';
 });
-
-/** A HOME with no `.webpieces` in it at all — where the throwaway build ledger is pointed. */
-function tempHome(): string {
-    const dir = specTempDirs.makeReal('wp-nohome-');
-    dirs.push(dir);
-    return dir;
-}
 
 /**
  * A checkout on `dean/gate` carrying THIS repo's own webpieces.config.json (see RepoConfigFixture), with
@@ -59,26 +53,6 @@ function repoWithBuild(command: string, run: ScriptedShellRun = feature.processe
     feature.git.respond(['-C', dir, 'rev-parse', '--short', 'HEAD'], feature.git.ok('abc1234\n'));
     feature.processes.respondToShell(command, run);
     return dir;
-}
-
-/**
- * The REAL ledger, pointed at a throwaway HOME. `BuildsLog`'s public methods default `homeDir` to
- * `os.homedir()`, which is right in production and unacceptable in a spec — an unpinned one would append
- * a row to the DEVELOPER's `~/.webpieces/builds.log` every time this suite ran. Subclassing keeps the
- * real code under test (rotation, locking, row rendering) while the bytes land in a temp directory.
- */
-class TempHomeBuildsLog extends BuildsLog {
-    constructor(private readonly home: string) {
-        super(new DotWebpieces(), new MachineClient());
-    }
-
-    override start(by: string, startDir: string, workTicket: string): BuildTicket {
-        return super.start(by, startDir, workTicket, this.home);
-    }
-
-    override finish(ticket: BuildTicket, termination: BuildTermination): void {
-        super.finish(ticket, termination, this.home);
-    }
 }
 
 /** The one DONE row the gate wrote to this test's machine ledger. */

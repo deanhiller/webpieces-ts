@@ -1,4 +1,4 @@
-import { MEMORY_PRESSURE_NORMAL, MemoryProbeApi, MemorySampleDto } from '@webpieces/tooling-common';
+import { MEMORY_PRESSURE_NORMAL, MemoryProbeApi, MemorySampleDto, ProcessRowDto } from '@webpieces/tooling-common';
 
 /**
  * The feature-test {@link MemoryProbeApi}: answers whatever reading the TEST last set, and counts how often
@@ -8,7 +8,7 @@ import { MEMORY_PRESSURE_NORMAL, MemoryProbeApi, MemorySampleDto } from '@webpie
 export class MockMemoryProbeApi extends MemoryProbeApi {
     private current: MemorySampleDto | null = new MemorySampleDto(16_384, 8_192, 0, 2_048, MEMORY_PRESSURE_NORMAL);
     private asked = 0;
-    private readonly treeRss = new Map<number, number | null>();
+    private table: ProcessRowDto[] | null = [];
 
     /** From now on every `sample()` answers `reading` (null: the OS gave no usable answer). */
     set(reading: MemorySampleDto | null): this {
@@ -17,11 +17,11 @@ export class MockMemoryProbeApi extends MemoryProbeApi {
     }
 
     /**
-     * From now on `processTreeRssMb(pid)` answers `rssMb` — what the build in process `pid` and its children
-     * use (#1482). A pid never set answers null: the probe could not see that process.
+     * From now on `processes()` answers `rows` — the machine's process table, from which the build daemon
+     * sums each build's tree and names the biggest memory users (#1495). Null: the OS gave no usable answer.
      */
-    setProcessTreeRss(pid: number, rssMb: number | null): this {
-        this.treeRss.set(pid, rssMb);
+    setProcesses(rows: ProcessRowDto[] | null): this {
+        this.table = rows;
         return this;
     }
 
@@ -35,7 +35,7 @@ export class MockMemoryProbeApi extends MemoryProbeApi {
         return Promise.resolve(this.current);
     }
 
-    override processTreeRssMb(rootPid: number): Promise<number | null> {
-        return Promise.resolve(this.treeRss.get(rootPid) ?? null);
+    override processes(): Promise<ProcessRowDto[] | null> {
+        return Promise.resolve(this.table === null ? null : [...this.table]);
     }
 }

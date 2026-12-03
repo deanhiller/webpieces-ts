@@ -217,12 +217,11 @@ describe('case 3 — the machine-local file is the one that is wrong', () => {
     // An UNKNOWN flag is deliberately absent from this list: `~/.webpieces/config.json` is
     // machine-global and shared by repos on different @webpieces releases, so a key this release has
     // never heard of is IGNORED with a stderr warning rather than rejected (see home-config.ts). It
-    // produces no error, so it has no error text for this suite to check the labelling of. The three
-    // remaining rows are the ones that still reject.
+    // produces no error, so it has no error text for this suite to check the labelling of. Since #1495 a
+    // RETIRED key is ignored with a notice too, for the same reason. The two remaining rows still reject.
     const cases: readonly string[] = [
         '{ not json', // unparseable
-        '{"experimental":{"maxConcurrentBuilds":"yes"}}', // wrong TYPE for a known key
-        '{"experimental":{"captureBuildGateLog":true}}', // retired flag
+        '{"maxConcurrentBuilds":"yes"}', // wrong TYPE for a known key
     ];
 
     it('names THAT file — in the label and as a resolved path — for every failure mode', () => {
