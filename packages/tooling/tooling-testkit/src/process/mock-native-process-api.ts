@@ -26,6 +26,8 @@ export class MockNativeProcessApi extends NativeProcessApi {
     private readonly table = new ScriptedProcessTable<ProcessResultDto>('MockNativeProcessApi');
     private readonly shells = new ScriptedProcessTable<ScriptedShellRun>('MockNativeProcessApi (shell)');
     private readonly abortable = new AbortableAnswer();
+    /** The environment each `runShellToFile` was given, in call order (parallel to {@link shellCalls}). */
+    readonly shellEnvs: NodeJS.ProcessEnv[] = [];
 
     get calls(): ProcessCallDto[] {
         return this.table.calls;
@@ -93,7 +95,10 @@ export class MockNativeProcessApi extends NativeProcessApi {
         return new ProcessResultDto(result.code, '', '');
     }
 
-    override async runShellToFile(command: string, cwd: string, outputFd: number): Promise<ShellTerminationDto> {
+    override async runShellToFile(
+        command: string, cwd: string, outputFd: number, env: NodeJS.ProcessEnv,
+    ): Promise<ShellTerminationDto> {
+        this.shellEnvs.push(env);
         const scripted = await this.shells.answer(new ProcessCallDto(SHELL, [command], cwd, 'shellToFile'));
         if (scripted.output !== '') fs.writeSync(outputFd, scripted.output);
         return scripted.termination;

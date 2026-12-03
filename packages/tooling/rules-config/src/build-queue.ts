@@ -127,8 +127,9 @@ class WaitProgress {
  *     everything else) and re-checks every `QUEUE_POLL_MS`. The first `max - running` waiters may start.
  *   • NOTHING REFUSES, and nothing is pre-empted: a hotfix only takes the NEXT free slot.
  *   • DEAD ENTRIES ARE DROPPED by whoever next holds the lock — the same pid check `BuildsLog.running()`
- *     uses (`MachineApi.isAlive`). Release on success and failure is the `finally`; a SIGKILLed or
- *     signalled process never reaches it, and its dead pid is exactly what frees its place.
+ *     uses (`BuildsLog.isLive`: alive, and not a recycled pid). Release on success and failure is the
+ *     `finally`; a SIGKILLed or signalled process never reaches it, and its dead pid is exactly what frees
+ *     its place.
  *   • Running count = the queue's running entries PLUS any ledger-live build the queue does not hold
  *     (`--force`, an older release), because those burn CPU too.
  *
@@ -239,6 +240,22 @@ export class BuildQueue {
             this.timer.now(), max, state.running, this.outsideBuilds(state, homeDir), state.waiting);
     }
 
+    /**
+     * Prune dead entries and REWRITE the status file whether or not the queue changed — what
+     * `wp-build-queue --release` (#1483) calls after closing a dead build in the ledger, since that build
+     * leaves the status file's "outside the queue" list without the queue file itself changing.
+     */
+    refreshStatus(homeDir: string, max: number): void {
+        this.file.withLock(homeDir, (): void => {
+            const state = this.file.read(homeDir, max);
+            this.prune(state);
+            this.file.write(homeDir, state);
+            this.atomic.writeAtomic(this.statusPath(homeDir), this.view.render(
+                new BuildQueueSnapshot(this.timer.now(), state.max, state.running, this.outsideBuilds(state, homeDir),
+                    state.waiting), homeDir));
+        });
+    }
+
     /** The rendered view for `snapshot` — the same text the status file holds. */
     render(homeDir: string, max: number): string {
         return this.view.render(this.snapshot(homeDir, max), homeDir);
@@ -309,9 +326,10 @@ export class BuildQueue {
         return hotfix ? state.waiting.filter((e: QueueEntry): boolean => e.hotfix).length : state.waiting.length;
     }
 
-    // Drop every entry whose process is gone — a killed build or waiter never wedges the queue.
+    // Drop every entry whose process is gone — a killed build or waiter never wedges the queue. "Gone"
+    // includes a RECYCLED pid: a process started after the entry joined cannot be the one that joined (#1483).
     private prune(state: QueueState): void {
-        const alive = (e: QueueEntry): boolean => this.machine.isAlive(e.pid);
+        const alive = (e: QueueEntry): boolean => this.buildsLog.isLive(e.pid, e.enqueuedMs);
         state.running = state.running.filter(alive);
         state.waiting = state.waiting.filter(alive);
     }

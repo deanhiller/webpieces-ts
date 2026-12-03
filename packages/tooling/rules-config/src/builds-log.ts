@@ -58,12 +58,16 @@ export const BUILD_DONE_FAIL = 'DONE-FAIL';
  *                      is the only reason that means "killed/interrupted".
  *   - `not-started`  — the build command never ran (spawn failure, or the gate failed before launching it).
  *   - `exit-code`    — non-zero exit with no signal and no `Failed tasks:` block: only the code is known.
+ *   - `released`     — not written by the build at all: `wp-build-queue --release` (#1483) closed a build that
+ *                      died without its DONE row. Its `exit=137` is nominal; nobody saw how it ended.
  */
 export const REASON_SUCCESS = 'success';
 export const REASON_TASKS_FAILED = 'tasks-failed';
 export const REASON_SIGNAL = 'signal';
 export const REASON_NOT_STARTED = 'not-started';
 export const REASON_EXIT_CODE = 'exit-code';
+/** Only on a row `BuildsLog.release` writes — never a `BuildTermination` reason, since no build reported it. */
+export const REASON_RELEASED = 'released';
 export type TerminationReason =
     | typeof REASON_SUCCESS
     | typeof REASON_TASKS_FAILED
@@ -89,6 +93,28 @@ export const BUILD_HOLD = 'HOLD';
 export const MEM_EVENT_START = 'START';
 export const MEM_EVENT_DONE = 'DONE';
 export const MEM_EVENT_TICK = 'TICK';
+
+/**
+ * How far a process's start time may sit AFTER the ledger row it supposedly wrote before that row is proven
+ * to belong to a different process (a recycled pid, #1483). The real writer always started BEFORE its row;
+ * the slack only absorbs `ps`'s whole-second resolution and clock rounding.
+ */
+export const PID_START_TOLERANCE_MS = 5_000;
+
+/** The exit a `wp-build-queue --release` DONE-FAIL row records: 128 + SIGKILL, what a killed build would show. */
+export const RELEASED_EXIT_CODE = 137;
+
+/** `BuildsLog.release` answers: the row was written; or why not. */
+export const RELEASE_WRITTEN = 'WRITTEN';
+export const RELEASE_UNKNOWN = 'UNKNOWN';
+export const RELEASE_AMBIGUOUS = 'AMBIGUOUS';
+export const RELEASE_ALREADY_DONE = 'ALREADY_DONE';
+export const RELEASE_LIVE = 'LIVE';
+/** The DONE-FAIL row was appended but is not in the ledger afterwards (unwritable file, full disk). */
+export const RELEASE_NOT_WRITTEN = 'NOT_WRITTEN';
+export type ReleaseKind =
+    typeof RELEASE_WRITTEN | typeof RELEASE_UNKNOWN | typeof RELEASE_AMBIGUOUS |
+    typeof RELEASE_ALREADY_DONE | typeof RELEASE_LIVE | typeof RELEASE_NOT_WRITTEN;
 
 /** How many `ahead=` ids a QUEUED row spells out before it summarises the rest as `+N` (PIPE_BUF). */
 const MAX_AHEAD_IDS = 3;
@@ -249,6 +275,27 @@ export class RunningBuild {
 }
 
 /**
+ * What `BuildsLog.release` did for one id. Data-only. `build` is the START the id matched (null when none
+ * or several did — `matches` then names them); `tookMs` is the build time the DONE-FAIL row recorded.
+ */
+export class ReleaseOutcome {
+    kind: ReleaseKind;
+    id: string;
+    build: RunningBuild | null;
+    tookMs: number;
+    matches: readonly string[];
+
+    // eslint-disable-next-line @typescript-eslint/max-params
+    constructor(kind: ReleaseKind, id: string, build: RunningBuild | null, tookMs: number, matches: readonly string[]) {
+        this.kind = kind;
+        this.id = id;
+        this.build = build;
+        this.tookMs = tookMs;
+        this.matches = matches;
+    }
+}
+
+/**
  * The ledger. See the file docblock for why it is machine-global and why every operation swallows its
  * own errors.
  *
@@ -365,12 +412,16 @@ export class BuildsLog {
     }
 
     /**
-     * Every build that is still live: a `START` with no matching `DONE-` row, whose pid is still alive.
+     * Every build that is still live: a `START` with no matching `DONE-` row, whose pid is still alive AND
+     * still held by the process that wrote the row (`isLive`).
      *
      * The pid filter is not an optimisation, it is what keeps the ledger from wedging the machine. A
      * build killed with SIGKILL — an agent cancelled mid-run, a terminal closed — writes no DONE row, so
      * without the liveness test its START would count forever and the fourth build would be refused for
      * the rest of the machine's life. The uuid answers "which build"; the pid answers "is it still real".
+     * And because the kernel RECYCLES pids under build churn, "the pid is alive" is not enough on its own:
+     * a build dead for a week once held a slot because its pid now named an unrelated node process started
+     * a minute earlier (#1483). So the process holding the pid must also have started before the row.
      *
      * Only the CURRENT generation is read. A rotated-away START is by definition at least 1 MB of rows
      * old and is not a build anyone is contending with.
@@ -388,10 +439,61 @@ export class BuildsLog {
             if (!line.startsWith(`${BUILD_START}\t`)) continue;
             const build = this.toRunningBuild(line);
             if (build === null || done.has(build.id)) continue;
-            if (!this.isAlive(build.pid)) continue;
+            if (!this.isLive(build.pid, build.startedMs)) continue;
             live.push(build);
         }
         return live;
+    }
+
+    /**
+     * Is the process that wrote a row at `rowMs` with `pid` still running? Alive, AND the process holding the
+     * pid now was started no later than the row (+ `PID_START_TOLERANCE_MS`) — a process started after the
+     * row cannot have written it, so the pid was recycled. When the OS cannot say when it started, alive is
+     * the whole answer, exactly as before (#1483). The build queue asks the same question of its entries.
+     */
+    isLive(pid: number, rowMs: number): boolean {
+        if (!this.isAlive(pid)) return false;
+        const startedMs = this.machine.processStartMs(pid);
+        if (startedMs === null || rowMs <= 0) return true;
+        return startedMs <= rowMs + PID_START_TOLERANCE_MS;
+    }
+
+    /**
+     * `wp-build-queue --release <id>` (#1483): close a build that died without its DONE row by writing one —
+     * `DONE-FAIL`, `exit=137`, `took=`/`total=` from its START, and `reason=released` so the row says no
+     * build reported it. `id` may be the whole uuid or a unique prefix of one. Writes NOTHING when no START
+     * matches, several do, the build already has a DONE, or it is genuinely live (`isLive`) — releasing a
+     * running build would let a fifth build start beside it.
+     */
+    release(id: string, homeDir: string = this.machine.homeDir()): ReleaseOutcome {
+        const lines = this.readLines(this.logPath(homeDir));
+        const starts = new Map<string, string>();
+        for (const line of lines) {
+            if (!line.startsWith(`${BUILD_START}\t`)) continue;
+            const startId = this.field(line, 'id');
+            if (startId !== '' && startId.startsWith(id)) starts.set(startId, line);
+        }
+        const exact = starts.get(id);
+        const matched = exact === undefined ? [...starts.keys()] : [id];
+        if (id === '' || matched.length === 0) return new ReleaseOutcome(RELEASE_UNKNOWN, id, null, 0, []);
+        if (matched.length > 1) return new ReleaseOutcome(RELEASE_AMBIGUOUS, id, null, 0, matched);
+        const line = starts.get(matched[0]) ?? '';
+        const build = this.toRunningBuild(line);
+        if (build === null) return new ReleaseOutcome(RELEASE_UNKNOWN, id, null, 0, []);
+        const done = lines.some((l: string): boolean =>
+            (l.startsWith(`${BUILD_DONE_SUCCESS}\t`) || l.startsWith(`${BUILD_DONE_FAIL}\t`))
+            && this.field(l, 'id') === build.id);
+        if (done) return new ReleaseOutcome(RELEASE_ALREADY_DONE, build.id, build, 0, [build.id]);
+        if (this.isLive(build.pid, build.startedMs)) return new ReleaseOutcome(RELEASE_LIVE, build.id, build, 0, [build.id]);
+        const now = Date.now();
+        const tookMs = build.startedMs > 0 ? Math.max(0, now - build.startedMs) : 0;
+        const waited = Number.parseInt(this.field(line, 'waited'), 10);
+        this.append(this.releasedRow(build, now, tookMs, Number.isInteger(waited) ? waited : null), homeDir);
+        // `append` swallows every error (a build must never die on a log write), so the release — whose ONLY
+        // job is that row — reads the ledger back rather than claim a slot it did not free.
+        const landed = this.readLines(this.logPath(homeDir)).some((l: string): boolean =>
+            l.startsWith(`${BUILD_DONE_FAIL}\t`) && this.field(l, 'id') === build.id);
+        return new ReleaseOutcome(landed ? RELEASE_WRITTEN : RELEASE_NOT_WRITTEN, build.id, build, tookMs, [build.id]);
     }
 
     /**
@@ -508,6 +610,25 @@ export class BuildsLog {
         // A queued build's wall time from joining the queue to its end; `took=` above stays build-only.
         if (ticket.waitedMs !== null) fields.push(`total=${String(ticket.waitedMs + now - ticket.startedMs)}`);
         return fields.join('\t');
+    }
+
+    // The DONE-FAIL a release writes for a build that died without one — the same fields `doneRow` writes
+    // for a SIGKILLed build, with `reason=released` saying no build reported it.
+    // eslint-disable-next-line @typescript-eslint/max-params
+    private releasedRow(build: RunningBuild, now: number, tookMs: number, waitedMs: number | null): string {
+        return [
+            BUILD_DONE_FAIL,
+            `id=${build.id}`,
+            `t=${new Date(now).toISOString()}`,
+            `ms=${String(now)}`,
+            `by=${build.by}`,
+            `repo=${this.clip(build.repo)}`,
+            `took=${String(tookMs)}`,
+            `exit=${String(RELEASED_EXIT_CODE)}`,
+            `reason=${REASON_RELEASED}`,
+            `pid=${String(this.machine.pid())}`,
+            ...(waitedMs === null ? [] : [`total=${String(waitedMs + tookMs)}`]),
+        ].join('\t');
     }
 
     // MEM and HOLD share one shape: when, the queue's counts, the reading, and — last, so the PIPE_BUF

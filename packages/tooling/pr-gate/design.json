@@ -153,6 +153,14 @@
                     "level": 5
                 },
                 {
+                    "id": "BuildProcessName",
+                    "className": "BuildProcessName",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/pr-gate/src/scripts/workflow/build-process-name.ts",
+                    "level": 5
+                },
+                {
                     "id": "BuildPushDevCommand",
                     "className": "BuildPushDevCommand",
                     "kind": "class",
@@ -1331,6 +1339,15 @@
                 },
                 {
                     "from": "BuildAffected",
+                    "to": "BuildProcessName",
+                    "injection": "type",
+                    "token": "BuildProcessName",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/build-process-name.ts#BuildProcessName",
+                    "paramName": "processName",
+                    "paramType": "BuildProcessName"
+                },
+                {
+                    "from": "BuildAffected",
                     "to": "BuildQueue",
                     "injection": "type",
                     "token": "BuildQueue",
@@ -1481,6 +1498,33 @@
                     "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/stage-output-log.ts#StageOutputLog",
                     "paramName": "stageConsole",
                     "paramType": "StageOutputLog"
+                },
+                {
+                    "from": "BuildProcessName",
+                    "to": "AtomicFile",
+                    "injection": "type",
+                    "token": "AtomicFile",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/atomic-file.ts#AtomicFile",
+                    "paramName": "atomic",
+                    "paramType": "AtomicFile"
+                },
+                {
+                    "from": "BuildProcessName",
+                    "to": "DotWebpieces",
+                    "injection": "type",
+                    "token": "DotWebpieces",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/state-dir.ts#DotWebpieces",
+                    "paramName": "dotDir",
+                    "paramType": "DotWebpieces"
+                },
+                {
+                    "from": "BuildProcessName",
+                    "to": "MachineApi",
+                    "injection": "type",
+                    "token": "MachineApi",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/process/machine-api.ts#MachineApi",
+                    "paramName": "machine",
+                    "paramType": "MachineApi"
                 },
                 {
                     "from": "BuildPushDevCommand",
@@ -1679,6 +1723,15 @@
                     "tokenKey": "class:packages/tooling/rules-config/src/build-queue-memory.ts#BuildQueueMemory",
                     "paramName": "memory",
                     "paramType": "BuildQueueMemory"
+                },
+                {
+                    "from": "BuildQueueCommand",
+                    "to": "BuildQueueView",
+                    "injection": "type",
+                    "token": "BuildQueueView",
+                    "tokenKey": "class:packages/tooling/rules-config/src/build-queue-view.ts#BuildQueueView",
+                    "paramName": "view",
+                    "paramType": "BuildQueueView"
                 },
                 {
                     "from": "BuildQueueCommand",

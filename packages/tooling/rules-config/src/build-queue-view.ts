@@ -70,7 +70,10 @@ export class BuildQueueView {
         return Math.round((median * position) / Math.max(1, max));
     }
 
-    /** The full view: running builds with their age, then the queued ones in start order with an ETA. */
+    /**
+     * The full view: running builds with their queue wait and build time as separate figures, then the queued
+     * ones in start order with how long each has waited and an ETA.
+     */
     render(snapshot: BuildQueueSnapshot, homeDir: string): string {
         const lines: string[] = [
             `# webpieces build queue — as of ${new Date(snapshot.nowMs).toISOString()}`,
@@ -133,18 +136,22 @@ export class BuildQueueView {
             : `in ~${this.duration(ms)}`;
     }
 
+    // A running build shows its queue WAIT and its BUILD time as two numbers (#1483): a 28-minute wait
+    // beside a 1-minute build and a 30-minute CPU-starved build are different problems, and one figure hid which.
     private describeRunning(entry: QueueEntry, nowMs: number): string {
-        return `${this.where(entry.repo, entry.tree, entry.branch, entry.by)} running for ` +
-            `${this.duration(nowMs - entry.startedMs)}${entry.hotfix ? ' [HOTFIX]' : ''} id=${entry.id}`;
+        return `${this.where(entry.repo, entry.tree, entry.branch, entry.by)} running — waited ` +
+            `${this.duration(entry.startedMs - entry.enqueuedMs)}, building ${this.duration(nowMs - entry.startedMs)}` +
+            `${entry.hotfix ? ' [HOTFIX]' : ''} id=${entry.id}`;
     }
 
+    // Outside the queue there was no wait to report — only the build time.
     private describeOutside(build: RunningBuild, nowMs: number): string {
-        return `${this.where(build.repo, build.tree, build.branch, build.by)} running for ` +
+        return `${this.where(build.repo, build.tree, build.branch, build.by)} running — building ` +
             `${this.duration(nowMs - build.startedMs)} (outside the queue) id=${build.id}`;
     }
 
     private describeQueued(entry: QueueEntry, nowMs: number): string {
-        return `${this.where(entry.repo, entry.tree, entry.branch, entry.by)} waiting for ` +
+        return `${this.where(entry.repo, entry.tree, entry.branch, entry.by)} queued — waiting ` +
             `${this.duration(nowMs - entry.enqueuedMs)}${entry.hotfix ? ' [HOTFIX]' : ''} id=${entry.id}`;
     }
 

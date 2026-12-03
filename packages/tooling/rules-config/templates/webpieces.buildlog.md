@@ -163,14 +163,18 @@ of `maxConcurrentBuilds` slots:
 
 - **A free slot is taken at once.** A quiet machine costs a build nothing.
 - **A full machine queues.** The command prints `queued at position N of M`, then every ~30 seconds a
-  status line — its position, the builds ahead of it (repo, worktree, branch, stage, running for how
-  long) and an estimated wait — and finally `slot acquired after Xm Ys`. That same line is at the top of
+  status line — its position, the builds ahead of it (repo, worktree, branch, stage, and for a running
+  build its queue wait and its build time as two separate figures) and an estimated wait — and finally `slot acquired after Xm Ys`. That same line is at the top of
   the build's `build.log`, so the wait is never read as build time.
 - **A production hotfix (`wp-upsert-hotfix-pr`) goes to the head of the queue**, ahead of every other
   waiting build, first-in-first-out among hotfixes. It takes the next free slot; running builds are never
   interrupted.
 - **A killed build never wedges the queue.** Every entry carries its process id, and the next build to
-  touch the queue drops every entry whose process is gone.
+  touch the queue drops every entry whose process is gone — including a pid the OS has since given to a
+  process started AFTER the build's row, which cannot be that build.
+- **A build's processes are named `wp-<repo>` in Activity Monitor** (the main repo's directory name, so
+  every worktree of one repo shares it), through a hard link of node under `~/.webpieces/bin/<repo>/`.
+  When that link cannot be made the build runs as plain `node` and says so in one line.
 
 The estimate is the median `took=` of the recent DONE rows for the same repo and stage, times the queue
 position divided by `maxConcurrentBuilds` — "unknown" until such a row exists.
@@ -182,8 +186,12 @@ where you are without asking every few seconds, read the status file or run the 
 ```bash
 cat ~/.webpieces/build-queue.status.md      # rewritten on every change: running builds, then the queue with ETAs
 pnpm wp-build-queue                         # prints the same view; read-only, allowed in every branch state
+pnpm wp-build-queue --release <id>          # a build that died without its DONE row: write it (DONE-FAIL exit=137)
 ls ~/.webpieces/logs/builds/                # one detail file per queued build: <startedAt>-<id>.log
 ```
+
+`--release` writes nothing for a build that is still running, for an id that has no START row, or for one
+that already has its DONE row — each says which.
 
 The QUEUED row names that build's detail file (`detail=`): its position over time, who was ahead of it,
 and a pointer to its `build.log`. The newest 200 are kept.

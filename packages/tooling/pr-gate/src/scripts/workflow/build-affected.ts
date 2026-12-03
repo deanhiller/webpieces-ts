@@ -7,6 +7,7 @@ import { BranchIdentity } from '@webpieces/repo-workflow-core';
 import { MachineApi } from '@webpieces/tooling-common';
 import { injectable, bindingScopeValues } from 'inversify';
 import { BuildGateLog } from './build-gate-log';
+import { BuildProcessName } from './build-process-name';
 import { StageOutputLog } from './stage-output-log';
 
 // Single source of truth for RUNNING the build gate. `wp-start-upsert-pr` runs NO build; stage ②
@@ -55,6 +56,7 @@ export class BuildAffected {
         private readonly buildQueue: BuildQueue,
         private readonly homeConfig: HomeConfigService,
         private readonly machine: MachineApi,
+        private readonly processName: BuildProcessName,
     ) {}
 
     /**
@@ -144,9 +146,13 @@ export class BuildAffected {
                 this.buildsLog.startAfterWait(ticket, repoRoot, slot.waitedMs);
                 preamble = slot.summary;
             }
+            // Named `wp-<repo>` in Activity Monitor (#1483) — or, when the link cannot be made, plain node and
+            // one line saying so. Resolved AFTER the queue wait, so a node upgrade mid-wait is still linked.
+            const environment = this.processName.environmentFor(repoRoot, process.env);
+            if (environment.notice !== '') this.stageConsole.say(`${environment.notice}\n`);
             termination = stream
-                ? await this.buildLog.runStreaming(repoRoot, buildCommand, logPath, preamble)
-                : await this.buildLog.run(repoRoot, buildCommand, logPath, preamble);
+                ? await this.buildLog.runStreaming(repoRoot, buildCommand, logPath, preamble, environment.env)
+                : await this.buildLog.run(repoRoot, buildCommand, logPath, preamble, environment.env);
         } finally {
             this.buildsLog.finish(ticket, termination);
             if (queued) await this.buildQueue.release(ticket.id, config.maxConcurrentBuilds);

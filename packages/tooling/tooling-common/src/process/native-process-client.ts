@@ -17,10 +17,12 @@ export class NativeProcessClient extends NativeProcessApi {
         return this.calls.inherited(program, args, cwd);
     }
 
-    override runShellToFile(command: string, cwd: string, outputFd: number): Promise<ShellTerminationDto> {
+    override runShellToFile(
+        command: string, cwd: string, outputFd: number, env: NodeJS.ProcessEnv,
+    ): Promise<ShellTerminationDto> {
         return new Promise<ShellTerminationDto>((resolve: (termination: ShellTerminationDto) => void): void => {
             let settled = false;
-            const child = spawn(command, { cwd, shell: true, stdio: ['ignore', outputFd, outputFd] });
+            const child = spawn(command, { cwd, env, shell: true, stdio: ['ignore', outputFd, outputFd] });
             child.on('error', (err: Error): void => {
                 if (settled) return;
                 settled = true;
