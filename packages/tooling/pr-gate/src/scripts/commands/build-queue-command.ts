@@ -57,7 +57,7 @@ export class BuildQueueCommand {
             write(`\n`);
         }
         if (config.buildQueue) {
-            write(this.queue.render(home, config.maxConcurrentBuilds));
+            write(this.queue.render(home));
             write(`\nStatus file (rewritten on every change): ${this.queue.statusPath(home)}\n`);
             write(await this.memorySection(home, config.buildQueueMemoryGuardMb));
             return;
@@ -78,8 +78,9 @@ export class BuildQueueCommand {
         const guard = guardMb === null
             ? 'OFF — memory is logged, never decides (set `experimental.buildQueueMemoryGuard` to a minimum ' +
                 'available MB to hold a free slot while the machine swaps).'
-            : `ON — a free slot is held under memory pressure, while swap keeps rising, or below ` +
-                `${String(guardMb)} MB available (never while nothing runs).`;
+            : `ON — a free slot is held under memory pressure, while swap keeps rising, or when the projected ` +
+                `available memory (available now − what running builds are still expected to grow by − the new ` +
+                `build's expected peak) would not stay above ${String(guardMb)} MB (never while nothing runs).`;
         return `\n## Memory\n` +
             `Now: ${this.memory.describe(await this.memory.sample())}\n` +
             `Memory guard: ${guard}\n\n` +

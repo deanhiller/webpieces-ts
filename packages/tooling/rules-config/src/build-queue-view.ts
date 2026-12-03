@@ -2,6 +2,7 @@ import { injectable, bindingScopeValues } from 'inversify';
 
 import { BuildsLog, RunningBuild } from './builds-log';
 import { QueueEntry } from './build-queue-file';
+import { BUILD_MEMORY_FILE, BuildMemoryProfiles } from './build-memory-profiles';
 
 /** How many recent DONE rows of the same repo and stage the wait estimate takes the median of. */
 export const ETA_SAMPLE_SIZE = 20;
@@ -46,7 +47,10 @@ export class BuildQueueSnapshot {
  */
 @injectable(bindingScopeValues.Singleton)
 export class BuildQueueView {
-    constructor(private readonly buildsLog: BuildsLog) {}
+    constructor(
+        private readonly buildsLog: BuildsLog,
+        private readonly profiles: BuildMemoryProfiles,
+    ) {}
 
     /** `1m 05s` — minutes and seconds, the unit a build wait is measured in. */
     duration(ms: number): string {
@@ -91,7 +95,9 @@ export class BuildQueueView {
             lines.push(`${String(i + 1)}. ${this.describeWaiting(entry, i + 1, snapshot, homeDir)}`);
         });
         if (snapshot.waiting.length === 0) lines.push('- (none) — a new build starts at once while a slot is free.');
-        return `${lines.join('\n')}\n`;
+        lines.push('', `## Memory profiles by repo and stage (~/.webpieces/${BUILD_MEMORY_FILE}) — the max of each ` +
+            'one\'s recent peaks is what a build of it is expected to take; an unknown one is expected to take the largest');
+        return `${lines.join('\n')}\n${this.profiles.table(homeDir)}`;
     }
 
     /**
@@ -141,7 +147,8 @@ export class BuildQueueView {
     private describeRunning(entry: QueueEntry, nowMs: number): string {
         return `${this.where(entry.repo, entry.tree, entry.branch, entry.by)} running — waited ` +
             `${this.duration(entry.startedMs - entry.enqueuedMs)}, building ${this.duration(nowMs - entry.startedMs)}` +
-            `${entry.hotfix ? ' [HOTFIX]' : ''} id=${entry.id}`;
+            `${entry.hotfix ? ' [HOTFIX]' : ''} id=${entry.id} ` +
+            `memory ${this.profiles.gb(entry.rssMb)} now of ${this.profiles.gb(entry.expectedPeakMb)} expected`;
     }
 
     // Outside the queue there was no wait to report — only the build time.
@@ -152,7 +159,8 @@ export class BuildQueueView {
 
     private describeQueued(entry: QueueEntry, nowMs: number): string {
         return `${this.where(entry.repo, entry.tree, entry.branch, entry.by)} queued — waiting ` +
-            `${this.duration(nowMs - entry.enqueuedMs)}${entry.hotfix ? ' [HOTFIX]' : ''} id=${entry.id}`;
+            `${this.duration(nowMs - entry.enqueuedMs)}${entry.hotfix ? ' [HOTFIX]' : ''} id=${entry.id} ` +
+            `expected memory ${this.profiles.gb(entry.expectedPeakMb)}`;
     }
 
     private describeWaiting(entry: QueueEntry, position: number, snapshot: BuildQueueSnapshot, homeDir: string): string {

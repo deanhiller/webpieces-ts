@@ -139,9 +139,10 @@ export class BuildAffected {
         // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
         try {
             if (queued) {
+                // No limits in the request (#1482): the queue re-reads them from ~/.webpieces/config.json
+                // under its lock on every poll, so an edit reaches a build that is already waiting.
                 const slot = await this.buildQueue.acquire(
-                    new QueueRequest(ticket, repoRoot, opts.queuePlace === QUEUE_PLACE_HOTFIX_FIRST,
-                        config.maxConcurrentBuilds, logPath, config.buildQueueMemoryGuardMb),
+                    new QueueRequest(ticket, repoRoot, opts.queuePlace === QUEUE_PLACE_HOTFIX_FIRST, logPath),
                     (text: string): void => this.stageConsole.say(text));
                 this.buildsLog.startAfterWait(ticket, repoRoot, slot.waitedMs);
                 preamble = slot.summary;
@@ -154,8 +155,10 @@ export class BuildAffected {
                 ? await this.buildLog.runStreaming(repoRoot, buildCommand, logPath, preamble, environment.env)
                 : await this.buildLog.run(repoRoot, buildCommand, logPath, preamble, environment.env);
         } finally {
+            // The build's memory samples become ONE number, `peakMb=` on the DONE row (#1482), before it is written.
+            if (queued) this.buildQueue.endSampling(ticket);
             this.buildsLog.finish(ticket, termination);
-            if (queued) await this.buildQueue.release(ticket.id, config.maxConcurrentBuilds);
+            if (queued) await this.buildQueue.release(ticket.id);
         }
         const buildCode =
             termination.code === null || termination.signal !== null ? 1 : termination.code;

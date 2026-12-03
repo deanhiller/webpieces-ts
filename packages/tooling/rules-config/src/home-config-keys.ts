@@ -86,10 +86,15 @@ export const HOME_KEY_MAX_CONCURRENT_BUILDS = 'maxConcurrentBuilds';
  *
  * PRESENT (and the queue on — it does nothing without `maxConcurrentBuilds`): a free slot is NOT taken
  * while the machine is under memory pressure (WARN or CRITICAL), while swap in use has grown by
- * `MEMORY_GUARD_SWAP_RISE_MB` or more since the last `MEM` row, or while available memory is below THIS
- * many MB. The build stays at the head of the queue and re-checks on the next poll; its status line and a
- * `HOLD` ledger row say why. With zero builds running it is always admitted, whatever the memory — a box
- * that is simply low on RAM must still make progress.
+ * `MEMORY_GUARD_SWAP_RISE_MB` or more since the last `MEM` row, or while the PROJECTED available memory
+ * (#1482) would not stay above THIS many MB: available now, less what the running builds are still expected
+ * to grow by, less the new build's expected peak — both from `build-memory.json`'s per-repo+stage profiles
+ * (`BuildMemoryProfiles`). The build stays at the head of the queue and re-checks on the next poll; its
+ * status line and a `HOLD` ledger row say why. With zero builds running it is always admitted, whatever the
+ * memory — a box that is simply low on RAM must still make progress.
+ *
+ * Read LIVE, like `maxConcurrentBuilds` (#1482): a waiting build re-reads both on every poll
+ * (`BuildQueueLimits`), so turning the guard on or off reaches builds that are already waiting.
  *
  * ABSENT: memory is still LOGGED (`MEM` rows, whenever the queue is on) and never decides anything.
  */

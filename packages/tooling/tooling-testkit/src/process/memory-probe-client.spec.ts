@@ -85,3 +85,24 @@ describe('MemoryProbeClient elsewhere', () => {
         expect(native.calls).toEqual([]);
     });
 });
+
+describe('MemoryProbeClient — one build\'s process tree (#1482)', () => {
+    const PS = ['-A', '-o', 'pid=,ppid=,rss='];
+    const TABLE = '    1     0   10240\n  100     1  102400\n  200   100  204800\n  300   200  307200\n  400     1  999999\n';
+
+    it('sums the RSS of the root and every descendant, and nothing else', async () => {
+        const native = new MockNativeProcessApi();
+        native.respond('ps', PS, native.ok(TABLE));
+        // 100 + 200 + 300 MB; pid 400 is a sibling, not a child, and pid 1 is the parent.
+        expect(await new MemoryProbeClient(native).processTreeRssMb(100)).toBe(600);
+    });
+
+    it('answers null when the root is not running or ps fails', async () => {
+        const gone = new MockNativeProcessApi();
+        gone.respond('ps', PS, gone.ok(TABLE));
+        expect(await new MemoryProbeClient(gone).processTreeRssMb(555)).toBeNull();
+        const broken = new MockNativeProcessApi();
+        broken.respond('ps', PS, broken.fail(1, 'ps: not permitted'));
+        expect(await new MemoryProbeClient(broken).processTreeRssMb(100)).toBeNull();
+    });
+});

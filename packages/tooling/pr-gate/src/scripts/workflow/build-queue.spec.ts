@@ -385,7 +385,7 @@ describe('what a waiting build shows people and agents', () => {
         expect(/\bend(?:ing|s)? (?:your|the|its) turn\b/i.test(output.stdout)).toBe(false);
 
         // The same view, read-only, is what `wp-build-queue` prints.
-        expect(feature.container.get(BuildQueue).render(home(), 1)).toContain('branch=dean/b stage=build queued — waiting 0m 30s');
+        expect(feature.container.get(BuildQueue).render(home())).toContain('branch=dean/b stage=build queued — waiting 0m 30s');
 
         await a.end();
         await runPolls();
@@ -399,13 +399,13 @@ describe('what a waiting build shows people and agents', () => {
         const b = build('b');
         await settle();
         const queue = feature.container.get(BuildQueue);
-        expect(queue.render(home(), 1)).toContain('estimated start unknown');
+        expect(queue.render(home())).toContain('estimated start unknown');
         // Three finished review builds of b's repo, 60s / 120s / 600s: median 120s, position 1 of max 1.
         const bRepo = field(rowsFor('QUEUED')[1], 'repo');
         for (const took of [60_000, 600_000, 120_000]) {
             fs.appendFileSync(dotWebpieces('builds.log'), `DONE-SUCCESS\tid=x${String(took)}\tby=${REVIEW_STAGE}\trepo=${bRepo}\ttook=${String(took)}\n`);
         }
-        expect(queue.render(home(), 1)).toContain('estimated start in ~2m 00s');
+        expect(queue.render(home())).toContain('estimated start in ~2m 00s');
         await a.end();
         await runPolls();
         await b.end();
@@ -613,7 +613,9 @@ describe('the memory guard: a free slot is not taken while the machine swaps', (
         const b = build('b');
         await settle();
         expect(b.started()).toBe(false);
-        expect(field(rowsFor('HOLD')[0], 'reason')).toBe('available 1.0 GB below the 2.0 GB guard');
+        expect(field(rowsFor('HOLD')[0], 'reason')).toBe(
+            'projected 1.0 GB available (1.0 GB now − 0.0 GB still expected by running builds − 0.0 GB this build\'s ' +
+            'expected peak) not above the 2.0 GB guard');
         memoryReads(3_000, 0, MEMORY_PRESSURE_NORMAL);
         await runPolls();
         expect(b.started()).toBe(true);
@@ -729,6 +731,6 @@ describe('pnpm wp-build-queue — memory by concurrency', () => {
         optInWithGuard(2, 2_048);
         const text = await queueText();
         expect(text).toContain('no MEM rows yet');
-        expect(text).toContain('or below 2048 MB available');
+        expect(text).toContain('would not stay above 2048 MB');
     });
 });

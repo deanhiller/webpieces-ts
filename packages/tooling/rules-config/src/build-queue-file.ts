@@ -53,12 +53,26 @@ export class QueueEntry {
     startedMs: number;
     /** Its detail file, `~/.webpieces/logs/builds/<startedAt>-<id>.log`. */
     detail: string;
+    /**
+     * What this build is expected to peak at (MB), from its repo+stage profile in `build-memory.json`
+     * (#1482) — or, for a repo and stage with no history yet, the largest known profile. 0 when no profile
+     * exists at all. Fixed when the build joins the queue.
+     */
+    expectedPeakMb: number;
+    /**
+     * Its own process tree's resident memory (MB) at the latest ~10s sample, 0 until the first one. Only the
+     * LATEST value is kept here — it is what another build's admission needs; no history of samples is.
+     */
+    rssMb: number;
 
     // eslint-disable-next-line @typescript-eslint/max-params
     constructor(
         id: string, pid: number, by: string, repo: string, tree: string, branch: string,
-        hotfix: boolean, enqueuedMs: number, startedMs: number, detail: string,
+        hotfix: boolean, enqueuedMs: number, startedMs: number, detail: string, expectedPeakMb: number,
+        rssMb: number,
     ) {
+        this.expectedPeakMb = expectedPeakMb;
+        this.rssMb = rssMb;
         this.id = id;
         this.pid = pid;
         this.by = by;
@@ -174,7 +188,7 @@ export class BuildQueueFile {
             out.push(new QueueEntry(
                 e['id'], e['pid'], this.str(e['by']), this.str(e['repo']), this.str(e['tree']),
                 this.str(e['branch']), e['hotfix'] === true, this.num(e['enqueuedMs']), this.num(e['startedMs']),
-                this.str(e['detail']),
+                this.str(e['detail']), this.num(e['expectedPeakMb']), this.num(e['rssMb']),
             ));
         }
         return out;

@@ -211,7 +211,14 @@ export {
     QUEUE_STATUS_EVERY_MS,
     MEM_SAMPLE_EVERY_MS,
     HOLD_ROW_EVERY_MS,
+    RSS_SAMPLE_EVERY_MS,
 } from './build-queue';
+// The queue's LIVE limits (#1482): re-read from ~/.webpieces/config.json under the queue lock on every
+// decision, and the per-repo+stage memory profiles admission projects with.
+export { BuildQueueLimits, QueueLimits } from './build-queue-limits';
+export {
+    BuildMemoryProfiles, BuildMemoryProfile, BuildMemoryProfilesDoc, ExpectedPeak, BUILD_MEMORY_FILE, BUILD_MEMORY_WINDOW,
+} from './build-memory-profiles';
 export type { QueuePlace } from './build-queue';
 // The queue's view of MEMORY (#1477): MEM rows at every transition and once a minute while full, and the
 // opt-in memory guard (`experimental.buildQueueMemoryGuard`) that holds a free slot while the box swaps.
