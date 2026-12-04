@@ -14,6 +14,8 @@ const PS_TIMEOUT_MS = 3_000;
  * poll; within this window a recycled pid can at worst read "alive" a few seconds longer — the old behaviour.
  */
 const START_CACHE_MS = 5_000;
+/** `node -e 0` starts in well under a second; a linked node that has not by then is treated as one that does not. */
+const NODE_START_TIMEOUT_MS = 10_000;
 
 /** One cached `ps` answer. Data-only. */
 class CachedStart {
@@ -90,6 +92,92 @@ export class MachineClient extends MachineApi {
             const error = toError(err);
             return this.sameFile(existing, linkPath) ? '' : error.message;
         }
+    }
+
+    override realPath(file: string): string {
+        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
+        try {
+            return fs.realpathSync(file);
+            // webpieces-disable catch-must-propagate -- an unresolvable path is answered with itself, by contract
+        } catch (err: unknown) {
+            const error = toError(err);
+            void error;
+            return file;
+        }
+    }
+
+    override listDir(dir: string): string[] {
+        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
+        try {
+            return fs.readdirSync(dir);
+            // webpieces-disable catch-must-propagate -- a missing directory holds nothing, by contract
+        } catch (err: unknown) {
+            const error = toError(err);
+            void error;
+            return [];
+        }
+    }
+
+    override pathExists(file: string): boolean {
+        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
+        try {
+            fs.lstatSync(file);
+            return true;
+            // webpieces-disable catch-must-propagate -- lstat failing IS the answer "nothing there"
+        } catch (err: unknown) {
+            const error = toError(err);
+            void error;
+            return false;
+        }
+    }
+
+    override readSymlink(file: string): string | null {
+        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
+        try {
+            return fs.readlinkSync(file);
+            // webpieces-disable catch-must-propagate -- missing or not-a-symlink is the answer null, by contract
+        } catch (err: unknown) {
+            const error = toError(err);
+            void error;
+            return null;
+        }
+    }
+
+    override replaceSymlink(target: string, linkPath: string): string {
+        const temp = `${linkPath}.${String(process.pid)}.tmp`;
+        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
+        try {
+            fs.mkdirSync(path.dirname(linkPath), { recursive: true });
+            fs.rmSync(temp, { force: true });
+            fs.symlinkSync(target, temp);
+            // rename(2) replaces an existing symlink atomically: a loader never finds the path missing.
+            fs.renameSync(temp, linkPath);
+            return '';
+            // webpieces-disable catch-must-propagate -- a second build pointing it at the same target at the same moment is success
+        } catch (err: unknown) {
+            const error = toError(err);
+            this.removeQuietly(temp);
+            return this.readSymlink(linkPath) === target ? '' : error.message;
+        }
+    }
+
+    // Best-effort cleanup of a temp symlink that may never have been made (or whose parent is not a directory).
+    private removeQuietly(file: string): void {
+        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
+        try {
+            fs.rmSync(file, { force: true });
+            // webpieces-disable catch-must-propagate -- a leftover temp name is harmless; the real failure is already being returned
+        } catch (err: unknown) {
+            const error = toError(err);
+            void error;
+        }
+    }
+
+    override nodeStarts(binary: string): string {
+        const result = this.calls.capturedSync(binary, ['-e', '0'], os.tmpdir(), process.env, NODE_START_TIMEOUT_MS);
+        if (result.code === 0) return '';
+        const line = result.stderr.split('\n').map((l: string): string => l.trim()).find((l: string): boolean => l !== '');
+        return line ?? `exit ${String(result.code)}`;
     }
 
     // True when both paths exist and are one inode — what a concurrent `ensureHardLink` leaves behind.

@@ -42,5 +42,35 @@ export abstract class MachineApi {
      * could not be renamed still runs, as plain `node`.
      */
     abstract ensureHardLink(existing: string, linkPath: string): string;
+
+    /**
+     * `file` with every symlink resolved (#1513) — Homebrew's `/opt/homebrew/bin/node` is a symlink into
+     * `Cellar`, and the `lib` a split node loads sits beside the REAL file. `file` itself when it cannot be
+     * resolved. Never throws.
+     */
+    abstract realPath(file: string): string;
+
+    /** The entry names in `dir`, or `[]` when it is missing or unreadable. Never throws. */
+    abstract listDir(dir: string): string[];
+
+    /** Does anything exist at `file` — a dangling symlink included? Never throws. */
+    abstract pathExists(file: string): boolean;
+
+    /** The target `file` points at when it is a symlink, else null (missing, or not a symlink). Never throws. */
+    abstract readSymlink(file: string): string | null;
+
+    /**
+     * Make `linkPath` a SYMLINK to `target` (#1513), replacing an existing symlink in one atomic rename so a
+     * process loading through it never sees it missing. Returns '' on success, else why it could not. Never
+     * throws.
+     */
+    abstract replaceSymlink(target: string, linkPath: string): string;
+
+    /**
+     * Does the node binary at `binary` start (`<binary> -e 0`)? Returns '' when it exits 0, else one line
+     * saying why not — a dyld "Library not loaded" when a split node's `lib` is not where it looks (#1513).
+     * Never throws.
+     */
+    abstract nodeStarts(binary: string): string;
 }
 new ProcessEdgeCopies().register(MachineApi);

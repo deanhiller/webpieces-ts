@@ -19,13 +19,28 @@ export class HardLinkCallDto {
  *
  * The node binary is a fake path, and `ensureHardLink` never links anything real: it records the call and
  * writes a placeholder file at the link path — or, after `failHardLinks(reason)`, returns that reason.
+ *
+ * The rest of the file system the linking reads outside HOME is SCRIPTED (#1513): `nodeAt(path)` says where
+ * the node binary is, `resolves(path, real)` stands in for a symlink chain, and `dirHolds(dir, names)` for a
+ * directory's listing. Symlinks the program makes are kept in memory (`symlinks`), and the test can stage one
+ * with `symlinkAt`. `nodeStarts` records every binary it was asked about (`startChecks`) and answers ''
+ * unless `failNodeStarts(reason)` was called.
  */
 export class MockMachineApi extends MachineApi {
     private readonly dead = new Set<number>();
     private readonly starts = new Map<number, number>();
     private ownPid = 4242;
     private linkFailure = '';
+    private symlinkFailure = '';
+    private startFailure = '';
+    private execPath = '/opt/mock-node/bin/node';
+    private readonly realPaths = new Map<string, string>();
+    private readonly listings = new Map<string, string[]>();
     readonly hardLinks: HardLinkCallDto[] = [];
+    /** Every symlink in the mocked file system: link path → target. */
+    readonly symlinks = new Map<string, string>();
+    /** Every binary `nodeStarts` was asked about, in order. */
+    readonly startChecks: string[] = [];
 
     constructor(private readonly home: string) {
         super();
@@ -54,6 +69,42 @@ export class MockMachineApi extends MachineApi {
         return this;
     }
 
+    /** The node binary running this process is `execPath` (default `/opt/mock-node/bin/node`). */
+    nodeAt(execPath: string): this {
+        this.execPath = execPath;
+        return this;
+    }
+
+    /** `file` is a symlink chain that resolves to `real`. */
+    resolves(file: string, real: string): this {
+        this.realPaths.set(file, real);
+        return this;
+    }
+
+    /** `dir` exists and lists exactly `names`. */
+    dirHolds(dir: string, names: string[]): this {
+        this.listings.set(dir, names);
+        return this;
+    }
+
+    /** Stage an existing symlink at `linkPath` pointing at `target`. */
+    symlinkAt(linkPath: string, target: string): this {
+        this.symlinks.set(linkPath, target);
+        return this;
+    }
+
+    /** Every `replaceSymlink` from now on fails with `reason` (e.g. EACCES). */
+    failSymlinks(reason: string): this {
+        this.symlinkFailure = reason;
+        return this;
+    }
+
+    /** Every linked node from now on fails to start, saying `reason` (e.g. a dyld "Library not loaded"). */
+    failNodeStarts(reason: string): this {
+        this.startFailure = reason;
+        return this;
+    }
+
     override homeDir(): string {
         return this.home;
     }
@@ -71,7 +122,7 @@ export class MockMachineApi extends MachineApi {
     }
 
     override nodeExecPath(): string {
-        return '/opt/mock-node/bin/node';
+        return this.execPath;
     }
 
     override ensureHardLink(existing: string, linkPath: string): string {
@@ -80,5 +131,32 @@ export class MockMachineApi extends MachineApi {
         fs.mkdirSync(path.dirname(linkPath), { recursive: true });
         fs.writeFileSync(linkPath, `hard link of ${existing}\n`);
         return '';
+    }
+
+    override realPath(file: string): string {
+        return this.realPaths.get(file) ?? file;
+    }
+
+    override listDir(dir: string): string[] {
+        return this.listings.get(dir) ?? [];
+    }
+
+    override pathExists(file: string): boolean {
+        return this.symlinks.has(file) || this.listings.has(file) || fs.existsSync(file);
+    }
+
+    override readSymlink(file: string): string | null {
+        return this.symlinks.get(file) ?? null;
+    }
+
+    override replaceSymlink(target: string, linkPath: string): string {
+        if (this.symlinkFailure !== '') return this.symlinkFailure;
+        this.symlinks.set(linkPath, target);
+        return '';
+    }
+
+    override nodeStarts(binary: string): string {
+        this.startChecks.push(binary);
+        return this.startFailure;
     }
 }
