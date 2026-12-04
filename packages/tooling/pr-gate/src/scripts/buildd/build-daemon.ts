@@ -451,10 +451,10 @@ export class BuildDaemon {
             totalMb / MB_PER_GB);
         if (problem !== this.lastMarksProblem && problem !== '') this.log(`config marks ignored, using the RAM defaults: ${problem}`);
         this.lastMarksProblem = problem;
-        const [refuseMb, resumeMb, killMb] = problem === '' ? marks : [
+        const used = problem === '' ? marks : [
             this.markMb(null, totalMb, DEFAULT_REFUSE_MARK_FRACTION), this.markMb(null, totalMb, DEFAULT_RESUME_MARK_FRACTION),
             this.markMb(null, totalMb, DEFAULT_KILL_MARK_FRACTION)];
-        return new DaemonLimits(config?.maxConcurrentBuilds ?? DEFAULT_MAX_CONCURRENT_BUILDS, refuseMb, resumeMb, killMb,
+        return new DaemonLimits(config?.maxConcurrentBuilds ?? DEFAULT_MAX_CONCURRENT_BUILDS, used[0], used[1], used[2],
             config?.maxWaitingBuilds ?? DEFAULT_MAX_WAITING_BUILDS, problem);
     }
 
