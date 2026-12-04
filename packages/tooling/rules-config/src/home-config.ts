@@ -104,7 +104,7 @@ export { RetiredHomeConfigKey, RETIRED_HOME_CONFIG_KEYS, EndedExperiment, ENDED_
  * cannot see.
  *
  * That is mitigated, not eliminated, by making the ignore VISIBLE: every unknown key is printed once per
- * load as a `[webpieces]` warning on stderr, and `nearestKnownKey` upgrades that line with a "did you
+ * PROCESS as a `[webpieces]` warning on stderr (issue #1507 — see `warn` below), and `nearestKnownKey` upgrades that line with a "did you
  * mean" whenever the key is within a two-character edit of a known one — which is what a typo is, and
  * what a key from a newer release is not. A warning naming a close match is the strongest signal
  * available that does not also block a colleague on an older pin.
@@ -266,6 +266,9 @@ export class HomeConfig {
  */
 @injectable(bindingScopeValues.Singleton)
 export class HomeConfigService {
+    /** Every notice `warn` has already printed in this process — see `warn` for why it prints each once. */
+    private readonly printedNotices = new Set<string>();
+
     constructor(private readonly docKeys: HomeDocKeys = new HomeDocKeys()) {}
 
     /** Absolute path to the preference file. `homeDir` is a parameter so specs never touch a real HOME. */
@@ -564,7 +567,16 @@ export class HomeConfigService {
 
     // One shape for every non-fatal finding, matching state-dir-migration's `[webpieces] <what>:` prefix
     // so a reader can tell at a glance which subsystem is talking.
+    //
+    // ONCE PER PROCESS, keyed by the notice's full text (issue #1507). `wp-buildd` lives for hours and
+    // re-reads this file on every admission decision, on purpose, so a settings change applies without a
+    // restart; printing on every read buried its log under thousands of copies of the same ended-experiment
+    // notices. Only the NOTICE is deduplicated — the file is still read and validated live on every load.
+    // The text names the key, so a newly added unknown key is a new notice and is still printed. A
+    // short-lived `wp-*` command or hook is one process, so it still prints each notice once per run.
     private warn(message: string): void {
+        if (this.printedNotices.has(message)) return;
+        this.printedNotices.add(message);
         process.stderr.write(`[webpieces] ~/.webpieces/config.json: ${message}\n`);
     }
 
