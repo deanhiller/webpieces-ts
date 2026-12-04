@@ -180,7 +180,8 @@ export class PrGateCliApp {
         return false;
     }
 
-    private async dispatchRepoCommand(
+    // `wp-build` and `wp-build-queue` — the two commands that carry a `--priority` (#1508).
+    private async dispatchBuildCommand(
         binName: string,
         invocation: PrGateCliInvocation,
     ): Promise<boolean> {
@@ -197,6 +198,14 @@ export class PrGateCliApp {
             await this.app.buildQueue(options, (text: string): void => invocation.stdout.write(text));
             return true;
         }
+        return false;
+    }
+
+    private async dispatchRepoCommand(
+        binName: string,
+        invocation: PrGateCliInvocation,
+    ): Promise<boolean> {
+        if (await this.dispatchBuildCommand(binName, invocation)) return true;
         if (binName === 'wp-cleanup') {
             const args = this.parse(invocation, this.cleanupUsage.declare());
             await this.app.cleanup(
