@@ -7,6 +7,7 @@ import { DotWebpieces, gitCheckout, MachineApi, MemorySampleDto } from '@webpiec
 import { HOME_CONFIG_DIR } from './home-config';
 import { toError } from '@webpieces/tooling-common/to-error';
 import { BuildTicket, WorkSize } from './build-ticket';
+import { BuildsLogLock, QuietFs } from './builds-log-lock';
 
 /**
  * `~/.webpieces/builds.log` — the MACHINE-WIDE, append-only ledger of every build this box has started.
@@ -64,6 +65,9 @@ export const BUILD_DONE_FAIL = 'DONE-FAIL';
  *                      build's final word.
  *   - `released`     — not written by the build at all: `wp-build-queue --release` (#1483) closed a build that
  *                      died without its DONE row. Its `exit=137` is nominal; nobody saw how it ended.
+ *   - `client-gone`  — not written by the build either: the build daemon (#1506) saw the admitted client's
+ *                      connection close while its build still ran and no DONE row existed (a SIGKILLed
+ *                      process group), so it wrote the row itself. `exit=137` is nominal here too.
  */
 export const REASON_SUCCESS = 'success';
 export const REASON_TASKS_FAILED = 'tasks-failed';
@@ -73,6 +77,8 @@ export const REASON_EXIT_CODE = 'exit-code';
 export const REASON_PREEMPTED = 'preempted';
 /** Only on a row `BuildsLog.release` writes — never a `BuildTermination` reason, since no build reported it. */
 export const REASON_RELEASED = 'released';
+/** Only on a row `BuildsLog.clientGone` writes for the build daemon (#1506) — no build reported it either. */
+export const REASON_CLIENT_GONE = 'client-gone';
 export type TerminationReason =
     | typeof REASON_SUCCESS
     | typeof REASON_TASKS_FAILED
@@ -100,7 +106,10 @@ export const BUILD_MEM = 'MEM';
  */
 export const PID_START_TOLERANCE_MS = 5_000;
 
-/** The exit a `wp-build-queue --release` DONE-FAIL row records: 128 + SIGKILL, what a killed build would show. */
+/**
+ * The exit a `wp-build-queue --release` DONE-FAIL row records: 128 + SIGKILL, what a killed build would show. The
+ * build daemon's `reason=client-gone` row (#1506) records the same nominal code, for the same reason.
+ */
 export const RELEASED_EXIT_CODE = 137;
 
 /** `BuildsLog.release` answers: the row was written; or why not. */
@@ -126,9 +135,6 @@ export const BUILDS_LOG_GENERATIONS = 5;
  */
 export const MAX_ROW_BYTES = 512;
 
-/** How long a build may hold the lock before another writer stops waiting and appends anyway. */
-const LOCK_RETRY_MS = 50;
-const LOCK_TIMEOUT_MS = 2000;
 
 /** Where a build landed when the build daemon made it wait — what its QUEUED row records. Data-only. */
 export class QueuedPlacement {
@@ -259,6 +265,46 @@ export class ReleaseOutcome {
 }
 
 /**
+ * An admitted build whose client's connection closed while the build daemon still counted it as running
+ * (#1506) — what `BuildsLog.clientGone` needs to write its DONE row. Data-only. Times are the daemon's clock.
+ */
+export class AbandonedBuild {
+    /** The daemon entry's id — the ledger id of the build's FIRST attempt. */
+    id: string;
+    /** The client process that announced it, which wrote its START rows. */
+    pid: number;
+    /** When it first joined the daemon's line: no START of this build is older. */
+    enqueuedMs: number;
+    /**
+     * Pre-empted at least once (#1495): every later attempt has a NEW ledger id the daemon never saw, so its
+     * START is found by `pid` written since `enqueuedMs` instead — never one of `liveIds`.
+     */
+    preempted: boolean;
+    /** The ids of every OTHER entry the daemon still holds; a START of one of those is never closed here. */
+    liveIds: readonly string[];
+    nowMs: number;
+    /** Build time, measured by the daemon from its last admission. */
+    tookMs: number;
+    /** The daemon sampler's process-tree peak, or null when no tick sampled it. */
+    peakMb: number | null;
+
+    // eslint-disable-next-line @typescript-eslint/max-params
+    constructor(
+        id: string, pid: number, enqueuedMs: number, preempted: boolean, liveIds: readonly string[],
+        nowMs: number, tookMs: number, peakMb: number | null,
+    ) {
+        this.id = id;
+        this.pid = pid;
+        this.enqueuedMs = enqueuedMs;
+        this.preempted = preempted;
+        this.liveIds = liveIds;
+        this.nowMs = nowMs;
+        this.tookMs = tookMs;
+        this.peakMb = peakMb;
+    }
+}
+
+/**
  * The ledger. See the file docblock for why it is machine-global and why every operation swallows its
  * own errors.
  *
@@ -270,10 +316,16 @@ export class ReleaseOutcome {
  */
 @injectable(bindingScopeValues.Singleton)
 export class BuildsLog {
+    /** The swallowing filesystem primitives, and the ledger lock that rotation needs. */
+    private readonly quiet = new QuietFs();
+    private readonly lock: BuildsLogLock;
+
     constructor(
         private readonly dotDir: DotWebpieces,
         private readonly machine: MachineApi,
-    ) {}
+    ) {
+        this.lock = new BuildsLogLock(machine, this.quiet);
+    }
 
     /** `~/.webpieces/builds.log`. */
     logPath(homeDir: string = this.machine.homeDir()): string {
@@ -349,9 +401,41 @@ export class BuildsLog {
      * anything else writes `DONE-FAIL` carrying the raw code and signal, so a killed build does not become
      * an unexplained generic exit 1 in the machine record — plus `reason=`, so a failed CHECK whose code
      * happens to be 130 is never read as an interrupt (#1480).
+     *
+     * Writes NOTHING when the build already has a DONE row (#1506): the build daemon writes
+     * `reason=client-gone` for a client whose connection closed mid-build, and a client that outlived that
+     * close must not pair its START twice.
      */
     finish(ticket: BuildTicket, termination: BuildTermination, homeDir: string = this.machine.homeDir()): void {
-        this.append(this.doneRow(ticket, termination), homeDir);
+        this.appendLocked(homeDir, (): string[] =>
+            this.doneIds(this.quiet.readLines(this.logPath(homeDir))).has(ticket.id) ? [] : [this.doneRow(ticket, termination)]);
+    }
+
+    /**
+     * The build daemon (#1506): `gone`'s client connection closed while its build was admitted and running —
+     * a killed process group writes no DONE row, so the daemon writes it: `DONE-FAIL`, nominal `exit=137`,
+     * `reason=client-gone`, `took=` from the daemon's admission, `total=` adding the START's `waited=`, and the
+     * daemon sampler's `peakMb=`. Only for a START with no DONE yet, checked under the ledger lock, so a client
+     * that wrote its own DONE before closing never gets a second row. Returns the ids whose row landed.
+     */
+    clientGone(gone: AbandonedBuild, homeDir: string = this.machine.homeDir()): string[] {
+        const closed: string[] = [];
+        this.appendLocked(homeDir, (): string[] => {
+            const lines = this.quiet.readLines(this.logPath(homeDir));
+            const done = this.doneIds(lines);
+            const rows: string[] = [];
+            for (const line of lines) {
+                const id = this.field(line, 'id');
+                if (!line.startsWith(`${BUILD_START}\t`) || id === '' || done.has(id) || closed.includes(id)) continue;
+                if (!this.isAttemptOf(line, id, gone)) continue;
+                closed.push(id);
+                rows.push(this.clientGoneRow(line, id, gone));
+            }
+            return rows;
+        });
+        // `appendLocked` swallows a failed write, so name only the ids whose DONE row is really there now.
+        const done = this.doneIds(this.quiet.readLines(this.logPath(homeDir)));
+        return closed.filter((id: string): boolean => done.has(id));
     }
 
     /** A MEM row (#1495) — written only by the build daemon, once per tick. */
@@ -375,13 +459,8 @@ export class BuildsLog {
      * old and is not a build anyone is contending with.
      */
     running(homeDir: string = this.machine.homeDir()): RunningBuild[] {
-        const lines = this.readLines(this.logPath(homeDir));
-        const done = new Set<string>();
-        for (const line of lines) {
-            if (line.startsWith(`${BUILD_DONE_SUCCESS}\t`) || line.startsWith(`${BUILD_DONE_FAIL}\t`)) {
-                done.add(this.field(line, 'id'));
-            }
-        }
+        const lines = this.quiet.readLines(this.logPath(homeDir));
+        const done = this.doneIds(lines);
         const live: RunningBuild[] = [];
         for (const line of lines) {
             if (!line.startsWith(`${BUILD_START}\t`)) continue;
@@ -414,7 +493,7 @@ export class BuildsLog {
      * running build would let a fifth build start beside it.
      */
     release(id: string, homeDir: string = this.machine.homeDir()): ReleaseOutcome {
-        const lines = this.readLines(this.logPath(homeDir));
+        const lines = this.quiet.readLines(this.logPath(homeDir));
         const starts = new Map<string, string>();
         for (const line of lines) {
             if (!line.startsWith(`${BUILD_START}\t`)) continue;
@@ -439,7 +518,7 @@ export class BuildsLog {
         this.append(this.releasedRow(build, now, tookMs, Number.isInteger(waited) ? waited : null), homeDir);
         // `append` swallows every error (a build must never die on a log write), so the release — whose ONLY
         // job is that row — reads the ledger back rather than claim a slot it did not free.
-        const landed = this.readLines(this.logPath(homeDir)).some((l: string): boolean =>
+        const landed = this.quiet.readLines(this.logPath(homeDir)).some((l: string): boolean =>
             l.startsWith(`${BUILD_DONE_FAIL}\t`) && this.field(l, 'id') === build.id);
         return new ReleaseOutcome(landed ? RELEASE_WRITTEN : RELEASE_NOT_WRITTEN, build.id, build, tookMs, [build.id]);
     }
@@ -451,7 +530,7 @@ export class BuildsLog {
      */
     recentTookMs(repo: string, by: string, limit: number, homeDir: string = this.machine.homeDir()): number[] {
         const took: number[] = [];
-        for (const line of this.readLines(this.logPath(homeDir))) {
+        for (const line of this.quiet.readLines(this.logPath(homeDir))) {
             if (!line.startsWith(`${BUILD_DONE_SUCCESS}\t`) && !line.startsWith(`${BUILD_DONE_FAIL}\t`)) continue;
             if (this.field(line, 'by') !== by || this.field(line, 'repo') !== this.clip(repo)) continue;
             const ms = Number.parseInt(this.field(line, 'took'), 10);
@@ -491,7 +570,7 @@ export class BuildsLog {
         const parent = path.dirname(dir);
         const grandparent = path.dirname(parent);
         if (path.basename(parent) !== '@webpieces' || path.basename(grandparent) !== 'node_modules') return '';
-        const text = this.readTextOrEmpty(path.join(dir, 'package.json'));
+        const text = this.quiet.readTextOrEmpty(path.join(dir, 'package.json'));
         const match = /"version"\s*:\s*"([^"]+)"/.exec(text);
         return match === null ? '' : match[1];
     }
@@ -586,6 +665,35 @@ export class BuildsLog {
         ].join('\t');
     }
 
+    // Is this START an attempt of `gone`? Its first attempt by id; a later one (after a pre-emption, under a new
+    // id) by the client's pid since it joined the line — never another live entry's.
+    private isAttemptOf(line: string, id: string, gone: AbandonedBuild): boolean {
+        if (id === gone.id) return true;
+        if (!gone.preempted || gone.liveIds.includes(id)) return false;
+        const pid = Number.parseInt(this.field(line, 'pid'), 10);
+        const ms = Number.parseInt(this.field(line, 'ms'), 10);
+        return pid === gone.pid && Number.isInteger(ms) && ms >= gone.enqueuedMs;
+    }
+
+    // The DONE-FAIL the build daemon writes for a client that went away mid-build (#1506).
+    private clientGoneRow(start: string, id: string, gone: AbandonedBuild): string {
+        const waited = Number.parseInt(this.field(start, 'waited'), 10);
+        return [
+            BUILD_DONE_FAIL,
+            `id=${id}`,
+            `t=${new Date(gone.nowMs).toISOString()}`,
+            `ms=${String(gone.nowMs)}`,
+            `by=${this.field(start, 'by')}`,
+            `repo=${this.field(start, 'repo')}`,
+            `took=${String(gone.tookMs)}`,
+            `exit=${String(RELEASED_EXIT_CODE)}`,
+            `reason=${REASON_CLIENT_GONE}`,
+            `pid=${String(this.machine.pid())}`,
+            ...(Number.isInteger(waited) ? [`total=${String(waited + gone.tookMs)}`] : []),
+            ...(gone.peakMb === null ? [] : [`peakMb=${String(gone.peakMb)}`]),
+        ].join('\t');
+    }
+
     // One MEM row: when, the queue's counts, the reading and band, and — last, so the PIPE_BUF backstop
     // truncates them first — each running build's id prefix and MB.
     private memoryRow(reading: MemoryReading): string {
@@ -635,6 +743,17 @@ export class BuildsLog {
         return '';
     }
 
+    // The ids every DONE row in `lines` pairs.
+    private doneIds(lines: readonly string[]): Set<string> {
+        const done = new Set<string>();
+        for (const line of lines) {
+            if (line.startsWith(`${BUILD_DONE_SUCCESS}\t`) || line.startsWith(`${BUILD_DONE_FAIL}\t`)) {
+                done.add(this.field(line, 'id'));
+            }
+        }
+        return done;
+    }
+
     // A START row as a RunningBuild, or null when it is missing the two fields that make it usable.
     private toRunningBuild(line: string): RunningBuild | null {
         const id = this.field(line, 'id');
@@ -670,18 +789,27 @@ export class BuildsLog {
      * `O_APPEND` write is still indivisible, and a build must never die because a log file was busy.
      */
     private append(row: string, homeDir: string): void {
-        const line = `${this.truncateToRowLimit(row)}\n`;
-        const held = this.tryAcquireLock(homeDir);
+        this.appendLocked(homeDir, (): string[] => [row]);
+    }
+
+    /**
+     * `append`, with the rows decided INSIDE the lock (#1506): `rowsFor` reads the ledger before rotation, so
+     * a "no DONE row yet" check and the DONE row it allows cannot interleave with another writer's DONE. Each
+     * row is its own indivisible `write(2)`.
+     */
+    private appendLocked(homeDir: string, rowsFor: () => string[]): void {
+        const held = this.lock.tryAcquire(this.lockPath(homeDir));
         // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
         try {
-            this.ensureDir(this.logPath(homeDir));
-            if (held) this.rotateIfLarge(homeDir);
-            fs.appendFileSync(this.logPath(homeDir), line);
+            this.quiet.ensureDir(this.logPath(homeDir));
+            const rows = rowsFor();
+            if (held && rows.length > 0) this.rotateIfLarge(homeDir);
+            for (const row of rows) fs.appendFileSync(this.logPath(homeDir), `${this.truncateToRowLimit(row)}\n`);
         } catch (err: unknown) {
             const error = toError(err);
             void error;  // logging may never fail a build — see the file docblock
         } finally {
-            if (held) this.releaseLock(homeDir);
+            if (held) this.lock.release(this.lockPath(homeDir));
         }
     }
 
@@ -696,70 +824,6 @@ export class BuildsLog {
     }
 
     /**
-     * Take the ledger lock, retrying every `LOCK_RETRY_MS` until `LOCK_TIMEOUT_MS`. False means "carry on
-     * without it" — never an error, and never a reason to skip the append.
-     *
-     * The mechanism is `MainSyncLockService.tryAcquireMainSyncLock`'s, proven and deliberately copied
-     * rather than re-invented: an `wx` (O_CREAT|O_EXCL) create so exactly one of N racers wins, a payload
-     * carrying pid + started so a dead holder is identifiable, stale reclaim gated on pid liveness, and a
-     * re-read afterwards to confirm the entry on disk is OURS (a simultaneous reclaimer could have
-     * unlinked ours and written its own between the two calls).
-     */
-    private tryAcquireLock(homeDir: string): boolean {
-        const deadline = Date.now() + LOCK_TIMEOUT_MS;
-        this.ensureDir(this.lockPath(homeDir));
-        // Rendered rather than JSON.stringify'd off an anonymous object — two fields, both numbers, and
-        // the file's whole contract is `{"pid":N,"started":M}`.
-        const payload = `{"pid":${String(this.machine.pid())},"started":${String(Date.now())}}\n`;
-        for (;;) {
-            if (this.createExclusive(this.lockPath(homeDir), payload)) return true;
-            if (!this.isHolderAlive(homeDir)) {
-                this.unlinkQuietly(this.lockPath(homeDir));
-                if (this.createExclusive(this.lockPath(homeDir), payload) && this.holderIsUs(homeDir)) return true;
-            }
-            if (Date.now() >= deadline) return false;
-            this.sleep(LOCK_RETRY_MS);
-        }
-    }
-
-    private releaseLock(homeDir: string): void {
-        if (!this.holderIsUs(homeDir)) return;
-        this.unlinkQuietly(this.lockPath(homeDir));
-    }
-
-    // O_CREAT|O_EXCL write: true when THIS call created the file, false when it already existed.
-    private createExclusive(file: string, payload: string): boolean {
-        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
-        try {
-            fs.writeFileSync(file, payload, { flag: 'wx' });
-            return true;
-        } catch (err: unknown) {
-            const error = toError(err);
-            void error;
-            return false;
-        }
-    }
-
-    // The pid recorded in the lock file, or 0 when there is no readable lock.
-    private lockHolderPid(homeDir: string): number {
-        const text = this.readTextOrEmpty(this.lockPath(homeDir));
-        if (text === '') return 0;
-        const match = /"pid"\s*:\s*(\d+)/.exec(text);
-        return match === null ? 0 : Number.parseInt(match[1], 10);
-    }
-
-    // An unreadable or pid-less lock file counts as DEAD: it is a corpse from a crashed writer, and
-    // leaving it forever would mean every future append silently skips rotation.
-    private isHolderAlive(homeDir: string): boolean {
-        const pid = this.lockHolderPid(homeDir);
-        return pid > 0 && this.isAlive(pid);
-    }
-
-    private holderIsUs(homeDir: string): boolean {
-        return this.lockHolderPid(homeDir) === this.machine.pid();
-    }
-
-    /**
      * `.4→.5, .3→.4, … .log→.1`, dropping the old `.5`. Runs INSIDE the lock, which is the one place the
      * lock is genuinely load-bearing: a rename-and-reopen really does race, and a writer that opened the
      * old inode mid-shift would append into a file nobody reads again.
@@ -769,72 +833,11 @@ export class BuildsLog {
         try {
             if (!fs.existsSync(this.logPath(homeDir))) return;
             if (fs.statSync(this.logPath(homeDir)).size < MAX_BUILDS_LOG_BYTES) return;
-            this.unlinkQuietly(this.rotatedPath(BUILDS_LOG_GENERATIONS, homeDir));
+            this.quiet.unlinkQuietly(this.rotatedPath(BUILDS_LOG_GENERATIONS, homeDir));
             for (let gen = BUILDS_LOG_GENERATIONS - 1; gen >= 1; gen -= 1) {
-                this.renameQuietly(this.rotatedPath(gen, homeDir), this.rotatedPath(gen + 1, homeDir));
+                this.quiet.renameQuietly(this.rotatedPath(gen, homeDir), this.rotatedPath(gen + 1, homeDir));
             }
-            this.renameQuietly(this.logPath(homeDir), this.rotatedPath(1, homeDir));
-        } catch (err: unknown) {
-            const error = toError(err);
-            void error;
-        }
-    }
-
-    // ─── FILESYSTEM PRIMITIVES, ALL SWALLOWING ────────────────────────────────────────────────────────
-
-    private ensureDir(file: string): void {
-        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
-        try {
-            fs.mkdirSync(path.dirname(file), { recursive: true });
-        } catch (err: unknown) {
-            const error = toError(err);
-            void error;
-        }
-    }
-
-    private unlinkQuietly(file: string): void {
-        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
-        try {
-            if (fs.existsSync(file)) fs.unlinkSync(file);
-        } catch (err: unknown) {
-            const error = toError(err);
-            void error;
-        }
-    }
-
-    private renameQuietly(from: string, to: string): void {
-        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
-        try {
-            if (fs.existsSync(from)) fs.renameSync(from, to);
-        } catch (err: unknown) {
-            const error = toError(err);
-            void error;
-        }
-    }
-
-    private readTextOrEmpty(file: string): string {
-        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
-        try {
-            return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
-        } catch (err: unknown) {
-            const error = toError(err);
-            void error;
-            return '';
-        }
-    }
-
-    private readLines(file: string): string[] {
-        const text = this.readTextOrEmpty(file);
-        if (text === '') return [];
-        return text.split('\n').filter((line: string): boolean => line.trim() !== '');
-    }
-
-    // A blocking sleep, because the lock retry sits on a synchronous append path that must not become
-    // async — `finish()` is called from a `finally` and an async logger there could outlive the process.
-    private sleep(ms: number): void {
-        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
-        try {
-            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+            this.quiet.renameQuietly(this.logPath(homeDir), this.rotatedPath(1, homeDir));
         } catch (err: unknown) {
             const error = toError(err);
             void error;

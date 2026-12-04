@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { CliExitError } from '@webpieces/rules-config';
+import { BuildsLog, BuildTermination, CliExitError, REASON_SUCCESS, WorkSize } from '@webpieces/rules-config';
 import { MEMORY_PRESSURE_WARN, MemorySampleDto, ProcessRowDto, ShellTerminationDto } from '@webpieces/tooling-common';
 import { CheckoutLayout, MockScheduledTask, ScriptedShellRun, specTempDirs } from '@webpieces/tooling-testkit';
 
@@ -493,3 +493,111 @@ describe('the daemon re-reads ~/.webpieces/config.json live, but prints each not
     });
 });
 
+describe('a client gone mid-build: the daemon writes its DONE row (#1506)', () => {
+    /** The client end of `name`'s build lease — the connection that announced its branch. */
+    function clientOf(name: string): MemoryConnection {
+        const end = feature.daemon.clientEnds.find((c: MemoryConnection): boolean => !c.isClosed() &&
+            c.sentLines.some((l: string): boolean => l.includes('"type":"acquire"') && l.includes(`"branch":"dean/${name}"`)));
+        if (end === undefined) throw new Error(`no open lease connection for ${name}`);
+        return end;
+    }
+
+    function field(row: string, name: string): string {
+        return row.split('\t').find((part: string): boolean => part.startsWith(`${name}=`))?.slice(name.length + 1) ?? '';
+    }
+
+    it('a client killed mid-build gets exactly ONE DONE-FAIL reason=client-gone, timed from admission, with the sampler\'s peak', async () => {
+        feature.machine.setPid(9400);
+        feature.memory.setProcesses([new ProcessRowDto(9400, 1, 1500, 60, 'node nx')]);
+        feature.timer.setNow(5_000);
+        const a = build('a');
+        await settle();
+        await tick();
+        feature.timer.setNow(65_000);
+
+        // The process group is SIGKILLed: its socket closes, and nothing in it writes a DONE row.
+        clientOf('a').close();
+        await settle();
+
+        const starts = ledger('START');
+        const failed = ledger('DONE-FAIL');
+        expect(starts).toHaveLength(1);
+        expect(failed).toHaveLength(1);
+        expect(field(failed[0], 'id')).toBe(field(starts[0], 'id'));
+        expect(field(failed[0], 'reason')).toBe('client-gone');
+        expect(field(failed[0], 'by')).toBe(field(starts[0], 'by'));
+        expect(field(failed[0], 'took')).toBe('60000');
+        expect(field(failed[0], 'total')).toBe('60000');
+        expect(field(failed[0], 'peakMb')).toBe('1500');
+        expect(fs.readFileSync(home('logs', 'buildd.log'), 'utf8')).toContain('reason=client-gone');
+
+        // A client that outlived the close and ends normally does not pair its START a second time.
+        const ending = a.end();
+        await settle();
+        await runTasks('buildd reply deadline');
+        await ending;
+        expect(ledger('DONE-FAIL')).toHaveLength(1);
+        expect(ledger('DONE-SUCCESS')).toEqual([]);
+    });
+
+    it('a client that wrote its own DONE and THEN disconnected gets no second row', async () => {
+        await daemonRunning();
+        feature.machine.setPid(9500);
+        const dir = repo('raw');
+        const buildsLog = feature.container.get(BuildsLog);
+        const ticket = buildsLog.reserve('review', dir, 'gh-1506', new WorkSize('build', 1));
+        const client = await rawClient();
+        const replies = await exchange(client, new AcquireMessage(
+            ticket.id, ticket.repo, 'gh 1506', 9500, 'review', 'primary', 'dean/raw', false, 1, false, 0, 0, 'build', 1, true));
+        expect(replies).toEqual([new AdmitMessage(ticket.id)]);
+        buildsLog.startAfterWait(ticket, dir, 0);
+        buildsLog.finish(ticket, new BuildTermination(0, null, REASON_SUCCESS));
+
+        client.close();
+        await settle();
+
+        expect(ledger('DONE-SUCCESS').filter((r: string): boolean => r.includes(ticket.id))).toHaveLength(1);
+        expect(ledger('DONE-FAIL')).toEqual([]);
+    });
+
+    it('after a pre-emption it closes the RE-RUN\'s START (a new id), never a sibling build of the same pid', async () => {
+        memory(8);
+        feature.machine.setPid(9200);
+        feature.memory.setProcesses([new ProcessRowDto(9200, 1, 6 * GB, 60, 'node nx')]);
+        feature.timer.setNow(1_000);
+        const a = build('a');
+        await settle();
+        feature.timer.setNow(2_000);
+        const b = build('b');
+        await settle();
+        memory(60);
+        await tick();
+        memory(30);
+        await tick();
+        expect(b.runs()).toBe(2);
+
+        clientOf('b').close();
+        await settle();
+
+        const bStarts = ledger('START').filter((r: string): boolean => r.includes('branch=dean/b'));
+        const gone = ledger('DONE-FAIL').filter((r: string): boolean => r.includes('reason=client-gone'));
+        expect(bStarts).toHaveLength(2);
+        expect(gone).toHaveLength(1);
+        expect(field(gone[0], 'id')).toBe(field(bStarts[1], 'id'));
+        await a.end();
+        expect(ledger('DONE-SUCCESS')).toHaveLength(1);
+        expect(ledger('DONE-FAIL').filter((r: string): boolean => r.includes('reason=client-gone'))).toHaveLength(1);
+    });
+
+    it('a daemon that stops (a takeover) writes nothing for the builds whose connections it closes itself', async () => {
+        feature.version.version = '0.4.1030';
+        const a = build('a');
+        await settle();
+        expect(await exchange(await rawClient(), new TakeoverMessage('0.4.1031', false)))
+            .toEqual([new TakeoverMessage('0.4.1030', true)]);
+        await settle();
+        expect(feature.daemon.stops).toEqual(['taken over by wp-buildd 0.4.1031']);
+        expect(a.runs()).toBe(1);
+        expect(ledger('DONE-FAIL')).toEqual([]);
+    });
+});
