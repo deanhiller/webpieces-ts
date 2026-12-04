@@ -450,3 +450,46 @@ describe('one daemon, newest version wins, upgrades never fail a build', () => {
         await a.end();
     });
 });
+
+describe('the daemon re-reads ~/.webpieces/config.json live, but prints each notice about it once (#1507)', () => {
+    function notices(key: string): number {
+        return output.stderr.split(`"${key}" is not a key this @webpieces release understands`).length - 1;
+    }
+
+    it('an ended experimental.* key is reported once over many admissions; a newly added bad key still is', async () => {
+        homeConfig({ experimental: { turnOffAllReviewers: true } });
+        for (const name of ['a', 'b', 'c', 'd']) {
+            const next = build(name);
+            await settle();
+            await tick();
+            await next.end();
+        }
+        expect(ledger('DONE-SUCCESS')).toHaveLength(4);
+        expect(notices('experimental.turnOffAllReviewers')).toBe(1);
+        expect(output.stderr).toContain('That experiment ENDED');
+
+        homeConfig({ experimental: { turnOffAllReviewers: true }, maxConcurentBuilds: 3 });
+        const e = build('e');
+        await settle();
+        await tick();
+        await e.end();
+        expect(notices('maxConcurentBuilds')).toBe(1);
+        expect(notices('experimental.turnOffAllReviewers')).toBe(1);
+    });
+
+    it('the config is still read live: a limit changed mid-run takes effect without a restart', async () => {
+        homeConfig({ experimental: { turnOffAllReviewers: true }, maxConcurrentBuilds: 1 });
+        const a = build('a');
+        await settle();
+        const b = build('b');
+        await settle();
+        expect(b.runs()).toBe(0);
+        homeConfig({ experimental: { turnOffAllReviewers: true }, maxConcurrentBuilds: 2 });
+        await tick();
+        expect(b.runs()).toBe(1);
+        await a.end();
+        await b.end();
+        expect(notices('experimental.turnOffAllReviewers')).toBe(1);
+    });
+});
+
