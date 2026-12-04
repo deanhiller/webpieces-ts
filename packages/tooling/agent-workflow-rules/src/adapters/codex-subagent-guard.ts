@@ -6,25 +6,49 @@ import { WRITE_REVIEW_BIN } from '@webpieces/repo-workflow-core';
 
 import { AgentHookEvent, FileOperation } from '@webpieces/hook-runtime';
 import { BlockedResult } from '@webpieces/hook-runtime';
+import { TargetCheckout, WorktreeLocator } from './worktree-locator';
 
 export const CODEX_SUBAGENT_RULE = 'codex-subagent-no-write-in-shared-tree';
 
+/** The upstream bug a coordinator hand-back into a worktree runs into (owner globs judged from the wrong root). */
+export const OWNER_NORMALIZATION_ISSUE = 'https://github.com/deanhiller/webpieces-ts/issues/1451';
+
+// Agents measurably routed around this block by rewriting source through exec_command (47 of 80
+// blocked subagents, issue #1521), which skips every edit-time code rule.
+const NO_SHELL_WRITES =
+    'Rewriting the file through a shell heredoc, `python … write_text` or `sed -i` to get around this ' +
+    'block is not acceptable — it skips the edit-time code rules.';
+
 /**
- * A Codex SUBAGENT may not write into the tree it shares with its coordinator.
+ * A Codex SUBAGENT may not write into the tree its coordinator's session is rooted at.
  *
  * This exists because of a MEASURED structural gap, not a style preference. Claude Code can hand a
- * subagent its own git worktree (`isolation: "worktree"`), so two agents editing at once are editing
- * two different checkouts. Codex cannot: `spawn_agent`'s schema is
- * `{fork_turns?, message, model?, reasoning_effort?, task_name}` — there is no cwd, workdir or
- * worktree parameter — and cwd resets to the repo root before every command, so a subagent cannot even
- * put itself somewhere else. Every Codex subagent therefore writes into the coordinator's checkout,
- * and concurrent subagents write into each other's.
+ * subagent its own git worktree (`isolation: "worktree"`). Codex cannot do that at spawn time:
+ * `spawn_agent`'s schema is `{fork_turns?, message, model?, reasoning_effort?, task_name}` — no cwd,
+ * workdir or worktree — and `apply_patch` has no working-directory argument either (`exec_command`
+ * does take `workdir`). A spawned subagent's hooks are therefore rooted at the coordinator's checkout.
+ *
+ * What DOES work (Codex CLI 0.174.0, issue #1521): a separate TOP-LEVEL session started with
+ * `codex exec --cd <abs worktree> --approve-for-me '<task>'`. Its agent id is empty, its hooks judge
+ * the worktree root, and apply_patch passes with every other guard on. That launch is the cure here.
+ *
+ * ─── Diagnosis, not a prefix check ───────────────────────────────────────────────────────────────────
+ * Every target is resolved to its REAL git worktree (symlink-canonical) through WorktreeLocator. Two
+ * shapes are told apart, and BOTH are still denied:
+ *   • the coordinator's own checkout — including a directory that only LOOKS like a worktree
+ *     (`.claude/worktrees/x` with no registration grants nothing);
+ *   • a distinct REGISTERED worktree nested under the coordinator root. It is genuinely isolated, but
+ *     this patch is being judged by the COORDINATOR's hook: the code rules resolve their root from the
+ *     session cwd, so the worktree's file is matched as `.claude/worktrees/<name>/...` against owner
+ *     globs and branch state is read for the coordinator's branch (#1451). Allowing it would wave a file
+ *     through a pipeline evaluating the wrong checkout, so the guard names the worktree and prescribes a
+ *     session rooted IN it, where every rule sees the right root.
+ * A target OUTSIDE the coordinator root (a sibling worktree, anywhere else) is not this guard's business.
  *
  * Reviewers WRITE too, and that is not a side detail: one verdict per checklist is a reviewer's whole
- * output. An earlier comment here said "reviewers are unaffected: they only read", and it was false —
- * this guard blocked a Codex reviewer's `review-<id>.json`, the coordinator then took this guard's own
- * "hand the edit back to the coordinator" option and wrote all five verdicts itself, and the gate
- * accepted them (issue #863). So a verdict is never a patch: every reviewer SUBMITS it through
+ * output. This guard once blocked a Codex reviewer's `review-<id>.json`, the coordinator then took this
+ * guard's own "hand the edit back to the coordinator" option and wrote all five verdicts itself, and the
+ * gate accepted them (issue #863). So a verdict is never a patch: every reviewer SUBMITS it through
  * `pnpm wp-write-review`, a Bash call this guard does not see, and a blocked write under
  * `.webpieces/pr-review/` names that bin — and NEVER offers the coordinator hand-back, because a
  * coordinator writing a reviewer's verdict is precisely the forgery the gate refuses.
@@ -36,6 +60,8 @@ export const CODEX_SUBAGENT_RULE = 'codex-subagent-no-write-in-shared-tree';
  * rule in the follow-up PR that lands after the publish.
  */
 export class CodexSubagentSharedTreeGuard {
+    constructor(private readonly locator: WorktreeLocator) {}
+
     /**
      * Returns a block when a Codex SUBAGENT's patch targets a file inside `root`, else null.
      * Claude Code events return null unconditionally — the harness has real isolation.
@@ -43,27 +69,96 @@ export class CodexSubagentSharedTreeGuard {
     check(event: AgentHookEvent, root: string): BlockedResult | null {
         if (event.aiType !== 'codex') return null;
         if (event.agentId === '') return null;
-        const inside = event.files.filter((f: FileOperation): boolean => this.isInside(f.input.filePath, root));
+        const coordinator = this.locator.coordinatorRoot(root);
+        const inside = event.files
+            .map((f: FileOperation): string => this.locator.canonical(f.input.filePath))
+            .filter((file: string): boolean => this.isInside(file, coordinator));
         if (inside.length === 0) return null;
-        const targets = inside.map((f: FileOperation): string => path.relative(root, f.input.filePath)).join(', ');
-        if (inside.some((f: FileOperation): boolean => this.isReviewState(f.input.filePath, root))) {
+        const targets = inside.map((file: string): string => path.relative(coordinator, file)).join(', ');
+        if (inside.some((file: string): boolean => this.isReviewState(file, coordinator))) {
             return new BlockedResult(renderRuleFailForAi(this.verdictWriteError(targets)));
         }
-        const worktree = path.join(path.dirname(root), 'wt-<task-name>');
-        const error = new RuleFailError(
+        const located = inside.map((file: string): TargetCheckout => this.locator.locate(file, root));
+        const shared = located.filter((t: TargetCheckout): boolean => !t.registeredWorktree);
+        const error = shared.length > 0
+            ? this.sharedCheckoutError(targets, coordinator, shared, this.locator.primaryRoot(root))
+            : this.registeredWorktreeError(targets, coordinator, located);
+        return new BlockedResult(renderRuleFailForAi(error));
+    }
+
+    /** The target IS the coordinator's checkout (or a lookalike directory git never registered). */
+    private sharedCheckoutError(targets: string, coordinator: string, shared: TargetCheckout[], primary: string): RuleFailError {
+        const roots = this.distinctRoots(shared, '(none — not a git checkout)');
+        const worktree = path.join(primary, '.claude', 'worktrees', '<name>');
+        return new RuleFailError(
             CODEX_SUBAGENT_RULE,
-            `A Codex subagent is writing into the tree it shares with its coordinator: ${targets}\n\n` +
-            `Codex cannot spawn a subagent into its own checkout — spawn_agent takes no cwd or worktree, ` +
-            `and cwd resets to the repo root before every command — so this edit lands in the same files ` +
-            `the coordinator and every sibling subagent are editing.`,
+            `A Codex subagent is patching the checkout its coordinator's session is rooted at: ${targets}\n` +
+            this.diagnosis(coordinator, roots, 'yes — not a registered worktree of its own') +
+            `\nEvery sibling subagent edits these same files. spawn_agent and apply_patch have no cwd selector ` +
+            `(exec_command takes \`workdir\`), so isolation needs a session rooted in its own worktree.\n` +
+            NO_SHELL_WRITES,
             undefined,
             undefined,
             [
-                new Option(`Give this agent its own checkout and address every file by ABSOLUTE path inside it: git worktree add ${worktree} -b <branch>`, true),
-                new Option('Hand the edit back to the coordinator and have this agent report what to change instead of changing it'),
+                new Option(
+                    `Reuse this task's worktree if \`git worktree list\` already shows one; otherwise create it: ` +
+                    `git worktree add ${worktree} -b <branch>. Then ${this.launch(worktree)}`,
+                    true,
+                ),
+                this.handBackOption(),
             ],
         );
-        return new BlockedResult(renderRuleFailForAi(error));
+    }
+
+    /** Every target is inside a distinct REGISTERED worktree nested under the coordinator root. */
+    private registeredWorktreeError(targets: string, coordinator: string, located: TargetCheckout[]): RuleFailError {
+        const roots = this.distinctRoots(located, '');
+        const worktree = roots[0];
+        return new RuleFailError(
+            CODEX_SUBAGENT_RULE,
+            `A Codex subagent is patching a registered worktree through its coordinator's session: ${targets}\n` +
+            this.diagnosis(coordinator, roots, 'no — a registered linked worktree') +
+            `\nThis hook is rooted at the coordinator, so the worktree's branch state and code rules would be ` +
+            `judged against the wrong checkout. spawn_agent and apply_patch have no cwd selector ` +
+            `(exec_command takes \`workdir\`).\n` +
+            NO_SHELL_WRITES,
+            undefined,
+            undefined,
+            [
+                new Option(
+                    `Your worktree ${worktree} exists, but this patch is evaluated in the coordinator's session. ` +
+                    `Start a worker session rooted in it: ${this.launch(worktree)}`,
+                    true,
+                ),
+                this.handBackOption(),
+            ],
+        );
+    }
+
+    private diagnosis(coordinator: string, roots: string[], sameCheckout: string): string {
+        return `  coordinator root:     ${coordinator}\n` +
+            `  target worktree root: ${roots.join(', ')}\n` +
+            `  same checkout:        ${sameCheckout}`;
+    }
+
+    private launch(worktree: string): string {
+        return `codex exec --cd ${worktree} --approve-for-me '<task>' (no --sandbox flag: --approve-for-me ` +
+            `already selects workspace-write); verify \`pwd\` and \`git rev-parse --show-toplevel\` print ` +
+            `${worktree} before editing.`;
+    }
+
+    private handBackOption(): Option {
+        return new Option(
+            `Hand the edit back to the coordinator: have this agent report what to change instead of changing ` +
+            `it. Known failure mode of this route for a file in a worktree: owner-scoped rules judge it relative ` +
+            `to the coordinator root (${OWNER_NORMALIZATION_ISSUE}) — if that refusal appears, it is #1451; do ` +
+            `not add broad allowedPaths exceptions to get past it.`,
+        );
+    }
+
+    private distinctRoots(targets: TargetCheckout[], missing: string): string[] {
+        const roots = targets.map((t: TargetCheckout): string => t.worktreeRoot ?? missing);
+        return [...new Set(roots)];
     }
 
     /**
@@ -87,13 +182,13 @@ export class CodexSubagentSharedTreeGuard {
         );
     }
 
-    private isReviewState(filePath: string, root: string): boolean {
+    private isReviewState(file: string, root: string): boolean {
         const reviewDir = path.join(root, WEBPIECES_TMP_DIR, PR_REVIEW_DIR) + path.sep;
-        return path.resolve(filePath).startsWith(reviewDir);
+        return file.startsWith(reviewDir);
     }
 
-    private isInside(filePath: string, root: string): boolean {
+    private isInside(file: string, root: string): boolean {
         const rootWithSep = root.endsWith(path.sep) ? root : root + path.sep;
-        return path.resolve(filePath).startsWith(rootWithSep);
+        return file.startsWith(rootWithSep);
     }
 }

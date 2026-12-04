@@ -18,6 +18,7 @@ import { AgentPayload, AgentPayloadParser } from '@webpieces/hook-runtime';
 import { AgentAdapters } from '@webpieces/hook-runtime';
 import { detectAiType } from '@webpieces/hook-runtime';
 import { CodexSubagentSharedTreeGuard, CODEX_SUBAGENT_RULE } from './codex-subagent-guard';
+import { WorktreeLocator } from './worktree-locator';
 import { ReviewIdentityStamper } from './review-identity-stamper';
 import { governingShimRoot, isAllowed, installedShimRulesVersion } from '../bin/shim';
 import { managedSurfaceDrift } from '../bin/hook-registration';
@@ -37,7 +38,7 @@ import { L0_FAULT_SHIM_STALE, L0_FAULT_NONE } from '@webpieces/rules-config';
 export type { HookMode };
 
 const ADAPTERS = new AgentAdapters();
-const SUBAGENT_GUARD = new CodexSubagentSharedTreeGuard();
+const SUBAGENT_GUARD = new CodexSubagentSharedTreeGuard(new WorktreeLocator(gitCheckout));
 const REVIEW_IDENTITY_STAMPER = new ReviewIdentityStamper();
 
 // The rule name for a block's audit line: the FIRST rule the report cites, or `fallback` when the
