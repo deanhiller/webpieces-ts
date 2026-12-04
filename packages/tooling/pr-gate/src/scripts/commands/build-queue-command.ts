@@ -97,7 +97,8 @@ export class BuildQueueCommand {
                     `${JSON.stringify(`${id} ${levelText}`.trim())}. Nothing was changed.`,
                 undefined, undefined, [new Option('e.g. `pnpm wp-build-queue --priority 3f2a9c1e HIGH`', true)]);
         }
-        await this.escalation.confirm(level, `pnpm wp-build-queue --priority ${id} ${level}`);
+        await this.escalation.confirm(level, `pnpm wp-build-queue --priority ${id} ${level}`,
+            `pnpm wp-build-queue --priority ${id} ${QueuePriority.HIGH}`);
         const reply = await this.daemon.prioritize(id, level);
         const list = new Option('Run `pnpm wp-build-queue` with no arguments to see the waiting line and every id.');
         if (reply === null) {

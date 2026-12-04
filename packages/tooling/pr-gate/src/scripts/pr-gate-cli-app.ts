@@ -331,7 +331,7 @@ export class PrGateCliApp {
      */
     private async priorityOf(args: CliArgSet, command: string): Promise<QueuePriority> {
         const level = this.escalation.parse(args.has(PRIORITY) ? args.value(PRIORITY) : '', command);
-        await this.escalation.confirm(level, `${command} ${PRIORITY} ${level}`);
+        await this.escalation.confirm(level, `${command} ${PRIORITY} ${level}`, `${command} ${PRIORITY} ${QueuePriority.HIGH}`);
         return level;
     }
 
@@ -369,7 +369,8 @@ export class PrGateCliApp {
                     PRIORITY,
                     'Re-level ONE waiting build or deploy: `--priority <id> <LEVEL>`, the id (or a unique prefix) then ' +
                         'NORMAL | HIGH | EMERGENCY. HIGH goes to the front of the line; EMERGENCY is admitted on the next ' +
-                        'decision past the memory marks and the slots. HIGH and EMERGENCY are a HUMAN\'s escalation.',
+                        'decision past the memory marks and the slots. HIGH is open to anyone, agents included; ' +
+                        'EMERGENCY asks "are you a human?" on the terminal first.',
                     true,
                 ),
             ],

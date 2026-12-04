@@ -46,9 +46,10 @@ export class PriorityEscalation {
 
     /**
      * Returns for NORMAL and HIGH. For EMERGENCY, asks the terminal and returns only on the exact answer `human`;
-     * otherwise throws, before anything runs. `command` is the full command typed, `--priority EMERGENCY` included.
+     * otherwise throws, before anything runs. `command` is the full command typed, `--priority EMERGENCY` included;
+     * `highCommand` is that same command at HIGH, which the refusal offers as the no-prompt alternative.
      */
-    async confirm(level: QueuePriority, command: string): Promise<void> {
+    async confirm(level: QueuePriority, command: string, highCommand: string): Promise<void> {
         if (level !== QueuePriority.EMERGENCY) return;
         const answer = await this.machine.askTerminal(EMERGENCY_HUMAN_PROMPT);
         if (answer !== null && answer.trim() === ATTESTED_HUMAN) return;
@@ -56,7 +57,6 @@ export class PriorityEscalation {
             ? 'stdin is not a terminal (a piped or agent-run command), so nobody could answer the "are you a human?" ' +
                 'prompt'
             : `the answer to the "are you a human?" prompt was ${JSON.stringify(answer.trim())}, not \`human\``;
-        const highCommand = command.replace(`--priority ${QueuePriority.EMERGENCY}`, `--priority ${QueuePriority.HIGH}`);
         throw new RuleFailError(BUILD_PRIORITY_HUMAN_ONLY,
             `\`--priority ${QueuePriority.EMERGENCY}\` needs a human at a terminal, and ${why}. It was REFUSED, and ` +
                 'nothing ran or changed. EMERGENCY bypasses every memory guard and may stop other builds.',

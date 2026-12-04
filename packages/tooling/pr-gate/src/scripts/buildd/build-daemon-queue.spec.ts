@@ -640,7 +640,8 @@ describe('--priority NORMAL|HIGH|EMERGENCY for builds and deploys: HIGH for anyo
     it('the refusal, as an agent reads it, never tells it to end its turn (#1516)', async () => {
         asAgent();
         const escalation = feature.container.get(PriorityEscalation);
-        const refusal = await escalation.confirm(QueuePriority.EMERGENCY, 'pnpm wp-build gh 1516 --priority EMERGENCY')
+        const refusal = await escalation.confirm(QueuePriority.EMERGENCY, 'pnpm wp-build gh 1516 --priority EMERGENCY',
+            'pnpm wp-build gh 1516 --priority HIGH')
             .then((): null => null, (err: Error): Error => err);
         expect(refusal).toBeInstanceOf(RuleFailError);
         const text = renderRuleFailForAi(refusal as RuleFailError);
@@ -665,7 +666,12 @@ describe('--priority NORMAL|HIGH|EMERGENCY for builds and deploys: HIGH for anyo
         const b = new HeldBuild('b');
         await settle();
         const id = await idOf('b');
-        await expect(queueText(id, 'EMERGENCY')).rejects.toThrow(/stdin is not a terminal/);
+        const refusal = await queueText(id, 'EMERGENCY').then((): null => null, (err: Error): Error => err);
+        expect(refusal).toBeInstanceOf(RuleFailError);
+        const cure = renderRuleFailForAi(refusal as RuleFailError);
+        expect(cure).toContain('stdin is not a terminal');
+        expect(cure).toContain(`Ask the human to run \`pnpm wp-build-queue --priority ${id} EMERGENCY\``);
+        expect(cure).toContain(`Or run \`pnpm wp-build-queue --priority ${id} HIGH\` instead`);
         expect(b.runs()).toBe(0);
         expect((await section('Waiting'))[0]).not.toMatch(/\[EMERGENCY\]/);
         expect(feature.daemon.alerts).toEqual([]);
