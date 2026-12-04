@@ -42,8 +42,8 @@ export const HOME_KEY_MAX_CONCURRENT_BUILDS = 'maxConcurrentBuilds';
  * this machine's RAM (56 GB on a 64 GB box), so one default fits every box size.
  *
  * The three marks must be in order — resume < refuse < kill < this machine's RAM. A file whose marks are out
- * of order is REJECTED, naming all three values. They replaced `buildMemoryHighMarkGb` / `buildMemoryLowMarkGb`
- * (#1495) outright, with no alias: an old key is simply an unknown key now.
+ * of order is REJECTED, naming all three values. They replaced the two-mark band of #1495 outright, with no
+ * alias: the old keys are `RETIRED_HOME_CONFIG_KEYS` entries, ignored with a notice naming the new key.
  */
 export const HOME_KEY_BUILD_MEMORY_REFUSE_MARK_GB = 'buildMemoryRefuseMarkGb';
 /**

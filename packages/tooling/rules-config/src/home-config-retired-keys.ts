@@ -44,6 +44,22 @@ export const RETIRED_HOME_CONFIG_KEYS: readonly RetiredHomeConfigKey[] = [
         'Delete the key. Capturing the build gate\'s output to a log file is no longer optional — every ' +
         'build the PR gate runs writes its full output to a file and prints a "FullLog :" pointer at it.',
     ),
+    // #1511 replaced the build daemon's two-mark band (#1495) with three marks. Both old keys SHIPPED, so a
+    // machine's file may carry them and older releases on the same machine still read them: a notice, never a
+    // rejection, and never an alias — their values are ignored by this release.
+    new RetiredHomeConfigKey(
+        'buildMemoryLowMarkGb', 'buildMemoryResumeMarkGb',
+        'Its value is IGNORED by this release: the build daemon now uses three marks (#1511). Add ' +
+        '"buildMemoryResumeMarkGb" — after builds were made to wait, admission resumes once used memory cools to ' +
+        'it. Delete the old key once no repo on this machine pins a release from before #1511, which still reads it.',
+    ),
+    new RetiredHomeConfigKey(
+        'buildMemoryHighMarkGb', 'buildMemoryRefuseMarkGb',
+        'Its value is IGNORED by this release: the build daemon now uses three marks (#1511). Add ' +
+        '"buildMemoryRefuseMarkGb" (new builds wait from here) and "buildMemoryKillMarkGb" (the newest build is ' +
+        'stopped from here — the old high mark\'s pre-empting role). Delete the old key once no repo on this machine ' +
+        'pins a release from before #1511, which still reads it.',
+    ),
 ];
 
 /**

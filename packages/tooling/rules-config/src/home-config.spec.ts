@@ -401,8 +401,9 @@ describe('a config with retired, ended, current and future keys all at once stil
         expect(warnings).toContain('"experimental.buildQueueMemoryGuard"');
         expect(warnings).toContain('ENDED');
         expect(warnings).toContain('"buildMemoryPercentHigh"');
-        // #1511 replaced the two-mark band: the old key is an unknown key now, never an alias.
-        expect(warnings).toContain('"buildMemoryHighMarkGb" is not a key this @webpieces release understands');
+        // #1511 replaced the two-mark band: the old key is retired with a notice naming its successor, never an alias.
+        expect(warnings).toContain('That key is RETIRED: it moved to "buildMemoryRefuseMarkGb".');
+        expect(warnings).toContain('"buildMemoryKillMarkGb" (the newest build is stopped from here');
         expect(warnings).toContain('"experimental.a-flag-from-2027"');
     });
 
