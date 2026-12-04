@@ -104,9 +104,9 @@ the one spec file you are changing.
 
 **Contention is now MEASURED, not guessed at, and one machine-wide build daemon acts on it** (issue
 #1495). Every `wp-*` build — `wp-build`, both PR-gate stages, the dev and hotfix builds — is admitted by
-`wp-buildd` against the machine's used memory: it admits freely under a low mark, holds between the marks,
-and above the high mark stops the newest build, which then re-runs by itself, first in line. Nothing
-refuses; a waiting build is not a hung one, and it starts by itself in the same command — waiting on that
+`wp-buildd` against the machine's used memory: it admits freely below a refuse mark, makes builds wait once
+used memory reaches it until memory cools to a resume mark, and at a kill mark stops the newest build, which
+then re-runs by itself, first in line. Nothing refuses on memory; a waiting build is not a hung one, and it starts by itself in the same command — waiting on that
 one call is the efficient option. `ci:local` and a hand-typed `nx affected` bypass the daemon; they
 neither wait nor count. **`.webpieces/instruct-ai/webpieces.buildlog.md` has the ledger's location, its
 row format, the grep recipes, the daemon's settings and status file, and the `--force` escape** — read it there, not here, for the reason in the corollary in

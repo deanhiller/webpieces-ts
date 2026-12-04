@@ -127,7 +127,8 @@ export const ENDED_EXPERIMENTS: readonly EndedExperiment[] = [
         'no repo on this machine pins 0.4.1025 or older — those releases still read it to turn their queue on.'),
     new EndedExperiment(
         'experimental.buildQueueMemoryGuard', AFTER_BUILD_QUEUE_RELEASE,
-        'The build daemon decides admission by a used-memory band instead (top-level "buildMemoryHighMarkGb" and ' +
-        '"buildMemoryLowMarkGb", defaulting to 7/8 and 45/64 of RAM). Delete this key once no repo on this machine ' +
+        'The build daemon decides admission by used-memory marks instead (top-level "buildMemoryRefuseMarkGb", ' +
+        '"buildMemoryResumeMarkGb" and "buildMemoryKillMarkGb", defaulting to 56/64, 45/64 and 62/64 of RAM). ' +
+        'Delete this key once no repo on this machine ' +
         'pins 0.4.1025 or older.'),
 ];

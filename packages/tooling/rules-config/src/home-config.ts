@@ -11,9 +11,10 @@ import {
 } from './home-config-retired-keys';
 import {
     ALLOWED_EXPERIMENTAL, ALLOWED_TOP_LEVEL, DEFAULT_MAX_CONCURRENT_BUILDS, DEFAULT_MAX_WAITING_BUILDS,
-    DEFAULT_KIND_PRIORITY, HOME_KEY_KIND_PRIORITY, HOME_CONFIG_DIR, HOME_CONFIG_FILE, HOME_EXPERIMENTAL_SECTION, HOME_KEY_BUILD_MEMORY_HIGH_MARK_GB,
-    HOME_KEY_BUILD_MEMORY_LOW_MARK_GB, HOME_KEY_MAX_CONCURRENT_BUILDS, HOME_KEY_MAX_WAITING_BUILDS, HOME_KEY_PRIORITY_REPOS,
+    DEFAULT_KIND_PRIORITY, HOME_KEY_KIND_PRIORITY, HOME_CONFIG_DIR, HOME_CONFIG_FILE, HOME_EXPERIMENTAL_SECTION, HOME_KEY_BUILD_MEMORY_REFUSE_MARK_GB,
+    HOME_KEY_BUILD_MEMORY_RESUME_MARK_GB, HOME_KEY_BUILD_MEMORY_KILL_MARK_GB, HOME_KEY_MAX_CONCURRENT_BUILDS, HOME_KEY_MAX_WAITING_BUILDS, HOME_KEY_PRIORITY_REPOS,
 } from './home-config-keys';
+import { BuildMemoryMarkOrder } from './build-memory-marks';
 
 export { DOCUMENTATION_KEYS, HOME_KEY_DOC, HOME_KEY_AI_DOC, HomeDocKeys };
 export { RetiredHomeConfigKey, RETIRED_HOME_CONFIG_KEYS, EndedExperiment, ENDED_EXPERIMENTS };
@@ -152,8 +153,9 @@ export { RetiredHomeConfigKey, RETIRED_HOME_CONFIG_KEYS, EndedExperiment, ENDED_
  */
 export {
     HOME_CONFIG_DIR, HOME_CONFIG_FILE, HOME_EXPERIMENTAL_SECTION,
-    HOME_KEY_MAX_CONCURRENT_BUILDS, DEFAULT_MAX_CONCURRENT_BUILDS, HOME_KEY_BUILD_MEMORY_HIGH_MARK_GB,
-    HOME_KEY_BUILD_MEMORY_LOW_MARK_GB, DEFAULT_HIGH_MARK_FRACTION, DEFAULT_LOW_MARK_FRACTION,
+    HOME_KEY_MAX_CONCURRENT_BUILDS, DEFAULT_MAX_CONCURRENT_BUILDS, HOME_KEY_BUILD_MEMORY_REFUSE_MARK_GB,
+    HOME_KEY_BUILD_MEMORY_RESUME_MARK_GB, HOME_KEY_BUILD_MEMORY_KILL_MARK_GB, DEFAULT_REFUSE_MARK_FRACTION,
+    DEFAULT_RESUME_MARK_FRACTION, DEFAULT_KILL_MARK_FRACTION,
     HOME_KEY_PRIORITY_REPOS, ALLOWED_TOP_LEVEL_STRING_LISTS, HOME_KEY_MAX_WAITING_BUILDS, DEFAULT_MAX_WAITING_BUILDS,
     HOME_KEY_KIND_PRIORITY, DEFAULT_KIND_PRIORITY, ALLOWED_TOP_LEVEL, ALLOWED_TOP_LEVEL_NUMBERS, ALLOWED_EXPERIMENTAL,
 } from './home-config-keys';
@@ -182,7 +184,8 @@ export {
 
 /**
  * A GB mark's value for no file and for a file without the key: null, meaning "the build daemon derives it
- * from this machine's RAM" (`DEFAULT_HIGH_MARK_FRACTION` / `DEFAULT_LOW_MARK_FRACTION`). The loader never
+ * from this machine's RAM" (`DEFAULT_REFUSE_MARK_FRACTION`, `DEFAULT_RESUME_MARK_FRACTION`,
+ * `DEFAULT_KILL_MARK_FRACTION`). The loader never
  * reads RAM itself — that is the daemon's memory edge.
  */
 const MARK_FROM_RAM_WHEN_ABSENT = null;
@@ -206,17 +209,22 @@ export class HomeConfig {
     maxConcurrentBuilds: number;
 
     /**
-     * TOP-LEVEL `buildMemoryHighMarkGb` (#1495), or null: the build daemon then uses 7/8 of total RAM. Above
-     * it the daemon pre-empts the most recently started build. Full contract on
-     * {@link HOME_KEY_BUILD_MEMORY_HIGH_MARK_GB}.
+     * TOP-LEVEL `buildMemoryRefuseMarkGb` (#1511), or null: the build daemon then uses 56/64 of total RAM. At it
+     * the daemon stops admitting; builds wait. Full contract on {@link HOME_KEY_BUILD_MEMORY_REFUSE_MARK_GB}.
      */
-    buildMemoryHighMarkGb: number | null;
+    buildMemoryRefuseMarkGb: number | null;
 
     /**
-     * TOP-LEVEL `buildMemoryLowMarkGb` (#1495), or null: the build daemon then uses 45/64 of total RAM. Below
-     * it waiting builds are admitted. Full contract on {@link HOME_KEY_BUILD_MEMORY_LOW_MARK_GB}.
+     * TOP-LEVEL `buildMemoryResumeMarkGb` (#1511), or null: 45/64 of total RAM. After a refusal, admission opens
+     * again once used memory cools to it. Full contract on {@link HOME_KEY_BUILD_MEMORY_RESUME_MARK_GB}.
      */
-    buildMemoryLowMarkGb: number | null;
+    buildMemoryResumeMarkGb: number | null;
+
+    /**
+     * TOP-LEVEL `buildMemoryKillMarkGb` (#1511), or null: 62/64 of total RAM. At it the daemon pre-empts the
+     * newest build and raises the desktop alert. Full contract on {@link HOME_KEY_BUILD_MEMORY_KILL_MARK_GB}.
+     */
+    buildMemoryKillMarkGb: number | null;
 
     /**
      * TOP-LEVEL `priorityRepos` (#1495): repo basenames or absolute paths whose builds wait ahead of everyone
@@ -237,20 +245,21 @@ export class HomeConfig {
      */
     kindPriority: readonly string[];
 
-    // ALL SIX required, no defaults: a defaulted parameter is an old spelling that still typechecks with a
+    // ALL SEVEN required, no defaults: a defaulted parameter is an old spelling that still typechecks with a
     // changed meaning, which is exactly the shim this repo does not ship. The arities this class had before
     // issue #1494 ended three experiments and #1495 replaced the build queue with the build daemon are
     // DELETED rather than overloaded, per `.claude/rules/no-backwards-compat.md`: the compile errors ARE the
     // migration. The absent-file state is constructed in exactly one place — load()'s absent-file branch.
     constructor(
-        maxConcurrentBuilds: number, buildMemoryHighMarkGb: number | null, buildMemoryLowMarkGb: number | null,
-        priorityRepos: readonly string[], maxWaitingBuilds: number, kindPriority: readonly string[],
+        maxConcurrentBuilds: number, buildMemoryRefuseMarkGb: number | null, buildMemoryResumeMarkGb: number | null,
+        buildMemoryKillMarkGb: number | null, priorityRepos: readonly string[], maxWaitingBuilds: number, kindPriority: readonly string[],
     ) {
         this.maxWaitingBuilds = maxWaitingBuilds;
         this.kindPriority = kindPriority;
         this.maxConcurrentBuilds = maxConcurrentBuilds;
-        this.buildMemoryHighMarkGb = buildMemoryHighMarkGb;
-        this.buildMemoryLowMarkGb = buildMemoryLowMarkGb;
+        this.buildMemoryRefuseMarkGb = buildMemoryRefuseMarkGb;
+        this.buildMemoryResumeMarkGb = buildMemoryResumeMarkGb;
+        this.buildMemoryKillMarkGb = buildMemoryKillMarkGb;
         this.priorityRepos = priorityRepos;
     }
 }
@@ -291,7 +300,8 @@ export class HomeConfigService {
         // on why a defaulted parameter is a shim.
         if (raw === null) {
             return new HomeConfig(
-                DEFAULT_MAX_CONCURRENT_BUILDS, MARK_FROM_RAM_WHEN_ABSENT, MARK_FROM_RAM_WHEN_ABSENT, NO_PRIORITY_REPOS,
+                DEFAULT_MAX_CONCURRENT_BUILDS, MARK_FROM_RAM_WHEN_ABSENT, MARK_FROM_RAM_WHEN_ABSENT, MARK_FROM_RAM_WHEN_ABSENT,
+                NO_PRIORITY_REPOS,
                 DEFAULT_MAX_WAITING_BUILDS, DEFAULT_KIND_PRIORITY);
         }
         return this.validate(this.parse(raw, this.configPath(homeDir)), this.configPath(homeDir));
@@ -380,10 +390,18 @@ export class HomeConfigService {
         this.docKeys.assertAreStrings(experimental, `${HOME_EXPERIMENTAL_SECTION}.`,
             (m: string): string => this.error(file, m));
         this.warnUnknownKeys(Object.keys(experimental), ALLOWED_EXPERIMENTAL, `${HOME_EXPERIMENTAL_SECTION}.`);
+        const refuse = this.positiveNumberOrAbsent(raw, HOME_KEY_BUILD_MEMORY_REFUSE_MARK_GB, file) ?? MARK_FROM_RAM_WHEN_ABSENT;
+        const resume = this.positiveNumberOrAbsent(raw, HOME_KEY_BUILD_MEMORY_RESUME_MARK_GB, file) ?? MARK_FROM_RAM_WHEN_ABSENT;
+        const kill = this.positiveNumberOrAbsent(raw, HOME_KEY_BUILD_MEMORY_KILL_MARK_GB, file) ?? MARK_FROM_RAM_WHEN_ABSENT;
+        // (#1511) Only the marks the file NAMES are compared here; the daemon checks the resolved ones against RAM.
+        const outOfOrder = new BuildMemoryMarkOrder().problem(resume, refuse, kill, null);
+        if (outOfOrder !== '') {
+            throw new InformAiError(this.error(file, `${outOfOrder}. Fix the values, or delete a mark to derive it ` +
+                'from this machine\'s RAM (refuse 56/64, resume 45/64, kill 62/64).'));
+        }
         return new HomeConfig(
             this.readOptionalPositiveInteger(raw, HOME_KEY_MAX_CONCURRENT_BUILDS, file, DEFAULT_MAX_CONCURRENT_BUILDS),
-            this.positiveNumberOrAbsent(raw, HOME_KEY_BUILD_MEMORY_HIGH_MARK_GB, file) ?? MARK_FROM_RAM_WHEN_ABSENT,
-            this.positiveNumberOrAbsent(raw, HOME_KEY_BUILD_MEMORY_LOW_MARK_GB, file) ?? MARK_FROM_RAM_WHEN_ABSENT,
+            refuse, resume, kill,
             this.stringListOrAbsent(raw, HOME_KEY_PRIORITY_REPOS, file,
                 'repo names or absolute paths', '["monorepo-nx1"]', 'have no priority lane') ?? NO_PRIORITY_REPOS,
             this.readOptionalPositiveInteger(raw, HOME_KEY_MAX_WAITING_BUILDS, file, DEFAULT_MAX_WAITING_BUILDS),
@@ -445,7 +463,7 @@ export class HomeConfigService {
     }
 
     /**
-     * A build-daemon GB mark (#1495): its value when present and a positive number (a fraction is fine —
+     * A build-daemon GB mark (#1511): its value when present and a positive number (a fraction is fine —
      * 44.5 GB is a real mark), null when ABSENT, and a REJECTION naming the value for anything else.
      */
     // webpieces-disable no-any-unknown -- see parse()

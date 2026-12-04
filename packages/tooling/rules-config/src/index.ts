@@ -137,20 +137,23 @@ export {
     HOME_CONFIG_FILE,
     HOME_EXPERIMENTAL_SECTION,
     HOME_KEY_MAX_CONCURRENT_BUILDS,
-    HOME_KEY_BUILD_MEMORY_HIGH_MARK_GB,
-    HOME_KEY_BUILD_MEMORY_LOW_MARK_GB,
+    HOME_KEY_BUILD_MEMORY_REFUSE_MARK_GB,
+    HOME_KEY_BUILD_MEMORY_RESUME_MARK_GB,
+    HOME_KEY_BUILD_MEMORY_KILL_MARK_GB,
     HOME_KEY_PRIORITY_REPOS,
     HOME_KEY_MAX_WAITING_BUILDS,
     DEFAULT_MAX_WAITING_BUILDS,
     HOME_KEY_KIND_PRIORITY,
     DEFAULT_KIND_PRIORITY,
-    DEFAULT_HIGH_MARK_FRACTION,
-    DEFAULT_LOW_MARK_FRACTION,
+    DEFAULT_REFUSE_MARK_FRACTION,
+    DEFAULT_RESUME_MARK_FRACTION,
+    DEFAULT_KILL_MARK_FRACTION,
     DEFAULT_MAX_CONCURRENT_BUILDS,
     HOME_KEY_DOC,
     HOME_KEY_AI_DOC,
     DOCUMENTATION_KEYS,
 } from './home-config';
+export { BuildMemoryMarkOrder } from './build-memory-marks';
 // The MACHINE-WIDE build ledger, `~/.webpieces/builds.log`. THE one carve-out from
 // `no-machine-global-state.spec.ts`'s rule that webpieces writes only under `{repo}/.webpieces` — the
 // argument is in `decisions/0006-the-build-ledger-is-machine-global.md`, and the short form is that "how

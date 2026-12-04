@@ -27,7 +27,7 @@ export const HOME_EXPERIMENTAL_SECTION = 'experimental';
 /**
  * TOP-LEVEL, NOT experimental (#1495): how many builds the build daemon (`wp-buildd`) admits at once on this
  * machine. A positive whole number; absent → `DEFAULT_MAX_CONCURRENT_BUILDS` (20). It is an EMERGENCY HANDLE
- * to force the pool small — the daemon's real admission control is the used-memory band below.
+ * to force the pool small — the daemon's real admission control is the used-memory marks below.
  *
  * It used to be `experimental.maxConcurrentBuilds`, whose PRESENCE turned the file-lock build queue on. That
  * experiment was ENDED by its owner on #1495 (the daemon is on for everyone); the old spelling is now an
@@ -36,25 +36,36 @@ export const HOME_EXPERIMENTAL_SECTION = 'experimental';
  */
 export const HOME_KEY_MAX_CONCURRENT_BUILDS = 'maxConcurrentBuilds';
 /**
- * TOP-LEVEL (#1495): the build daemon's HIGH mark, in GB of USED memory (total minus what the OS can reclaim
- * without swapping — never swap). Above it the daemon pre-empts the most recently started build. A positive
- * number; absent → 7/8 of this machine's RAM (56 GB on a 64 GB box), so one default fits every box size.
+ * TOP-LEVEL (#1511): the build daemon's REFUSE mark, in GB of USED memory (total minus what the OS can reclaim
+ * without swapping — never swap). When used memory reaches it the daemon stops admitting new builds: they WAIT
+ * (a wait, not the `maxWaitingBuilds` refusal that turns a build away). A positive number; absent → 56/64 of
+ * this machine's RAM (56 GB on a 64 GB box), so one default fits every box size.
+ *
+ * The three marks must be in order — resume < refuse < kill < this machine's RAM. A file whose marks are out
+ * of order is REJECTED, naming all three values. They replaced `buildMemoryHighMarkGb` / `buildMemoryLowMarkGb`
+ * (#1495) outright, with no alias: an old key is simply an unknown key now.
  */
-export const HOME_KEY_BUILD_MEMORY_HIGH_MARK_GB = 'buildMemoryHighMarkGb';
+export const HOME_KEY_BUILD_MEMORY_REFUSE_MARK_GB = 'buildMemoryRefuseMarkGb';
 /**
- * TOP-LEVEL (#1495): the build daemon's LOW mark, in GB of used memory. Below it waiting builds are admitted
- * (up to `maxConcurrentBuilds`); between the marks nothing is admitted and nothing is killed. A positive
- * number; absent → 45/64 of this machine's RAM (45 GB on a 64 GB box). A low mark at or above the high mark
- * is not rejected — the daemon reads it as an empty hold band.
+ * TOP-LEVEL (#1511): the build daemon's RESUME mark, in GB of used memory. After the refuse mark was reached,
+ * admission opens again only once used memory has cooled down to this mark — hysteresis, so admission does not
+ * flap around one line. From cold (no refusal yet) admission is open anywhere below the refuse mark. A positive
+ * number; absent → 45/64 of this machine's RAM (45 GB on a 64 GB box).
  */
-export const HOME_KEY_BUILD_MEMORY_LOW_MARK_GB = 'buildMemoryLowMarkGb';
+export const HOME_KEY_BUILD_MEMORY_RESUME_MARK_GB = 'buildMemoryResumeMarkGb';
+/**
+ * TOP-LEVEL (#1511): the build daemon's KILL mark, in GB of used memory. When used memory reaches it the daemon
+ * stops (pre-empts) the most recently started build to keep the machine out of swap, and raises the desktop
+ * alert. A positive number; absent → 62/64 of this machine's RAM (62 GB on a 64 GB box).
+ */
+export const HOME_KEY_BUILD_MEMORY_KILL_MARK_GB = 'buildMemoryKillMarkGb';
 /**
  * TOP-LEVEL (#1495, "Priority lanes"): the repos whose builds wait AHEAD of everyone else's. A JSON array of
  * strings, each a repo's directory basename (`monorepo-nx1`) or an absolute path, matched against the build's
  * MAIN repo root — so every linked worktree of a priority repo is priority too. Absent → no priority lane.
  *
  * Priority only REORDERS the waiting line: hotfix first, then priority repos, then everyone else, FIFO within
- * each. It never pre-empts a running build and never bypasses the memory band, and a pre-empted build still
+ * each. It never pre-empts a running build and never bypasses the memory marks, and a pre-empted build still
  * goes back to the very front.
  */
 export const HOME_KEY_PRIORITY_REPOS = 'priorityRepos';
@@ -82,7 +93,7 @@ export const HOME_KEY_MAX_WAITING_BUILDS = 'maxWaitingBuilds';
  * Precedence in the waiting line, highest first: a priority set by hand (`pnpm wp-build-queue --first <id>` /
  * `--priority <id>:<n>`), then pre-empted builds, then hotfixes, then THIS kind order, then `priorityRepos`
  * within each kind, then first-come first-served. Like every priority it only ORDERS the line: it never
- * pre-empts or stops anything running and never bypasses the memory band.
+ * pre-empts or stops anything running and never bypasses the memory marks.
  */
 export const HOME_KEY_KIND_PRIORITY = 'kindPriority';
 
@@ -99,10 +110,12 @@ export const DEFAULT_MAX_CONCURRENT_BUILDS = 20;
 export const DEFAULT_MAX_WAITING_BUILDS = 1;
 /** `kindPriority` when absent (#1504): deploy and terraform work waits ahead of builds. */
 export const DEFAULT_KIND_PRIORITY: readonly string[] = ['deploy', 'terraform', 'build'];
-/** The build daemon's default high mark as a fraction of total RAM (#1495): 56 GB of a 64 GB box. */
-export const DEFAULT_HIGH_MARK_FRACTION = 56 / 64;
-/** The build daemon's default low mark as a fraction of total RAM (#1495): 45 GB of a 64 GB box. */
-export const DEFAULT_LOW_MARK_FRACTION = 45 / 64;
+/** The build daemon's default refuse mark as a fraction of total RAM (#1511): 56 GB of a 64 GB box. */
+export const DEFAULT_REFUSE_MARK_FRACTION = 56 / 64;
+/** The build daemon's default resume mark as a fraction of total RAM (#1511): 45 GB of a 64 GB box. */
+export const DEFAULT_RESUME_MARK_FRACTION = 45 / 64;
+/** The build daemon's default kill mark as a fraction of total RAM (#1511): 62 GB of a 64 GB box. */
+export const DEFAULT_KILL_MARK_FRACTION = 62 / 64;
 
 /**
  * The complete UNDERSTOOD shape. A key not on these lists is ignored with a warning rather than
@@ -127,8 +140,8 @@ export const DEFAULT_LOW_MARK_FRACTION = 45 / 64;
  * type: the spec walks it to build a sample document with a valid value for every key.
  */
 export const ALLOWED_TOP_LEVEL_NUMBERS: readonly string[] = [
-    HOME_KEY_MAX_CONCURRENT_BUILDS, HOME_KEY_BUILD_MEMORY_HIGH_MARK_GB, HOME_KEY_BUILD_MEMORY_LOW_MARK_GB,
-    HOME_KEY_MAX_WAITING_BUILDS,
+    HOME_KEY_MAX_CONCURRENT_BUILDS, HOME_KEY_BUILD_MEMORY_REFUSE_MARK_GB, HOME_KEY_BUILD_MEMORY_RESUME_MARK_GB,
+    HOME_KEY_BUILD_MEMORY_KILL_MARK_GB, HOME_KEY_MAX_WAITING_BUILDS,
 ];
 /** The STRING-ARRAY top-level settings (#1495), walked by the spec with a sample `["some-repo"]`. */
 export const ALLOWED_TOP_LEVEL_STRING_LISTS: readonly string[] = [HOME_KEY_PRIORITY_REPOS, HOME_KEY_KIND_PRIORITY];

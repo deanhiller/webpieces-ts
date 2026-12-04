@@ -202,7 +202,7 @@ describe('the contract: one feature test per message', () => {
         expect(done[0]).toContain('peakMb=3200');
     });
 
-    it('preempt — the newest build above the high mark is stopped, requeued FIRST, and re-run', async () => {
+    it('preempt — the newest build at the kill mark is stopped, requeued FIRST, and re-run', async () => {
         memory(8);
         feature.machine.setPid(9200);
         feature.memory.setProcesses([new ProcessRowDto(9200, 1, 6 * GB, 60, 'node nx')]);
@@ -214,7 +214,7 @@ describe('the contract: one feature test per message', () => {
         await settle();
         expect([a.runs(), b.runs()]).toEqual([1, 1]);
 
-        memory(60);
+        memory(63);
         await tick();
         expect(output.stdout).toContain('this build was PRE-EMPTED');
         expect(ledger('DONE-FAIL').filter((r: string): boolean => r.includes('reason=preempted'))).toHaveLength(1);
@@ -235,7 +235,7 @@ describe('the contract: one feature test per message', () => {
         const a = build('a');
         await settle();
         // The daemon reads memory once per tick (ONE sampler) — this tick is what sees the climb.
-        memory(60);
+        memory(63);
         await tick();
         const b = build('b');
         await settle();
@@ -244,7 +244,7 @@ describe('the contract: one feature test per message', () => {
         expect(b.runs()).toBe(0);
         expect(feature.daemon.alerts).toHaveLength(1);
         expect(feature.daemon.alerts[0].message).toContain('the only build running is never pre-empted');
-        expect(feature.daemon.alerts[0].message).toContain('1 build(s) waiting');
+        expect(feature.daemon.alerts[0].message).toContain('You hit 56 GB of memory, so new builds are waiting.');
         memory(8);
         await tick();
         expect(b.runs()).toBe(1);
@@ -260,7 +260,7 @@ describe('the contract: one feature test per message', () => {
         const b = build('b');
         await settle();
         const text = await queueText();
-        expect(text).toContain('Band: LOW');
+        expect(text).toContain('Band: OPEN');
         expect(text).toContain('used 20.0 GB of 64.0 GB');
         expect(text).toMatch(/## Running\n- .*branch=dean\/a/);
         expect(text).toMatch(/## Waiting\n1\. .*branch=dean\/b/);
@@ -346,18 +346,18 @@ describe('the waiting line: hotfix → priorityRepos → everyone else', () => {
         await wt.end();
     });
 
-    it('priority never bypasses the memory band', async () => {
+    it('priority never bypasses the memory marks', async () => {
         homeConfig({ maxConcurrentBuilds: 4, priorityRepos: ['monorepo-nx1'] });
         memory(8);
         const running = build('running');
         await settle();
-        memory(50);
+        memory(57);
         await tick();
         const priority = build('prio', repo('prio', 'monorepo-nx1'));
         await settle();
         await tick();
         expect(priority.runs()).toBe(0);
-        expect(await queueText()).toContain('holding');
+        expect(await queueText()).toContain('not admitting until it cools to 45 GB');
         memory(8);
         await tick();
         expect(priority.runs()).toBe(1);
@@ -445,7 +445,7 @@ describe('one daemon, newest version wins, upgrades never fail a build', () => {
         await tick();
         const rows = ledger('MEM');
         expect(rows).toHaveLength(2);
-        expect(rows[0]).toContain('band=LOW');
+        expect(rows[0]).toContain('band=OPEN');
         expect(rows[0]).toMatch(/builds=[0-9a-f]{8}:2048/);
         await a.end();
     });
@@ -570,7 +570,7 @@ describe('a client gone mid-build: the daemon writes its DONE row (#1506)', () =
         feature.timer.setNow(2_000);
         const b = build('b');
         await settle();
-        memory(60);
+        memory(63);
         await tick();
         memory(30);
         await tick();
@@ -599,5 +599,122 @@ describe('a client gone mid-build: the daemon writes its DONE row (#1506)', () =
         expect(feature.daemon.stops).toEqual(['taken over by wp-buildd 0.4.1031']);
         expect(a.runs()).toBe(1);
         expect(ledger('DONE-FAIL')).toEqual([]);
+    });
+});
+
+describe('three memory marks: refuse, resume (hysteresis) and kill (#1511)', () => {
+    function field(row: string, name: string): string {
+        return row.split('\t').find((part: string): boolean => part.startsWith(`${name}=`))?.slice(name.length + 1) ?? '';
+    }
+
+    it('admits from cold at 50 GB; at 56 GB the next build waits; at 50 GB it still waits; at 44 GB it starts', async () => {
+        homeConfig({ maxConcurrentBuilds: 4 });
+        memory(50);
+        const a = build('a');
+        await settle();
+        expect(a.runs()).toBe(1);
+
+        memory(57);
+        await tick();
+        const b = build('b');
+        await settle();
+        expect(b.runs()).toBe(0);
+        const refusing = await queueText();
+        expect(refusing).toContain('Band: REFUSING — used 57.0 GB ≥ 56 GB refuse mark — not admitting until it cools to 45 GB.');
+        expect(refusing).toContain('Why the next build is not admitted: used 57.0 GB ≥ 56 GB refuse mark — not admitting ' +
+            'until it cools to 45 GB.');
+        expect(refusing).toContain('Marks: at 56 GB new builds wait (refuse); after that, admission resumes once memory ' +
+            'cools to 45 GB (resume); at 62 GB the newest build is stopped to avoid swapping (kill).');
+
+        memory(50);
+        await tick();
+        expect(b.runs()).toBe(0);
+        const cooling = await queueText();
+        expect(cooling).toContain('Band: COOLING — cooling: 50.0 GB, admitting again at 45 GB.');
+        expect(cooling).toContain('Why the next build is not admitted: cooling: 50.0 GB, admitting again at 45 GB.');
+        expect(cooling).not.toContain('HOLD');
+        expect(fs.readFileSync(home('build-queue.status.md'), 'utf8')).toContain('cooling: 50.0 GB, admitting again at 45 GB');
+
+        memory(44);
+        await tick();
+        expect(b.runs()).toBe(1);
+
+        const rows = ledger('MEM');
+        expect(rows.map((r: string): string => field(r, 'band'))).toEqual(['REFUSING', 'COOLING', 'OPEN']);
+        expect([field(rows[0], 'refuseMb'), field(rows[0], 'resumeMb'), field(rows[0], 'killMb')])
+            .toEqual(['57344', '46080', '63488']);
+        expect(rows[0]).not.toContain('highMb=');
+        // Waiting below the kill mark is no reason to interrupt a person.
+        expect(feature.daemon.alerts).toEqual([]);
+        await a.end();
+        await b.end();
+    });
+
+    it('at the kill mark with 2 running: the newest is stopped and requeued first, and ONE alert states the marks', async () => {
+        memory(8);
+        homeConfig({ maxConcurrentBuilds: 4 });
+        feature.machine.setPid(9200);
+        feature.memory.setProcesses([new ProcessRowDto(9200, 1, 6 * GB, 60, 'node nx')]);
+        feature.timer.setNow(1_000);
+        const a = build('a');
+        await settle();
+        feature.timer.setNow(2_000);
+        const b = build('b');
+        await settle();
+
+        memory(62);
+        await tick();
+        expect(output.stdout).toContain('this build was PRE-EMPTED');
+        expect(await queueText()).toMatch(/## Waiting\n1\. .*branch=dean\/b.*pre-empted 1x/);
+        expect(feature.daemon.alerts).toHaveLength(1);
+        const message = feature.daemon.alerts[0].message;
+        expect(message.startsWith('You hit 56 GB of memory, so new builds are waiting. We start admitting again once ' +
+            'memory cools down to 45 GB. If memory reaches 62 GB we will stop builds to avoid swapping.\n\n' +
+            'Memory reached 62.0 GB, past the 62 GB kill mark, so we are stopping builds: stopped the newest build, ' +
+            'repo-b branch=dean/b stage=')).toBe(true);
+        expect(message).toMatch(/It re-runs by itself, first in line\.\n\nMemory: used 62\.0 GB of 64\.0 GB/);
+        expect(message).toContain('Biggest memory users: node nx 6.0 GB.');
+        expect(message).not.toContain('HOLD');
+
+        await tick();
+        await tick();
+        expect(feature.daemon.alerts).toHaveLength(1);
+
+        memory(30);
+        await tick();
+        expect(b.runs()).toBe(2);
+        await b.end();
+        await a.end();
+    });
+
+    it('the marks are configurable', async () => {
+        homeConfig({ maxConcurrentBuilds: 4, buildMemoryRefuseMarkGb: 40, buildMemoryResumeMarkGb: 30.5, buildMemoryKillMarkGb: 50 });
+        memory(20);
+        const a = build('a');
+        await settle();
+        memory(42);
+        await tick();
+        const b = build('b');
+        await settle();
+        expect(b.runs()).toBe(0);
+        expect(await queueText()).toContain('used 42.0 GB ≥ 40 GB refuse mark — not admitting until it cools to 30.5 GB');
+        memory(30);
+        await tick();
+        expect(b.runs()).toBe(1);
+        await a.end();
+        await b.end();
+    });
+
+    it('marks out of order against this machine\'s RAM are ignored for the RAM defaults, and the status says why', async () => {
+        homeConfig({ buildMemoryKillMarkGb: 70 });
+        memory(20);
+        const a = build('a');
+        await settle();
+        const text = await queueText();
+        expect(text).toContain('Marks config ignored: the build memory marks must be in order resume < refuse < kill < ' +
+            'this machine\'s 64 GB of RAM, but "buildMemoryResumeMarkGb" is 45 GB, "buildMemoryRefuseMarkGb" is 56 GB and ' +
+            '"buildMemoryKillMarkGb" is 70 GB.');
+        expect(text).toContain('at 62 GB the newest build is stopped');
+        await a.end();
     });
 });

@@ -22,6 +22,8 @@ export class DaemonSnapshot {
         readonly pid: number,
         readonly sample: MemorySampleDto | null,
         readonly band: string,
+        /** (#1511) The band in plain words, naming the marks — `BuildDaemonPolicy.bandSentence`. */
+        readonly bandSentence: string,
         readonly limits: DaemonLimits,
         readonly running: readonly DaemonEntry[],
         readonly waiting: readonly DaemonEntry[],
@@ -49,8 +51,11 @@ export class BuildDaemonView {
             `Updated ${new Date(s.nowMs).toISOString()}.`,
             '',
             `Memory: ${this.memoryLine(s)}`,
-            `Band: ${s.band} — admit below ${this.policy.gb(s.limits.lowMb)} used, hold up to ` +
-                `${this.policy.gb(s.limits.highMb)}, pre-empt the newest build above it.`,
+            `Band: ${s.band} — ${s.bandSentence}.`,
+            `Marks: at ${this.policy.mark(s.limits.refuseMb)} new builds wait (refuse); after that, admission resumes ` +
+                `once memory cools to ${this.policy.mark(s.limits.resumeMb)} (resume); at ` +
+                `${this.policy.mark(s.limits.killMb)} the newest build is stopped to avoid swapping (kill).`,
+            ...(s.limits.marksProblem === '' ? [] : [`Marks config ignored: ${s.limits.marksProblem}.`]),
             `Builds: ${String(s.running.length)} running on ${String(this.slots(s.running))} of ` +
                 `${String(s.limits.max)} slots, ${String(s.waiting.length)} waiting (a new build is refused once ` +
                 `${String(s.limits.maxWaiting)} build(s) wait; a deploy takes 2 slots and is never pre-empted or refused).`,
@@ -67,9 +72,15 @@ export class BuildDaemonView {
         return `${lines.join('\n')}\n`;
     }
 
-    /** The alert's text: used/total, who waits, and what is holding the memory. */
-    alertText(s: DaemonSnapshot, why: string): string {
-        return `${why}.\n\nMemory: ${this.memoryLine(s)}\n${String(s.waiting.length)} build(s) waiting, ` +
+    /**
+     * The alert's text (#1511), raised only at the kill mark: the three marks in plain words, what the daemon is
+     * doing about it (`action`), used/total, who waits, and what is holding the memory.
+     */
+    alertText(s: DaemonSnapshot, action: string): string {
+        const marks = `You hit ${this.policy.mark(s.limits.refuseMb)} of memory, so new builds are waiting. We start ` +
+            `admitting again once memory cools down to ${this.policy.mark(s.limits.resumeMb)}. If memory reaches ` +
+            `${this.policy.mark(s.limits.killMb)} we will stop builds to avoid swapping.`;
+        return `${marks}\n\n${action}.\n\nMemory: ${this.memoryLine(s)}\n${String(s.waiting.length)} build(s) waiting, ` +
             `${String(s.running.length)} running.\n\nBiggest memory users: ${s.top.join(', ') || '(unknown)'}.`;
     }
 
