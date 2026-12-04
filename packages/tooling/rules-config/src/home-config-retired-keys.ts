@@ -60,6 +60,14 @@ export const RETIRED_HOME_CONFIG_KEYS: readonly RetiredHomeConfigKey[] = [
         'stopped from here — the old high mark\'s pre-empting role). Delete the old key once no repo on this machine ' +
         'pins a release from before #1511, which still reads it.',
     ),
+    // #1508 deleted #1504's backlog refusal of builds outright (Dean: builds are never refused). It SHIPPED, so a
+    // machine's file may carry it and older releases still read it: a notice, never a rejection, never an alias.
+    new RetiredHomeConfigKey(
+        'maxWaitingBuilds', '',
+        'Its value is IGNORED by this release: the build daemon never refuses a build any more (#1508) — builds ' +
+        'only wait for memory and slots. Deploys are the work turned away now, by "deployAdmitMarkGb". Delete the ' +
+        'key once no repo on this machine pins a release from before #1508, which still reads it.',
+    ),
 ];
 
 /**

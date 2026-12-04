@@ -13,41 +13,45 @@ work joins through the PUBLIC `BuildDaemonQueue` (#1504, exported from `@webpiec
 |---|---|---|
 | client → daemon | `hello` | `protocol`, `version` — the first line on every connection |
 | daemon → client | `hello` | `protocol`, `version`, `upgrade` — `upgrade.latest` only when the client is OLDER |
-| client → daemon | `acquire` | `id`, `repo` (MAIN repo root), `ticket`, `pid`, `stage`, `tree`, `branch`, `hotfix`, `enqueuedMs`, `running`, `startedMs`, `preemptions`, and (#1504) `kind`, `weight`, `rejectable` — see below |
+| client → daemon | `acquire` | `id`, `repo` (MAIN repo root), `ticket`, `pid`, `stage`, `tree`, `branch`, `hotfix`, `enqueuedMs`, `running`, `startedMs`, `preemptions`, (#1504) `kind`, `weight`, `rejectable`, and (#1508) `priority` — see below |
 | daemon → client | `wait` | `id`, `position`, `length`, `reason` — sent again whenever it changes |
 | daemon → client | `admit` | `id` — start (or re-start) the build now |
 | daemon → client | `preempt` | `id`, `reason` — stop the build now; it stays in line, at the front. Only ever sent to kind `build` |
-| daemon → client | `reject` | (#1504) `id`, `reason` — refused at admission: `maxWaitingBuilds` builds already wait. Only sent for a `rejectable` build |
-| client → daemon | `prioritize` | (#1504) `id` (or a unique prefix of a WAITING entry), `priority` (lower starts sooner), `first` (true: go to the very front) |
-| daemon → client | `prioritize` | `id` (the full id), `priority` (now in effect), `first`, `error` — why nothing changed, '' when it did |
+| daemon → client | `reject` | (#1504, #1508) `id`, `reason` — refused at admission: used memory is at or above the deploy admit mark. Only sent for a `rejectable` NORMAL deploy — a build is never refused |
+| client → daemon | `prioritize` | (#1508) `id` (or a unique prefix of a WAITING entry), `level` (`NORMAL` \| `HIGH` \| `EMERGENCY`) |
+| daemon → client | `prioritize` | `id` (the full id), `level` (now in effect), `error` — why nothing changed, '' when it did. A #1504 numeric message (no `level`) gets an `error` |
 | client → daemon | `release` | `id` — the build ended |
 | daemon → client | `release` | `id`, `peakMb` — the observed process-tree peak, for the ledger |
 | client → daemon | `status` | — |
 | daemon → client | `status` | `text` — the rendered `wp-build-queue` view |
 | daemon → daemon | `takeover` | `version`; the reply carries `accepted` — a NEWER daemon asks the running one to hand over |
 
-**Kinds, slots and refusal (#1504).** Every field is optional, so a 0.4.1030 client and daemon keep
+**Kinds, slots, priority and deploy rejection (#1504, #1508).** Every field is optional, so a 0.4.1030 client and daemon keep
 working with this release in either direction.
 
 | `acquire` field | absent (an older client) | meaning |
 |---|---|---|
-| `kind` | `build` | `build` \| `deploy` \| `terraform`. Only a `build` is ever pre-empted or refused; any other kind — including one this release does not know — is never stopped and never refused, only queued. |
+| `kind` | `build` | `build` \| `deploy` \| `terraform`. Only a `build` is ever pre-empted, and only a `deploy` is ever refused; any other kind — including one this release does not know — is never stopped and never refused, only queued. |
 | `weight` | the kind's price: `deploy` 2, else 1 | slots it occupies in admission (`maxConcurrentBuilds` counts slots) and in the status view. The head of the line waits until its whole weight fits; with nothing running it is admitted whatever its weight. |
 | `rejectable` | `false` — never refused | true only on a client's FIRST `acquire`, from a client that understands `reject`; a re-announce after a daemon restart sends false, because that work was already in line. |
+| `priority` | `NORMAL` | (#1508) `NORMAL` \| `HIGH` \| `EMERGENCY` — a HUMAN's escalation; the client refuses HIGH and EMERGENCY under an AI agent before it connects. HIGH goes to the front of the line and a HIGH deploy is never refused, but it still waits for memory and slots. EMERGENCY is admitted at once whatever the band or slots, is never refused or pre-empted, and raises a desktop alert. |
 
-A new `build` is refused when `maxWaitingBuilds` (`~/.webpieces/config.json`, default 1) BUILDS already wait;
-waiting deploy / terraform work does not count. The waiting line is ordered by each entry's `priority=` (lower
-first, FIFO among equals): a priority set by hand with `prioritize`, else 1 for a pre-empted build, 2 for a
-hotfix, then 10 per place in `kindPriority` (default `deploy`, `terraform`, `build`) plus 5 for a repo NOT in
-`priorityRepos`. A hand-set priority lives in the daemon only: a daemon restart or upgrade drops it. Order only
-decides who starts next — it never pre-empts or stops anything running.
+A build is never refused (#1508): it only waits for memory and slots. A new NORMAL `deploy` is refused when used
+memory is at or above `deployAdmitMarkGb` (`~/.webpieces/config.json`, default the resume mark) — the next deploy
+carries its changes too. Terraform is never refused. The waiting line is ordered by each entry's `priority=` (lower
+first, FIFO among equals): -1 for EMERGENCY, 0 for HIGH, else 1 for a pre-empted build, 2 for a hotfix, then 10
+per place in `kindPriority` (default `build`, `terraform`, `deploy`) plus 5 for a repo NOT in `priorityRepos`. A
+level set by hand with `prioritize` lives in the daemon only: a daemon restart or upgrade drops it. Order only
+decides who starts next — it never pre-empts or stops anything running. Past the kill mark the daemon pre-empts
+the newest build that is not EMERGENCY; a deploy, terraform and an EMERGENCY are never pre-empted.
 
 **Rules that keep it frozen.**
 
 1. Fields are only ever ADDED, and every added field is optional. A reader ignores a field it does not
    know and a message type it does not know; a missing field reads as its empty value.
 2. `protocol` is bumped only for a BREAKING change, and a daemon keeps serving every older protocol.
-3. Priority lanes are derived by the daemon from `repo` and `~/.webpieces/config.json` — not a field.
+3. Priority lanes are derived by the daemon from `repo` and `~/.webpieces/config.json`; the one field that moves
+   work is the human-set `priority` level (#1508).
 4. Stateless: everything the daemon knows, its clients told it. After a restart or an upgrade each client
    reconnects and re-announces (`running: true` with its `startedMs`, or still waiting since `enqueuedMs`).
 5. One daemon: `~/.webpieces/buildd.lock` holds `{pid, version, startedMs}`; the socket bind is the second

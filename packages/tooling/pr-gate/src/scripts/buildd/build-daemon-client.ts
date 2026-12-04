@@ -7,8 +7,8 @@ import { toError } from '@webpieces/tooling-common/to-error';
 import { BuildDaemonHostApi, DaemonConnection } from './build-daemon-host-api';
 import {
     AcquireMessage, AdmitMessage, BUILDD_LOG_FILE, BUILDD_PROTOCOL, BUILDD_SOCKET_FILE, DaemonMessage, HelloMessage,
-    PreemptMessage, PrioritizeMessage, RejectMessage, ReleaseMessage, ReleaseVersion, StatusMessage, WaitMessage, WORK_KIND_BUILD, WorkKind,
-    WorkPricing,
+    PreemptMessage, PrioritizeMessage, QueuePriority, RejectMessage, ReleaseMessage, ReleaseVersion, StatusMessage, WaitMessage,
+    WORK_KIND_BUILD, WorkKind, WorkPricing,
 } from './build-daemon-protocol';
 
 /** How long between attempts to reach a daemon that is starting, restarting or being upgraded. */
@@ -33,6 +33,8 @@ export class DaemonBuildRequest {
         readonly ticket: string,
         /** (#1504) `build` for every `wp-*` build; `deploy` / `terraform` from the public `BuildDaemonQueue`. */
         readonly kind: WorkKind,
+        /** (#1508) NORMAL, or a human's HIGH / EMERGENCY — already checked by `PriorityEscalation`. */
+        readonly priority: QueuePriority,
     ) {}
 }
 
@@ -119,13 +121,14 @@ export class DaemonLease {
         const firstJoin = !this.joined;
         this.joined = true;
         return new AcquireMessage(r.id, r.repo, r.ticket, pid, r.stage, tree, branch, r.hotfix, this.enqueuedMs,
-            this.running, this.startedMs, this.preemptions, r.kind, new WorkPricing().weightOf(r.kind), firstJoin);
+            this.running, this.startedMs, this.preemptions, r.kind, new WorkPricing().weightOf(r.kind), firstJoin, r.priority);
     }
 
-    /** (#1504) The daemon refused this work at admission — its line is past `maxWaitingBuilds`. It never ran. */
+    /** (#1508) The daemon rejected this work at admission — a NORMAL deploy at or above the deploy admit mark. */
     onReject(m: RejectMessage): void {
         if (this.running) return;
-        this.fail(new CliExitError(1, `\n❌ Build daemon: this build was REFUSED — ${m.reason}. It did NOT run.\n`));
+        this.fail(new CliExitError(1, `\n❌ Build daemon: this ${this.request.kind} was REJECTED — ${m.reason}. ` +
+            'It did NOT run.\n'));
     }
 
     onWait(m: WaitMessage): void {
@@ -142,7 +145,8 @@ export class DaemonLease {
         if (first) {
             this.say('The build starts by itself the moment it is admitted, in this same command. Re-running the ' +
                 'command or starting another build only joins the line again, and checking `pnpm wp-build-queue` ' +
-                'every few seconds wastes tokens — waiting on this one call is the efficient option.\n');
+                'every few seconds wastes tokens — waiting on this one call is the efficient option. Its id in ' +
+                `\`pnpm wp-build-queue\` is ${this.request.id}.\n`);
         }
     }
 
@@ -277,13 +281,13 @@ export class BuildDaemonClient {
     }
 
     /**
-     * (#1504) Reorder one waiting entry by hand: `first` sends it to the front, else it gets `priority` (lower
-     * starts sooner). The daemon's answer, or null when no daemon is running. Never starts one.
+     * (#1508) Re-level one waiting entry by hand to `level`. The daemon's answer, or null when no daemon is running.
+     * Never starts one.
      */
-    async prioritize(id: string, priority: number, first: boolean): Promise<PrioritizeMessage | null> {
+    async prioritize(id: string, level: QueuePriority): Promise<PrioritizeMessage | null> {
         const link = await this.connect();
         if (link === null) return null;
-        const reply = await this.request(link, new PrioritizeMessage(id, priority, first, ''));
+        const reply = await this.request(link, new PrioritizeMessage(id, level, ''));
         link.connection.close();
         return reply instanceof PrioritizeMessage ? reply : null;
     }

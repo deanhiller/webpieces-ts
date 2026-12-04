@@ -12,6 +12,7 @@ import { GateLogFile } from './gate-log-file';
 import { StageOutputLog } from './stage-output-log';
 import { RepoConfigFixture } from './repo-config-testkit';
 import { WorkTicket } from './work-ticket';
+import { QueuePriority } from '../buildd/build-daemon-protocol';
 
 const dirs: string[] = [];
 let written = '';
@@ -73,7 +74,7 @@ function gate(): BuildAffected {
 
 function opts(): BuildGateOptions {
     return new BuildGateOptions('🛠️  Build gate', 'pnpm wp-review-upsert-pr', 'Build failed — nothing was briefed.', REVIEW_STAGE, QUEUE_PLACE_FIFO,
-        new WorkTicket('gh', '1491'));
+        new WorkTicket('gh', '1491'), QueuePriority.NORMAL);
 }
 
 /** Swallow the gate's own stdout so the suite output stays readable, and keep what it wrote. */

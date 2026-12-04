@@ -170,7 +170,7 @@ export class BuildGateLog {
         this.files.rotate(logPath);
         const fd = fs.openSync(logPath, 'w');
         // The build daemon's line ("waited Xm Ys at position N", #1495), so a reader of this log never mistakes
-        // queue time for build time. '' when the build skipped the daemon (`wp-build --force`).
+        // queue time for build time. '' when the build never went through the daemon.
         if (preamble !== '') fs.writeSync(fd, `${preamble}\n\n`);
         const heartbeat = new BuildLogHeartbeat(
             this.files,

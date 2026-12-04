@@ -1,5 +1,6 @@
 import {
     HOME_KEY_BUILD_MEMORY_KILL_MARK_GB, HOME_KEY_BUILD_MEMORY_REFUSE_MARK_GB, HOME_KEY_BUILD_MEMORY_RESUME_MARK_GB,
+    HOME_KEY_DEPLOY_ADMIT_MARK_GB,
 } from './home-config-keys';
 
 /**
@@ -20,6 +21,16 @@ export class BuildMemoryMarkOrder {
             `"${HOME_KEY_BUILD_MEMORY_RESUME_MARK_GB}" is ${this.value(resumeGb)}, ` +
             `"${HOME_KEY_BUILD_MEMORY_REFUSE_MARK_GB}" is ${this.value(refuseGb)} and ` +
             `"${HOME_KEY_BUILD_MEMORY_KILL_MARK_GB}" is ${this.value(killGb)}`;
+    }
+
+    /**
+     * (#1508) '' when the deploy admit mark is at or below the refuse mark (or either is absent); else a sentence
+     * naming both. A deploy admitted above the refuse mark would be admitted where a build already has to wait.
+     */
+    deployProblem(deployGb: number | null, refuseGb: number | null): string {
+        if (deployGb === null || refuseGb === null || deployGb <= refuseGb) return '';
+        return `"${HOME_KEY_DEPLOY_ADMIT_MARK_GB}" must be at or below the refuse mark, but it is ${this.gb(deployGb)} and ` +
+            `"${HOME_KEY_BUILD_MEMORY_REFUSE_MARK_GB}" is ${this.gb(refuseGb)}`;
     }
 
     /** A mark as a person reads it: `56 GB`, `44.5 GB`. */

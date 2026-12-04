@@ -6,6 +6,7 @@ import { NativeProcessApi } from '@webpieces/tooling-common';
 import { injectable, bindingScopeValues } from 'inversify';
 import { AiBranchName } from '../workflow/git-readAiBranchName';
 import { GitExec } from '../workflow/git-exec';
+import { QueuePriority } from '../buildd/build-daemon-protocol';
 import { BuildAffected, BuildGateOptions, QUEUE_PLACE_HOTFIX_FIRST } from '../workflow/build-affected';
 import { WorkTicket } from '../workflow/work-ticket';
 import { BuildArtifactGate } from '../workflow/build-artifact-gate';
@@ -99,7 +100,7 @@ export class UpsertHotfixPrCommand {
         const headBefore = await this.headSha(repoRoot);
         await this.buildAffected.runBuildGate(
             repoRoot,
-            new BuildGateOptions('🛠️  Hotfix build gate (hotfix-ci: build + test only)', `pnpm wp-upsert-hotfix-pr ${ticket.args}`, 'Hotfix build failed — nothing was pushed and no PR was created or updated.', FINISH_STAGE, QUEUE_PLACE_HOTFIX_FIRST, ticket),
+            new BuildGateOptions('🛠️  Hotfix build gate (hotfix-ci: build + test only)', `pnpm wp-upsert-hotfix-pr ${ticket.args}`, 'Hotfix build failed — nothing was pushed and no PR was created or updated.', FINISH_STAGE, QUEUE_PLACE_HOTFIX_FIRST, ticket, QueuePriority.NORMAL),
         );
         await this.buildArtifactGate.assertBuildLeftNothingUncommitted(repoRoot);
         await this.gitExec.assertCleanTree(repoRoot);

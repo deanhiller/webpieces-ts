@@ -162,11 +162,23 @@ describe('PrGateCliApp — published command boundary', () => {
         expect(result.exit.code).toBeNull();
     });
 
-    it('parses wp-build --force', async (): Promise<void> => {
+    it('parses wp-build --priority HIGH, and NORMAL when it is absent (#1508)', async (): Promise<void> => {
         const call = vi.spyOn(PrGateApp.prototype, 'build').mockResolvedValue(undefined);
-        await driver.run('wp-build', ['linear', 'ONE-5705', '--force']);
-        expect(call.mock.calls[0][0].force).toBe(true);
+        await driver.run('wp-build', ['linear', 'ONE-5705', '--priority', 'high']);
+        expect(call.mock.calls[0][0].priority).toBe('HIGH');
         expect(call.mock.calls[0][0].ticket.label).toBe('linear-one-5705');
+        await driver.run('wp-build', ['linear', 'ONE-5705']);
+        expect(call.mock.calls[1][0].priority).toBe('NORMAL');
+    });
+
+    it('refuses a misspelled --priority, and the deleted --force, without building (#1508)', async (): Promise<void> => {
+        const call = vi.spyOn(PrGateApp.prototype, 'build').mockResolvedValue(undefined);
+        const typo = await driver.run('wp-build', ['gh', '1508', '--priority', 'URGENT']);
+        expect(typo.exit.code).toBe(1);
+        expect(typo.stderr.bytes).toContain('`--priority` takes NORMAL, HIGH or EMERGENCY, not "URGENT"');
+        const force = await driver.run('wp-build', ['gh', '1508', '--force']);
+        expect(force.exit.code).not.toBeNull();
+        expect(call).not.toHaveBeenCalled();
     });
 
     it('drives wp-build through the real application and replaces only the build-process boundary', async (): Promise<void> => {
@@ -175,13 +187,14 @@ describe('PrGateCliApp — published command boundary', () => {
             .spyOn(BuildAffected.prototype, 'runBuildGate')
             .mockResolvedValue(undefined);
 
-        const result = await driver.run('wp-build', ['gh', '1491', '--force']);
+        const result = await driver.run('wp-build', ['gh', '1491']);
 
         expect(build).toHaveBeenCalledOnce();
         expect(build.mock.calls[0][0]).toBe('/fixture/repo');
         expect(build.mock.calls[0][1]).toMatchObject({
             rerunCommand: 'pnpm wp-build gh 1491',
             stage: 'build',
+            priority: 'NORMAL',
         });
         expect(result.exit.code).toBeNull();
     });

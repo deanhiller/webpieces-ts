@@ -3,7 +3,8 @@ import * as path from 'path';
 import { injectable } from 'inversify';
 import {
     AbandonedBuild, BuildMemoryDto, BuildMemoryMarkOrder, BuildsLog, DEFAULT_KILL_MARK_FRACTION, DEFAULT_MAX_CONCURRENT_BUILDS,
-    DEFAULT_REFUSE_MARK_FRACTION, DEFAULT_RESUME_MARK_FRACTION, DEFAULT_MAX_WAITING_BUILDS, DEFAULT_KIND_PRIORITY, HOME_CONFIG_DIR, HOME_KEY_MAX_WAITING_BUILDS, HomeConfig, HomeConfigService, MemoryReading,
+    DEFAULT_REFUSE_MARK_FRACTION, DEFAULT_RESUME_MARK_FRACTION, DEFAULT_KIND_PRIORITY, HOME_CONFIG_DIR, HomeConfig, HomeConfigService,
+    MemoryReading,
 } from '@webpieces/rules-config';
 import {
     AtomicFile, MachineApi, MemoryProbeApi, MemorySampleDto, ProcessRowDto, ScheduledTaskDto, TaskDto, TimerApi,
@@ -13,12 +14,12 @@ import { toError } from '@webpieces/tooling-common/to-error';
 import { BuildDaemonHostApi, DaemonConnection, DaemonServer } from './build-daemon-host-api';
 import { BuildDaemonLock } from './build-daemon-lock';
 import {
-    BAND_KILLING, BuildDaemonPolicy, DaemonEntry, DaemonLimits,
+    BAND_KILLING, BuildDaemonPolicy, DaemonEntry, DaemonLimits, EmergencyAdmission,
 } from './build-daemon-policy';
 import {
     AcquireMessage, AdmitMessage, BUILD_QUEUE_STATUS_FILE, BUILDD_LOG_FILE, BUILDD_PROTOCOL, BUILDD_SOCKET_FILE,
     DaemonMessage, HelloMessage, PreemptMessage, PrioritizeMessage, RejectMessage, ReleaseMessage, ReleaseVersion, StatusMessage,
-    TakeoverMessage, UpgradeAdvice, WaitMessage, WORK_KIND_BUILD,
+    QueuePriority, QueuePriorityReader, TakeoverMessage, UpgradeAdvice, WaitMessage, WORK_KIND_DEPLOY,
 } from './build-daemon-protocol';
 import { BuildDaemonView, DaemonSnapshot } from './build-daemon-view';
 
@@ -44,9 +45,12 @@ const MB_PER_GB = 1024;
  *     re-announces "running since T" or "waiting since T", so a crash or an upgrade loses nothing.
  *   • ONE SAMPLER: every `DAEMON_TICK_MS`, one memory reading and one process table — every running build's
  *     tree memory from it — and ONE `MEM` row in `~/.webpieces/builds.log` while anything runs or waits.
- *   • SLOTS AND KINDS (#1504): `max` counts slots — a deploy occupies 2. Only a BUILD is ever pre-empted, and
- *     only a build is ever refused: past `maxWaitingBuilds` waiting, a new build gets `reject` instead of a
- *     place in line. Deploy and terraform work (the public `BuildDaemonQueue`) only ever queues.
+ *   • SLOTS AND KINDS (#1504): `max` counts slots — a deploy occupies 2. Only a BUILD is ever pre-empted.
+ *   • BUILDS ARE NEVER REFUSED (#1508): they wait for memory and slots, nothing else. A NORMAL DEPLOY joining while
+ *     used memory is at or above the deploy admit mark gets `reject` — the next deploy carries its changes too.
+ *     Terraform always queues.
+ *   • PRIORITY LEVELS (#1508): HIGH waits at the front of the line; EMERGENCY is admitted at once past the band
+ *     and the slots, is never pre-empted, and raises a desktop alert naming who escalated it and what it bypassed.
  *   • THE POLICY is `BuildDaemonPolicy`'s three used-memory marks (#1511): refuse (builds wait), resume (after a
  *     refusal, admit again once memory cools to it) and kill (pre-empt the newest build and raise the desktop
  *     alert). The daemon holds the one piece of state the policy needs — whether it is COOLING since a refusal.
@@ -209,7 +213,7 @@ export class BuildDaemon {
     private acquire(connection: DaemonConnection, m: AcquireMessage): void {
         const entry = new DaemonEntry(m, connection);
         const known = this.entries.get(m.id);
-        const refusal = known === undefined ? this.backlogRefusal(entry) : '';
+        const refusal = known === undefined ? this.deployRefusal(entry) : '';
         if (refusal !== '') {
             connection.send(new RejectMessage(m.id, refusal));
             this.log(`reject ${m.id} ${m.repo} stage=${m.stage}: ${refusal}`);
@@ -222,47 +226,45 @@ export class BuildDaemon {
         }
         this.entries.set(m.id, entry);
         this.lastBusyMs = this.timer.now();
-        this.log(`acquire ${m.id} ${m.repo} stage=${m.stage} kind=${entry.kind} weight=${String(entry.weight)}` +
+        this.log(`acquire ${m.id} ${m.repo} stage=${m.stage} kind=${entry.kind} weight=${String(entry.weight)} ` +
+            `priority=${entry.level}` +
             `${m.running ? ' (re-announced, running)' : ''}`);
         if (entry.running()) connection.send(new AdmitMessage(m.id));
         this.reconcile();
     }
 
-    // Why a FIRST join is refused (#1504), or ''. Only a build from a client that understands `reject` — never a
-    // deploy or terraform run, never a re-announce, never an older client — and only once `maxWaitingBuilds`
-    // BUILDS already wait (a waiting deploy never counts). With the default of 1: deny builds outright while
-    // any build is queued (Dean, #1504).
-    private backlogRefusal(entry: DaemonEntry): string {
+    // (#1508) Why a FIRST join is rejected, or ''. Only a NORMAL deploy from a client that understands `reject` —
+    // never a build or terraform run, never a re-announce, never HIGH or EMERGENCY — and only while used memory is
+    // at or above the deploy admit mark.
+    private deployRefusal(entry: DaemonEntry): string {
         const m = entry.announced;
-        if (!m.rejectable || m.running || entry.kind !== WORK_KIND_BUILD) return '';
-        const limit = this.limits().maxWaiting;
-        const waiting = this.waiting().filter((e: DaemonEntry): boolean => e.kind === WORK_KIND_BUILD).length;
-        if (waiting < limit) return '';
-        return `${String(waiting)} build(s) already waiting for this machine's build daemon, and ` +
-            `\`${HOME_KEY_MAX_WAITING_BUILDS}\` (~/.webpieces/config.json, default ${String(DEFAULT_MAX_WAITING_BUILDS)}) ` +
-            `is ${String(limit)}, so this build was refused instead of queued. Finish other work first, or run the ` +
-            'same command again later; checking `pnpm wp-build-queue` every few seconds only wastes tokens';
+        if (!m.rejectable || m.running || entry.kind !== WORK_KIND_DEPLOY || entry.level !== QueuePriority.NORMAL) return '';
+        return this.policy.deployRejection(this.usedMb(), this.limits());
     }
 
-    // (#1504) Reorder ONE waiting entry by hand. Running work is never touched — order only decides who starts next.
+    // (#1508) Re-level ONE waiting entry by hand. Running work is never touched — EMERGENCY admits on the next decision.
     private prioritize(m: PrioritizeMessage): PrioritizeMessage {
+        const level = new QueuePriorityReader().parse(m.level);
+        if (level === null) {
+            return new PrioritizeMessage(m.id, '', `no priority level was given — pass ${QueuePriority.NORMAL}, ` +
+                `${QueuePriority.HIGH} or ${QueuePriority.EMERGENCY} (a numeric priority or --first is no longer understood)`);
+        }
         const matches = [...this.entries.values()].filter((e: DaemonEntry): boolean => m.id !== '' && e.id.startsWith(m.id));
-        if (matches.length === 0) return new PrioritizeMessage(m.id, 0, m.first, `no build or deploy with id ${m.id} is in line`);
+        if (matches.length === 0) return new PrioritizeMessage(m.id, '', `no build or deploy with id ${m.id} is in line`);
         if (matches.length > 1) {
-            return new PrioritizeMessage(m.id, 0, m.first,
+            return new PrioritizeMessage(m.id, '',
                 `${m.id} matches ${String(matches.length)} entries (${matches.map((e: DaemonEntry): string => e.id).join(', ')})`);
         }
         const entry = matches[0];
         if (entry.running()) {
-            return new PrioritizeMessage(entry.id, 0, m.first, `${entry.id} is already running — priority only ` +
+            return new PrioritizeMessage(entry.id, entry.level, `${entry.id} is already running — a priority level only ` +
                 'orders the WAITING line, and nothing running is ever stopped for it');
         }
-        const others = this.waiting().filter((e: DaemonEntry): boolean => e !== entry);
-        const front = Math.min(entry.effectivePriority, ...others.map((e: DaemonEntry): number => e.effectivePriority)) - 1;
-        entry.manualPriority = m.first ? front : Math.trunc(m.priority);
-        this.log(`prioritize ${entry.id} → ${String(entry.manualPriority)}${m.first ? ' (first)' : ''}`);
+        entry.level = level;
+        entry.levelSetByHand = true;
+        this.log(`prioritize ${entry.id} → ${level}`);
         this.reconcile();
-        return new PrioritizeMessage(entry.id, entry.effectivePriority, m.first, '');
+        return new PrioritizeMessage(entry.id, level, '');
     }
 
     // A client's connection closed: its process is gone (or restarting), so is its build's claim.
@@ -300,6 +302,7 @@ export class BuildDaemon {
             entry.connection.send(new AdmitMessage(entry.id));
             this.log(`admit ${entry.id}`);
         }
+        for (const emergency of decision.emergencies) this.alertEmergency(emergency);
         this.holdReason = decision.holdReason;
         const waiting = this.waiting();
         waiting.forEach((entry: DaemonEntry, index: number): void => {
@@ -365,6 +368,12 @@ export class BuildDaemon {
         this.lastAlertMs = this.timer.now();
         this.host.alert('webpieces build daemon', this.view.alertText(this.snapshot(), action));
         this.log(`alert: ${action}`);
+    }
+
+    // (#1508) Every EMERGENCY admission tells the human at once — the guard rails were bypassed on purpose.
+    private alertEmergency(emergency: EmergencyAdmission): void {
+        this.host.alert('webpieces build daemon — EMERGENCY', this.view.emergencyAlertText(this.snapshot(), emergency));
+        this.log(`emergency ${emergency.entry.id}: admitted past ${emergency.bypassed}`);
     }
 
     private alertAction(usedMb: number, limits: DaemonLimits): string {
@@ -449,13 +458,20 @@ export class BuildDaemon {
         // (and against a RAM-derived default for a mark the file omits). Out of order → the RAM defaults, said so.
         const problem = new BuildMemoryMarkOrder().problem(marks[1] / MB_PER_GB, marks[0] / MB_PER_GB, marks[2] / MB_PER_GB,
             totalMb / MB_PER_GB);
-        if (problem !== this.lastMarksProblem && problem !== '') this.log(`config marks ignored, using the RAM defaults: ${problem}`);
-        this.lastMarksProblem = problem;
         const used = problem === '' ? marks : [
             this.markMb(null, totalMb, DEFAULT_REFUSE_MARK_FRACTION), this.markMb(null, totalMb, DEFAULT_RESUME_MARK_FRACTION),
             this.markMb(null, totalMb, DEFAULT_KILL_MARK_FRACTION)];
+        // (#1508) The deploy admit mark defaults to the RESOLVED resume mark, and must sit at or below the refuse mark.
+        const configured = config?.deployAdmitMarkGb ?? null;
+        const deployMb = configured === null ? used[1] : Math.round(configured * MB_PER_GB);
+        const deployProblem = new BuildMemoryMarkOrder().deployProblem(deployMb / MB_PER_GB, used[0] / MB_PER_GB);
+        const allProblems = [problem, deployProblem].filter((p: string): boolean => p !== '').join('; ');
+        if (allProblems !== '' && allProblems !== this.lastMarksProblem) {
+            this.log(`config marks ignored (the RAM defaults, and the resume mark for deploys, are used): ${allProblems}`);
+        }
+        this.lastMarksProblem = allProblems;
         return new DaemonLimits(config?.maxConcurrentBuilds ?? DEFAULT_MAX_CONCURRENT_BUILDS, used[0], used[1], used[2],
-            config?.maxWaitingBuilds ?? DEFAULT_MAX_WAITING_BUILDS, problem);
+            deployProblem === '' ? deployMb : used[1], allProblems);
     }
 
     // A mark in MB: the configured GB, or `fraction` of this machine's RAM when the file does not name it.
@@ -472,15 +488,15 @@ export class BuildDaemon {
         return [...this.entries.values()].filter((e: DaemonEntry): boolean => e.running());
     }
 
-    // The waiting line, lowest `effectivePriority` first, FIFO among equals (#1495, #1504). Precedence, highest
-    // first: a priority set by hand, pre-empted builds (requeued at the FRONT), hotfixes, `kindPriority`, then
-    // `priorityRepos` within a kind. Priority only ORDERS the line; the memory marks still decide admission.
+    // The waiting line, lowest `effectivePriority` first, FIFO among equals (#1495, #1504, #1508). Precedence,
+    // highest first: EMERGENCY, HIGH, pre-empted builds (requeued at the FRONT), hotfixes, `kindPriority`, then
+    // `priorityRepos` within a kind. Order never bypasses the memory marks; only EMERGENCY admission does.
     private waiting(): DaemonEntry[] {
         const priority = this.lastConfig?.priorityRepos ?? [];
         const kinds = this.lastConfig?.kindPriority ?? DEFAULT_KIND_PRIORITY;
         for (const e of this.entries.values()) {
             e.priority = this.isPriority(e.announced.repo, priority);
-            e.effectivePriority = e.manualPriority ?? this.lanePriority(e, kinds);
+            e.effectivePriority = this.lanePriority(e, kinds);
         }
         return [...this.entries.values()]
             .filter((e: DaemonEntry): boolean => !e.running())
@@ -488,9 +504,12 @@ export class BuildDaemon {
                 a.effectivePriority - b.effectivePriority || a.announced.enqueuedMs - b.announced.enqueuedMs);
     }
 
-    // 1 pre-empted, 2 hotfix, then 10 per `kindPriority` place (an unlisted kind after every listed one), and +5
-    // within a kind for a repo NOT in `priorityRepos`: with the default, deploy 10/15, terraform 20/25, build 30/35.
+    // -1 EMERGENCY, 0 HIGH (#1508), 1 pre-empted, 2 hotfix, then 10 per `kindPriority` place (an unlisted kind
+    // after every listed one), and +5 within a kind for a repo NOT in `priorityRepos`: with the default, build
+    // 10/15, terraform 20/25, deploy 30/35.
     private lanePriority(e: DaemonEntry, kinds: readonly string[]): number {
+        if (e.level === QueuePriority.EMERGENCY) return -1;
+        if (e.level === QueuePriority.HIGH) return 0;
         if (e.preemptions > 0) return 1;
         if (e.announced.hotfix) return 2;
         const place = kinds.indexOf(e.kind);

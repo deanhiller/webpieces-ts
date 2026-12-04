@@ -17,6 +17,7 @@ import {
     PrGateCliExit,
 } from '../pr-gate-cli-invocation';
 import { WorkTicket } from '../workflow/work-ticket';
+import { QueuePriority } from '../buildd/build-daemon-protocol';
 
 const HEAD = 'b'.repeat(40);
 const PUBLISHED = 'c'.repeat(40);
@@ -331,7 +332,7 @@ describe('recover an existing published review through the shipped program', () 
         const output = CapturedOutput.start();
         const cwd = vi.spyOn(process, 'cwd').mockReturnValue(f.root);
         try {
-            await f.feature.container.get(PrGateApp).reviewUpsertPr(new WorkTicket('none', ''));
+            await f.feature.container.get(PrGateApp).reviewUpsertPr(new WorkTicket('none', ''), QueuePriority.NORMAL);
             const saved = JSON.parse(
                 fs.readFileSync(path.join(f.destination, 'review-stage.json'), 'utf8'),
             );

@@ -1,13 +1,13 @@
-import { describe, it, expect, afterEach, beforeEach } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { CliExitError, RuleFailError } from '@webpieces/rules-config';
+import { CliExitError, RuleFailError, renderRuleFailForAi } from '@webpieces/rules-config';
 import { MEMORY_PRESSURE_WARN, MemorySampleDto, ProcessRowDto, ShellTerminationDto } from '@webpieces/tooling-common';
 import { CheckoutLayout, MockScheduledTask, ScriptedShellRun, specTempDirs } from '@webpieces/tooling-testkit';
 
 // The PUBLIC client, imported from the package entry point exactly as a consumer does — never a deep import.
 import {
-    BuildDaemonQueue, QueuedWork, QueuedWorkKind, QueuedWorkRequest, WORK_KIND_DEPLOY, WORK_KIND_TERRAFORM,
+    BuildDaemonQueue, QueuedWork, QueuedWorkKind, QueuedWorkRequest, QueuePriority, WORK_KIND_DEPLOY, WORK_KIND_TERRAFORM,
 } from '../../index';
 import { CapturedOutput, PrGateFeature } from '../../__tests__/feature-harness';
 import { MemoryConnection } from '../../__tests__/mock-build-daemon-host';
@@ -15,18 +15,20 @@ import { BuildAffected, BuildGateOptions, QUEUE_PLACE_FIFO } from '../workflow/b
 import { BUILD_STAGE } from '../workflow/build-gate-log';
 import { WorkTicket } from '../workflow/work-ticket';
 import { RepoConfigFixture } from '../workflow/repo-config-testkit';
+import { AI_HARNESS_ENV } from '../workflow/ai-harness-env';
 import { BuildQueueCommand, BuildQueueOptions } from '../commands/build-queue-command';
 import {
     AcquireMessage, BUILDD_SOCKET_FILE, DaemonCodec, DaemonMessage, PrioritizeMessage, RejectMessage, WaitMessage,
 } from './build-daemon-protocol';
 
 /**
- * ══ DEPLOYS, SLOTS, BACKLOG REFUSAL AND HAND-SET PRIORITY (#1504) ═══════════════════════════════════════
+ * ══ DEPLOYS, SLOTS (#1504), THE DEPLOY ADMIT MARK AND PRIORITY LEVELS (#1508) ═══════════════════════════
  *
  * Feature tests through the shipped container: builds through `BuildAffected`, deploy and terraform work
- * through the PUBLIC `BuildDaemonQueue` (imported from the package entry point), and reordering through
- * `wp-build-queue`. Only the edges are mocked — the build command, the clock, memory, and the daemon's socket,
- * whose `startDaemon` runs the REAL `wp-buildd` in this process.
+ * through the PUBLIC `BuildDaemonQueue` (imported from the package entry point), and re-levelling through
+ * `wp-build-queue`. Only the edges are mocked — the build command, the clock, memory, the daemon's socket (whose
+ * `startDaemon` runs the REAL `wp-buildd` in this process), and the process environment that says whether an AI
+ * harness runs the command.
  */
 
 let feature: PrGateFeature;
@@ -40,7 +42,13 @@ beforeEach(async () => {
 
 afterEach(() => {
     output.stop();
+    vi.unstubAllEnvs();
 });
+
+/** The command runs at a human's plain terminal: no AI harness env var set (this suite itself runs under one). */
+function asHuman(): void {
+    for (const name of AI_HARNESS_ENV) vi.stubEnv(name, '');
+}
 
 function home(...parts: string[]): string {
     return path.join(feature.machine.homeDir(), '.webpieces', ...parts);
@@ -71,15 +79,15 @@ class HeldBuild {
     error: Error | null = null;
     private finishers: ((run: ScriptedShellRun) => void)[] = [];
 
-    constructor(readonly name: string) {
+    constructor(readonly name: string, priority: QueuePriority = QueuePriority.NORMAL) {
         feature.processes.respondToShell(`build-${name}`, (): Promise<ScriptedShellRun> =>
             new Promise<ScriptedShellRun>((resolve: (run: ScriptedShellRun) => void): void => {
                 this.finishers.push(resolve);
             }));
         this.done = feature.container.get(BuildAffected)
             .runBuildGate(repo(name), new BuildGateOptions(
-                '🛠️  Build gate', 'pnpm wp-build gh 1504', 'Build failed.', BUILD_STAGE, QUEUE_PLACE_FIFO,
-                new WorkTicket('gh', '1504')))
+                '🛠️  Build gate', 'pnpm wp-build gh 1508', 'Build failed.', BUILD_STAGE, QUEUE_PLACE_FIFO,
+                new WorkTicket('gh', '1508'), priority))
             .catch((err: Error): void => {
                 this.error = err;
             });
@@ -102,9 +110,9 @@ class HeldWork {
     said = '';
     readonly done: Promise<void>;
 
-    constructor(readonly kind: QueuedWorkKind, readonly name: string) {
+    constructor(readonly kind: QueuedWorkKind, readonly name: string, priority: QueuePriority = QueuePriority.NORMAL) {
         this.done = feature.container.get(BuildDaemonQueue)
-            .acquire(new QueuedWorkRequest(kind, repo(name), 'none'), (text: string): void => {
+            .acquire(new QueuedWorkRequest(kind, repo(name), 'none', priority), (text: string): void => {
                 this.said += text;
             })
             .then((work: QueuedWork): void => {
@@ -136,9 +144,10 @@ function memory(usedGb: number, totalGb = 64): void {
     feature.memory.set(new MemorySampleDto(totalGb * GB, (totalGb - usedGb) * GB, 0, 0, MEMORY_PRESSURE_WARN));
 }
 
-async function queueText(first = '', priority = ''): Promise<string> {
+/** `pnpm wp-build-queue`, or with `id` given `pnpm wp-build-queue --priority <id> <level>`. */
+async function queueText(id = '', level = ''): Promise<string> {
     let text = '';
-    await feature.container.get(BuildQueueCommand).run(new BuildQueueOptions(false, '', first, priority),
+    await feature.container.get(BuildQueueCommand).run(new BuildQueueOptions(false, '', id !== '', id, level),
         (chunk: string): void => {
             text += chunk;
         });
@@ -258,139 +267,86 @@ describe('a deploy is NEVER pre-empted', () => {
     });
 });
 
-describe('builds are refused outright while builds wait; deploy and terraform work only queues', () => {
-    it('the first build that cannot start waits; the next is REFUSED naming the setting, and never runs', async () => {
-        homeConfig({ maxConcurrentBuilds: 1 });
-        const a = new HeldBuild('a');
-        await settle();
-        const b = new HeldBuild('b');
-        await settle();
-        const c = new HeldBuild('c');
-        await settle();
-        await c.done;
-        expect(c.error).toBeInstanceOf(CliExitError);
-        expect(c.error?.message).toContain('this build was REFUSED — 1 build(s) already waiting');
-        expect(c.error?.message).toContain('`maxWaitingBuilds` (~/.webpieces/config.json, default 1) is 1');
-        expect(c.error?.message).toContain('Finish other work first, or run the same command again later');
-        // never-tell-an-ai-to-end-its-turn: it names what to do instead, and never prescribes stopping.
-        expect(c.error?.message).not.toMatch(/end (your|the) turn|stop working|no further tool calls/i);
-        expect(c.runs()).toBe(0);
-
+describe('builds are never refused; a deploy is admitted only below the deploy admit mark (#1508)', () => {
+    it('used memory 44 GB: a deploy is queued and admitted', async () => {
+        memory(44);
         const deploy = new HeldWork(WORK_KIND_DEPLOY, 'deploy');
-        await settle();
+        await deploy.done;
+        expect(deploy.error).toBeNull();
+        expect(deploy.work?.weight).toBe(2);
+        await deploy.end();
+    });
+
+    it('used memory 47 GB: a NORMAL deploy is REJECTED at once, naming 47 and 45, and never runs', async () => {
+        memory(47);
+        const deploy = new HeldWork(WORK_KIND_DEPLOY, 'deploy');
+        await deploy.done;
+        expect(deploy.work).toBeNull();
+        expect(deploy.error).toBeInstanceOf(CliExitError);
+        expect(deploy.error?.message).toContain('this deploy was REJECTED — used memory 47.0 GB is at or above the ' +
+            '45 GB deploy admit mark');
+        expect(deploy.error?.message).toContain('Retry later — the next deploy will carry these changes too');
+        expect(deploy.error?.message).toContain('It did NOT run');
+        // never-tell-an-ai-to-end-its-turn: it names what to do instead, and never prescribes stopping.
+        expect(deploy.error?.message).not.toMatch(/end (your|the) turn|stop working|no further tool calls/i);
+        expect(ledger('START')).toEqual([]);
+        expect(await section('Waiting')).toEqual(['- (none)']);
+    });
+
+    it('used memory 47 GB: a build is never rejected, whatever the line length, and terraform queues', async () => {
+        memory(47);
+        homeConfig({ maxConcurrentBuilds: 1, maxWaitingBuilds: 1 });
+        const builds: HeldBuild[] = [];
+        for (const name of ['a', 'b', 'c', 'd']) {
+            builds.push(new HeldBuild(name));
+            await settle();
+        }
         const terraform = new HeldWork(WORK_KIND_TERRAFORM, 'tf');
         await settle();
-        expect([deploy.error, terraform.error]).toEqual([null, null]);
-        const waiting = (await section('Waiting')).join('\n');
-        expect(waiting).toContain('kind=deploy weight=2');
-        expect(waiting).toContain('kind=terraform weight=1');
-
-        await a.end();
-        await deploy.done;
-        await deploy.end();
+        expect(builds.map((b: HeldBuild): Error | null => b.error)).toEqual([null, null, null, null]);
+        expect(terraform.error).toBeNull();
+        expect(await section('Waiting')).toHaveLength(4);
+        expect(output.stderr).toContain('"maxWaitingBuilds"');
+        expect(output.stderr).toContain('never refuses a build any more (#1508)');
+        for (const b of builds) {
+            await b.end();
+            await settle();
+        }
         await terraform.done;
         await terraform.end();
-        await settle();
-        await b.end();
+        expect(builds.map((b: HeldBuild): number => b.runs())).toEqual([1, 1, 1, 1]);
     });
 
-    it('a waiting deploy does not count: a build behind it queues instead of being refused', async () => {
-        homeConfig({ maxConcurrentBuilds: 1 });
-        const a = new HeldBuild('a');
-        await settle();
+    it('the deploy admit mark is configurable', async () => {
+        homeConfig({ deployAdmitMarkGb: 50 });
+        memory(47);
         const deploy = new HeldWork(WORK_KIND_DEPLOY, 'deploy');
-        await settle();
-        const b = new HeldBuild('b');
-        await settle();
-        expect(b.error).toBeNull();
-        expect(await section('Waiting')).toHaveLength(2);
-        await a.end();
         await deploy.done;
+        expect(deploy.error).toBeNull();
         await deploy.end();
-        await settle();
-        await b.end();
-        expect(b.runs()).toBe(1);
-    });
-
-    it('the limit is configurable: maxWaitingBuilds 2 lets a second build wait', async () => {
-        homeConfig({ maxConcurrentBuilds: 1, maxWaitingBuilds: 2 });
-        const a = new HeldBuild('a');
-        await settle();
-        const b = new HeldBuild('b');
-        await settle();
-        const c = new HeldBuild('c');
-        await settle();
-        expect([b.error, c.error]).toEqual([null, null]);
-        expect(await queueText()).toContain('a new build is refused once 2 build(s) wait');
-        await a.end();
-        await settle();
-        await b.end();
-        await settle();
-        await c.end();
+        memory(51);
+        await tick();
+        const late = new HeldWork(WORK_KIND_DEPLOY, 'late');
+        await late.done;
+        expect(late.error?.message).toContain('used memory 51.0 GB is at or above the 50 GB deploy admit mark');
+        expect(await queueText()).toContain('a NORMAL deploy is admitted only below 50 GB (deploy admit)');
     });
 });
 
-describe('priority: kinds first by config, and one entry reordered by hand', () => {
-    it('by default a waiting deploy starts before a build that waited longer', async () => {
-        homeConfig({ maxConcurrentBuilds: 2, maxWaitingBuilds: 5 });
-        const a = new HeldBuild('a');
-        await settle();
-        const x = new HeldBuild('x');
-        await settle();
-        feature.timer.setNow(1_000);
-        const b = new HeldBuild('b');
-        await settle();
-        feature.timer.setNow(2_000);
-        const deploy = new HeldWork(WORK_KIND_DEPLOY, 'deploy');
-        await settle();
-        const waiting = await section('Waiting');
-        expect(waiting[0]).toMatch(/branch=dean\/deploy .*priority=15, kind=deploy/);
-        expect(waiting[1]).toMatch(/branch=dean\/b .*priority=35, kind=build/);
-        await a.end();
-        await x.end();
-        await deploy.done;
-        expect(b.runs()).toBe(0);
-        await deploy.end();
-        await settle();
-        await b.end();
-    });
-
-    it('kindPriority in ~/.webpieces/config.json puts builds first instead', async () => {
-        homeConfig({ maxConcurrentBuilds: 1, kindPriority: ['build', 'deploy'] });
-        const a = new HeldBuild('a');
-        await settle();
-        const deploy = new HeldWork(WORK_KIND_DEPLOY, 'deploy');
-        await settle();
-        const b = new HeldBuild('b');
-        await settle();
-        const waiting = await section('Waiting');
-        expect(waiting[0]).toMatch(/branch=dean\/b .*priority=15/);
-        expect(waiting[1]).toMatch(/branch=dean\/deploy .*priority=25/);
-        await a.end();
-        await settle();
-        expect(b.runs()).toBe(1);
-        await b.end();
-        await deploy.done;
-        await deploy.end();
-    });
-
-    it('wp-build-queue --first moves one waiting entry to the front, live, and stops nothing running', async () => {
+describe('the waiting line: builds first by default, kindPriority to change it', () => {
+    it('with a build and a deploy both waiting and memory open, the build is admitted first', async () => {
         homeConfig({ maxConcurrentBuilds: 1 });
         const a = new HeldBuild('a');
         await settle();
-        const b = new HeldBuild('b');
-        await settle();
+        feature.timer.setNow(1_000);
         const deploy = new HeldWork(WORK_KIND_DEPLOY, 'deploy');
         await settle();
-        expect((await section('Waiting'))[0]).toContain('branch=dean/deploy ');
-
-        const id = await idOf('b');
-        const text = await queueText(id.slice(0, 8), '');
-        expect(text).toContain(`Moved ${id}: priority=14, first in line. Nothing running was stopped.`);
-        expect((await section('Waiting'))[0]).toMatch(/branch=dean\/b .*priority=14 \(set by hand\)/);
-        expect(a.runs()).toBe(1);
-        expect((await section('Running')).join('\n')).toContain('branch=dean/a ');
-
+        feature.timer.setNow(2_000);
+        const b = new HeldBuild('b');
+        await settle();
+        const waiting = await section('Waiting');
+        expect(waiting[0]).toMatch(/branch=dean\/b .*priority=15, kind=build/);
+        expect(waiting[1]).toMatch(/branch=dean\/deploy .*priority=35, kind=deploy/);
         await a.end();
         await settle();
         expect(b.runs()).toBe(1);
@@ -400,31 +356,201 @@ describe('priority: kinds first by config, and one entry reordered by hand', () 
         await deploy.end();
     });
 
-    it('wp-build-queue --priority <id>:<n> sets a priority; a running id, an unknown id and a bad value are refused', async () => {
-        homeConfig({ maxConcurrentBuilds: 1 });
+    it('kindPriority in ~/.webpieces/config.json puts deploys first instead', async () => {
+        homeConfig({ maxConcurrentBuilds: 1, kindPriority: ['deploy', 'build'] });
         const a = new HeldBuild('a');
-        await settle();
-        const deploy = new HeldWork(WORK_KIND_DEPLOY, 'deploy');
         await settle();
         const b = new HeldBuild('b');
         await settle();
-        const id = await idOf('b');
-        expect(await queueText('', `${id}:3`)).toContain(`Re-prioritized ${id}: priority=3.`);
-        expect((await section('Waiting'))[0]).toMatch(/branch=dean\/b .*priority=3 \(set by hand\)/);
-
-        await expect(queueText('', `${await idOf('a')}:1`)).rejects.toThrow(/is already running — priority only orders/);
-        await expect(queueText('', 'nope:1')).rejects.toThrow(/no build or deploy with id nope is in line/);
-        await expect(queueText('', 'just-an-id')).rejects.toBeInstanceOf(RuleFailError);
-
+        const deploy = new HeldWork(WORK_KIND_DEPLOY, 'deploy');
+        await settle();
+        const waiting = await section('Waiting');
+        expect(waiting[0]).toMatch(/branch=dean\/deploy .*priority=15/);
+        expect(waiting[1]).toMatch(/branch=dean\/b .*priority=25/);
         await a.end();
+        await deploy.done;
+        expect(b.runs()).toBe(0);
+        await deploy.end();
         await settle();
         await b.end();
-        await deploy.done;
-        await deploy.end();
     });
 });
 
-describe('the contract additions (#1504): additive, and an older client is never refused', () => {
+describe('--priority NORMAL|HIGH|EMERGENCY: a human\'s escalation, for builds and deploys (#1508)', () => {
+    it('at 47 GB a HIGH deploy is queued at the FRONT and not rejected; a NORMAL deploy is rejected', async () => {
+        asHuman();
+        memory(47);
+        homeConfig({ maxConcurrentBuilds: 2 });
+        const a = new HeldBuild('a');
+        await settle();
+        const b = new HeldBuild('b');
+        await settle();
+        const c = new HeldBuild('c');
+        await settle();
+        const high = new HeldWork(WORK_KIND_DEPLOY, 'high', QueuePriority.HIGH);
+        await settle();
+        const normal = new HeldWork(WORK_KIND_DEPLOY, 'normal');
+        await normal.done;
+        expect(high.error).toBeNull();
+        expect(normal.error?.message).toContain('this deploy was REJECTED');
+        const waiting = await section('Waiting');
+        expect(waiting[0]).toMatch(/branch=dean\/high .*\[HIGH\].*priority=0, kind=deploy/);
+        expect(waiting[1]).toMatch(/branch=dean\/c /);
+        expect(ledger('QUEUED').filter((r: string): boolean => r.includes('\tkind=deploy\tweight=2\tpriority=HIGH\t')))
+            .toHaveLength(1);
+
+        await a.end();
+        await b.end();
+        await high.done;
+        expect(high.work).not.toBeNull();
+        expect(c.runs()).toBe(0);
+        expect(ledger('START').filter((r: string): boolean => r.includes('\tpriority=HIGH\t'))).toHaveLength(1);
+        await high.end();
+        await settle();
+        await c.end();
+    });
+
+    it('at 50 GB in REFUSING, an EMERGENCY build is admitted at once while a HIGH build waits — and the alert says so', async () => {
+        asHuman();
+        homeConfig({ maxConcurrentBuilds: 4, buildMemoryRefuseMarkGb: 48, buildMemoryResumeMarkGb: 40,
+            buildMemoryKillMarkGb: 60 });
+        memory(30);
+        const running = new HeldBuild('running');
+        await settle();
+        memory(50);
+        await tick();
+        const high = new HeldBuild('high', QueuePriority.HIGH);
+        await settle();
+        const urgent = new HeldBuild('urgent', QueuePriority.EMERGENCY);
+        await settle();
+        expect(high.runs()).toBe(0);
+        expect(urgent.runs()).toBe(1);
+        const text = await queueText();
+        expect(text).toContain('Band: REFUSING');
+        expect((await section('Running')).join('\n')).toMatch(/branch=dean\/urgent .*\[EMERGENCY\]/);
+        expect((await section('Waiting'))[0]).toMatch(/branch=dean\/high .*\[HIGH\]/);
+        expect(ledger('START').filter((r: string): boolean => r.includes('\tpriority=EMERGENCY\t'))).toHaveLength(1);
+
+        expect(feature.daemon.alerts).toHaveLength(1);
+        const alert = feature.daemon.alerts[0].message;
+        expect(alert).toContain('EMERGENCY build admitted at once: repo-urgent branch=dean/urgent');
+        expect(alert).toContain('Escalated by a human, with `--priority EMERGENCY` on its own `build` command');
+        expect(alert).toContain('It bypassed: used 50.0 GB ≥ 48 GB refuse mark');
+
+        memory(30);
+        await tick();
+        expect(high.runs()).toBe(1);
+        await urgent.end();
+        await high.end();
+        await running.end();
+    });
+
+    it('past the kill mark the EMERGENCY build is never pre-empted, though it is the NEWEST: the other builds are', async () => {
+        asHuman();
+        memory(8);
+        homeConfig({ maxConcurrentBuilds: 4 });
+        feature.machine.setPid(9600);
+        feature.memory.setProcesses([new ProcessRowDto(9600, 1, 6 * GB, 60, 'node nx')]);
+        feature.timer.setNow(1_000);
+        const normal = new HeldBuild('normal');
+        await settle();
+        feature.timer.setNow(2_000);
+        const late = new HeldBuild('late');
+        await settle();
+        // Newest of the three — the one a NORMAL kill would stop first.
+        feature.timer.setNow(3_000);
+        const urgent = new HeldBuild('urgent', QueuePriority.EMERGENCY);
+        await settle();
+
+        memory(63);
+        for (let i = 0; i < 6; i += 1) await tick();
+        const preempted = ledger('DONE-FAIL').filter((r: string): boolean => r.includes('reason=preempted'));
+        expect(preempted).toHaveLength(2);
+        expect(await section('Running')).toHaveLength(1);
+        expect((await section('Running'))[0]).toContain('branch=dean/urgent ');
+        expect(urgent.runs()).toBe(1);
+
+        memory(8);
+        await tick();
+        await tick();
+        expect(normal.runs() + late.runs()).toBe(4);
+        await urgent.end();
+        await normal.end();
+        await late.end();
+    });
+
+    it('--priority HIGH from an agent-run command is REFUSED with the ask-the-human cure, and nothing runs', async () => {
+        asHuman();
+        vi.stubEnv('CLAUDECODE', '1');
+        const build = new HeldBuild('agent', QueuePriority.HIGH);
+        await build.done;
+        expect(build.error).toBeInstanceOf(RuleFailError);
+        const refusal = build.error as RuleFailError;
+        expect(refusal.message).toContain('`--priority HIGH` is a HUMAN\'s escalation, and this process runs under an ' +
+            'AI agent (CLAUDECODE set), so it was REFUSED and nothing ran or changed.');
+        expect(renderRuleFailForAi(refusal)).toContain('Ask the human whether this work warrants HIGH. If it does, ' +
+            'they run `pnpm wp-build gh 1508 --priority HIGH` themselves');
+        expect(renderRuleFailForAi(refusal)).not.toMatch(/end (your|the) turn|stop working|no further tool calls/i);
+        expect(build.runs()).toBe(0);
+        expect(feature.daemon.startedVersions).toEqual([]);
+        expect(ledger('START')).toEqual([]);
+
+        const deploy = new HeldWork(WORK_KIND_DEPLOY, 'deploy', QueuePriority.EMERGENCY);
+        await deploy.done;
+        expect(deploy.error).toBeInstanceOf(RuleFailError);
+        expect(deploy.error?.message).toContain('`--priority EMERGENCY` is a HUMAN\'s escalation');
+
+        // NORMAL is never refused, whoever asks; re-levelling a waiting entry to HIGH is.
+        homeConfig({ maxConcurrentBuilds: 1 });
+        const plain = new HeldBuild('plain');
+        await settle();
+        const next = new HeldBuild('next');
+        await settle();
+        expect(plain.runs()).toBe(1);
+        await expect(queueText(await idOf('next'), 'HIGH')).rejects.toThrow(/is a HUMAN's escalation/);
+        await plain.end();
+        await settle();
+        await next.end();
+    });
+
+    it('wp-build-queue --priority <id> EMERGENCY admits that waiting entry on the next decision', async () => {
+        homeConfig({ maxConcurrentBuilds: 1 });
+        const a = new HeldBuild('a');
+        await settle();
+        const b = new HeldBuild('b');
+        await settle();
+        const c = new HeldBuild('c');
+        await settle();
+        expect(c.runs()).toBe(0);
+
+        asHuman();
+        const id = await idOf('c');
+        const text = await queueText(id.slice(0, 8), 'emergency');
+        expect(text).toContain(`Set ${id} to EMERGENCY. Nothing running was stopped.`);
+        expect(c.runs()).toBe(1);
+        expect(a.runs()).toBe(1);
+        expect(b.runs()).toBe(0);
+        expect(feature.daemon.alerts[0].message).toContain('Escalated by a human, with `pnpm wp-build-queue --priority ' +
+            `${id.slice(0, 8)} EMERGENCY\``);
+        expect(feature.daemon.alerts[0].message).toContain('It bypassed: all 1 build slots are busy');
+
+        const idB = await idOf('b');
+        expect(await queueText(idB, 'HIGH')).toContain(`Set ${idB} to HIGH.`);
+        expect((await section('Waiting'))[0]).toMatch(/branch=dean\/b .*\[HIGH\].*priority=0 \(set by hand\)/);
+
+        await expect(queueText(await idOf('a'), 'HIGH')).rejects.toThrow(/is already running — a priority level only orders/);
+        await expect(queueText('nope', 'HIGH')).rejects.toThrow(/no build or deploy with id nope is in line/);
+        await expect(queueText(idB, '')).rejects.toBeInstanceOf(RuleFailError);
+        await expect(queueText(idB, '3')).rejects.toThrow(/takes `<id> <LEVEL>`/);
+
+        await c.end();
+        await a.end();
+        await settle();
+        await b.end();
+    });
+});
+
+describe('the contract additions (#1504, #1508): additive, and an older client is never refused', () => {
     async function rawClient(): Promise<MemoryConnection> {
         const connection = await feature.daemon.connect(home(BUILDD_SOCKET_FILE));
         if (connection === null) throw new Error('no daemon listening');
@@ -439,44 +565,54 @@ describe('the contract additions (#1504): additive, and an older client is never
         return received;
     }
 
-    function acquire(id: string, kind: string, rejectable: boolean): AcquireMessage {
+    // eslint-disable-next-line @typescript-eslint/max-params
+    function acquire(id: string, kind: string, rejectable: boolean, priority = ''): AcquireMessage {
         return new AcquireMessage(id, '/repos/r', '', 4242, 'build', 'primary', `dean/${id}`, false, 1, false, 0, 0,
-            kind, 0, rejectable);
+            kind, 0, rejectable, priority);
     }
 
-    it('reject{id,reason} answers only a REJECTABLE build; an older client (no kind, rejectable absent) waits', async () => {
+    it('reject{id,reason} answers only a REJECTABLE NORMAL deploy at the mark; a build, an older client and HIGH wait', async () => {
+        memory(47);
         homeConfig({ maxConcurrentBuilds: 1 });
         const a = new HeldBuild('a');
         await settle();
-        const first = await exchange(await rawClient(), acquire('w1', '', false));
-        expect(first).toEqual([new WaitMessage('w1', 1, 1, 'all 1 build slots are busy')]);
-        const old = await exchange(await rawClient(), acquire('w2', '', false));
-        expect(old).toEqual([new WaitMessage('w2', 2, 2, 'all 1 build slots are busy')]);
-        const fresh = await exchange(await rawClient(), acquire('w3', 'build', true));
+        expect(await exchange(await rawClient(), acquire('b1', 'build', true)))
+            .toEqual([new WaitMessage('b1', 1, 1, 'all 1 build slots are busy')]);
+        const old = await exchange(await rawClient(), acquire('d-old', 'deploy', false));
+        expect(old).toHaveLength(1);
+        expect(old[0]).toBeInstanceOf(WaitMessage);
+        const high = await exchange(await rawClient(), acquire('d-high', 'deploy', true, 'HIGH'));
+        expect(high[0]).toBeInstanceOf(WaitMessage);
+        expect((high[0] as WaitMessage).position).toBe(1);
+        const fresh = await exchange(await rawClient(), acquire('d-new', 'deploy', true));
         expect(fresh).toHaveLength(1);
         expect(fresh[0]).toBeInstanceOf(RejectMessage);
-        expect((fresh[0] as RejectMessage).reason).toContain('2 build(s) already waiting');
+        expect((fresh[0] as RejectMessage).reason).toContain('used memory 47.0 GB is at or above the 45 GB deploy admit mark');
         await a.end();
     });
 
-    it('prioritize{id,priority,first} answers the full id and the priority now in effect', async () => {
+    it('prioritize{id,level} answers the full id and the level now in effect; a #1504 numeric one gets an error', async () => {
         homeConfig({ maxConcurrentBuilds: 1 });
         const a = new HeldBuild('a');
         await settle();
         await exchange(await rawClient(), acquire('waiting-1', 'deploy', false));
-        expect(await exchange(await rawClient(), new PrioritizeMessage('waiting', 7, false, '')))
-            .toEqual([new PrioritizeMessage('waiting-1', 7, false, '')]);
+        expect(await exchange(await rawClient(), new PrioritizeMessage('waiting', 'HIGH', '')))
+            .toEqual([new PrioritizeMessage('waiting-1', 'HIGH', '')]);
+        const numeric = new DaemonCodec().decode('{"type":"prioritize","id":"waiting","priority":3,"first":true,"error":""}');
+        expect(numeric).toBeInstanceOf(PrioritizeMessage);
+        const old = await exchange(await rawClient(), numeric as PrioritizeMessage);
+        expect((old[0] as PrioritizeMessage).error).toContain('no priority level was given');
         await a.end();
     });
 
-    it('the new fields and messages decode, and an older acquire reads as a weight-1, never-refused build', () => {
+    it('the new fields and messages decode, and an older acquire reads as a weight-1, never-refused NORMAL build', () => {
         const codec = new DaemonCodec();
-        for (const m of [new RejectMessage('r', 'why'), new PrioritizeMessage('p', -2, true, 'err')]) {
+        for (const m of [new RejectMessage('r', 'why'), new PrioritizeMessage('p', 'EMERGENCY', 'err')]) {
             expect(codec.decode(codec.encode(m).trimEnd())).toEqual(m);
         }
-        expect(codec.decode('{"type":"acquire","id":"y","kind":"deploy","weight":2,"rejectable":true}'))
-            .toEqual(new AcquireMessage('y', '', '', 0, '', '', '', false, 0, false, 0, 0, 'deploy', 2, true));
+        expect(codec.decode('{"type":"acquire","id":"y","kind":"deploy","weight":2,"rejectable":true,"priority":"HIGH"}'))
+            .toEqual(new AcquireMessage('y', '', '', 0, '', '', '', false, 0, false, 0, 0, 'deploy', 2, true, 'HIGH'));
         expect(codec.decode('{"type":"acquire","id":"z"}'))
-            .toEqual(new AcquireMessage('z', '', '', 0, '', '', '', false, 0, false, 0, 0, '', 0, false));
+            .toEqual(new AcquireMessage('z', '', '', 0, '', '', '', false, 0, false, 0, 0, '', 0, false, ''));
     });
 });

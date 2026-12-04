@@ -2,7 +2,8 @@ import { describe, it, expect, vi } from 'vitest';
 import { RepoRootFinder } from '@webpieces/rules-config';
 
 import { BuildCommand, BuildOptions } from './build-command';
-import { BuildAffected, BuildGateOptions, QUEUE_PLACE_FIFO, QUEUE_PLACE_SKIP } from '../workflow/build-affected';
+import { QueuePriority } from '../buildd/build-daemon-protocol';
+import { BuildAffected, BuildGateOptions, QUEUE_PLACE_FIFO } from '../workflow/build-affected';
 import { BUILD_STAGE, REVIEW_STAGE, FINISH_STAGE } from '../workflow/build-gate-log';
 import { WorkTicket } from '../workflow/work-ticket';
 
@@ -48,7 +49,7 @@ function harness(): Harness {
  * there is no bare `new BuildOptions()` to drift against it.
  */
 function unforced(): BuildOptions {
-    return new BuildOptions(false, new WorkTicket('gh', '1491'));
+    return new BuildOptions(QueuePriority.NORMAL, new WorkTicket('gh', '1491'));
 }
 
 describe('wp-build runs the project build through the ONE shared gate', () => {
@@ -105,28 +106,29 @@ describe('wp-build runs the project build through the ONE shared gate', () => {
 });
 
 /**
- * NOTHING REFUSES any more (#1495): every build waits for the machine-wide build daemon to admit it, inside
- * the gate. `--force` is the one way past the daemon — it skips the line, and changes nothing else.
+ * NOTHING REFUSES any more (#1495, #1508): every build waits for the machine-wide build daemon to admit it, inside
+ * the gate. `--priority` (#1508, replacing `--force`) only says where it stands with the daemon.
  */
 describe('wp-build waits for the build daemon instead of refusing', () => {
-    it('hands every ordinary build to the gate in the FIFO lane', async () => {
+    it('hands every ordinary build to the gate in the FIFO lane, at NORMAL', async () => {
         const h = harness();
         await h.command.run(unforced());
         expect(h.calls.length).toBe(1);
         expect(h.calls[0].queuePlace).toBe(QUEUE_PLACE_FIFO);
+        expect(h.calls[0].priority).toBe(QueuePriority.NORMAL);
     });
 
     /**
-     * `--force` skips the DAEMON and nothing else — the BuildGateOptions handed to the gate are byte-for-byte
-     * the ones an unforced run passes, because `wp-build` runs `buildCommand` verbatim and a flag that
-     * changed the command would stop it being the command the PR gate runs.
+     * `--priority` changes the build's standing with the DAEMON and nothing else — the BuildGateOptions handed to
+     * the gate are byte-for-byte the ones a NORMAL run passes, because `wp-build` runs `buildCommand` verbatim and
+     * a flag that changed the command would stop it being the command the PR gate runs.
      */
-    it('--force skips the daemon, with the identical gate options otherwise', async () => {
-        const forced = harness();
-        await forced.command.run(new BuildOptions(true, new WorkTicket('gh', '1491')));
+    it('--priority EMERGENCY changes only the priority, with the identical gate options otherwise', async () => {
+        const urgent = harness();
+        await urgent.command.run(new BuildOptions(QueuePriority.EMERGENCY, new WorkTicket('gh', '1491')));
         const normal = harness();
         await normal.command.run(unforced());
-        expect(forced.calls[0].queuePlace).toBe(QUEUE_PLACE_SKIP);
-        expect({ ...forced.calls[0], queuePlace: '' }).toEqual({ ...normal.calls[0], queuePlace: '' });
+        expect(urgent.calls[0].priority).toBe(QueuePriority.EMERGENCY);
+        expect({ ...urgent.calls[0], priority: '' }).toEqual({ ...normal.calls[0], priority: '' });
     });
 });

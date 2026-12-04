@@ -11,6 +11,7 @@ import { GatedPrPublisher, PrBodyDraft } from '../workflow/gated-pr-publisher';
 import { GitExec } from '../workflow/git-exec';
 import { MergeState } from '../workflow/merge-state';
 import { SquashSettingsEnforcer } from '../workflow/squash-settings-enforcer';
+import { QueuePriority } from '../buildd/build-daemon-protocol';
 import { BuildCommand, BuildOptions } from './build-command';
 import { WorkTicket } from '../workflow/work-ticket';
 import { IssueReferences } from '../../dashboard/issue-references';
@@ -172,7 +173,7 @@ export class HumanPostPrCommand {
         if (answer !== 'y' && answer !== 'yes') {
             throw new CliExitError(1, 'Please answer Y or N. No PR was pushed or edited.');
         }
-        await this.buildCommand.runStreaming(new BuildOptions(false, ticket));
+        await this.buildCommand.runStreaming(new BuildOptions(QueuePriority.NORMAL, ticket));
         return true;
     }
 

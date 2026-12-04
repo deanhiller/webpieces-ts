@@ -10,9 +10,9 @@ import {
     RetiredHomeConfigKey, RETIRED_HOME_CONFIG_KEYS, EndedExperiment, ENDED_EXPERIMENTS,
 } from './home-config-retired-keys';
 import {
-    ALLOWED_EXPERIMENTAL, ALLOWED_TOP_LEVEL, DEFAULT_MAX_CONCURRENT_BUILDS, DEFAULT_MAX_WAITING_BUILDS,
+    ALLOWED_EXPERIMENTAL, ALLOWED_TOP_LEVEL, DEFAULT_MAX_CONCURRENT_BUILDS,
     DEFAULT_KIND_PRIORITY, HOME_KEY_KIND_PRIORITY, HOME_CONFIG_DIR, HOME_CONFIG_FILE, HOME_EXPERIMENTAL_SECTION, HOME_KEY_BUILD_MEMORY_REFUSE_MARK_GB,
-    HOME_KEY_BUILD_MEMORY_RESUME_MARK_GB, HOME_KEY_BUILD_MEMORY_KILL_MARK_GB, HOME_KEY_MAX_CONCURRENT_BUILDS, HOME_KEY_MAX_WAITING_BUILDS, HOME_KEY_PRIORITY_REPOS,
+    HOME_KEY_BUILD_MEMORY_RESUME_MARK_GB, HOME_KEY_BUILD_MEMORY_KILL_MARK_GB, HOME_KEY_MAX_CONCURRENT_BUILDS, HOME_KEY_DEPLOY_ADMIT_MARK_GB, HOME_KEY_PRIORITY_REPOS,
 } from './home-config-keys';
 import { BuildMemoryMarkOrder } from './build-memory-marks';
 
@@ -156,7 +156,7 @@ export {
     HOME_KEY_MAX_CONCURRENT_BUILDS, DEFAULT_MAX_CONCURRENT_BUILDS, HOME_KEY_BUILD_MEMORY_REFUSE_MARK_GB,
     HOME_KEY_BUILD_MEMORY_RESUME_MARK_GB, HOME_KEY_BUILD_MEMORY_KILL_MARK_GB, DEFAULT_REFUSE_MARK_FRACTION,
     DEFAULT_RESUME_MARK_FRACTION, DEFAULT_KILL_MARK_FRACTION,
-    HOME_KEY_PRIORITY_REPOS, ALLOWED_TOP_LEVEL_STRING_LISTS, HOME_KEY_MAX_WAITING_BUILDS, DEFAULT_MAX_WAITING_BUILDS,
+    HOME_KEY_PRIORITY_REPOS, ALLOWED_TOP_LEVEL_STRING_LISTS, HOME_KEY_DEPLOY_ADMIT_MARK_GB,
     HOME_KEY_KIND_PRIORITY, DEFAULT_KIND_PRIORITY, ALLOWED_TOP_LEVEL, ALLOWED_TOP_LEVEL_NUMBERS, ALLOWED_EXPERIMENTAL,
 } from './home-config-keys';
 
@@ -233,15 +233,14 @@ export class HomeConfig {
     priorityRepos: readonly string[];
 
     /**
-     * TOP-LEVEL `maxWaitingBuilds` (#1504): with this many BUILDS waiting, the build daemon refuses a new build
-     * instead of queueing it. `DEFAULT_MAX_WAITING_BUILDS` (1) when absent. Full contract on
-     * {@link HOME_KEY_MAX_WAITING_BUILDS}.
+     * TOP-LEVEL `deployAdmitMarkGb` (#1508), or null: the build daemon then uses the resume mark. A NORMAL deploy
+     * joining while used memory is at or above it is rejected. Full contract on {@link HOME_KEY_DEPLOY_ADMIT_MARK_GB}.
      */
-    maxWaitingBuilds: number;
+    deployAdmitMarkGb: number | null;
 
     /**
-     * TOP-LEVEL `kindPriority` (#1504): kinds of work, first listed waits first. `DEFAULT_KIND_PRIORITY` (deploy,
-     * terraform, build) when absent. Full contract on {@link HOME_KEY_KIND_PRIORITY}.
+     * TOP-LEVEL `kindPriority` (#1504): kinds of work, first listed waits first. `DEFAULT_KIND_PRIORITY` (build,
+     * terraform, deploy — #1508) when absent. Full contract on {@link HOME_KEY_KIND_PRIORITY}.
      */
     kindPriority: readonly string[];
 
@@ -252,9 +251,10 @@ export class HomeConfig {
     // migration. The absent-file state is constructed in exactly one place — load()'s absent-file branch.
     constructor(
         maxConcurrentBuilds: number, buildMemoryRefuseMarkGb: number | null, buildMemoryResumeMarkGb: number | null,
-        buildMemoryKillMarkGb: number | null, priorityRepos: readonly string[], maxWaitingBuilds: number, kindPriority: readonly string[],
+        buildMemoryKillMarkGb: number | null, priorityRepos: readonly string[], deployAdmitMarkGb: number | null,
+        kindPriority: readonly string[],
     ) {
-        this.maxWaitingBuilds = maxWaitingBuilds;
+        this.deployAdmitMarkGb = deployAdmitMarkGb;
         this.kindPriority = kindPriority;
         this.maxConcurrentBuilds = maxConcurrentBuilds;
         this.buildMemoryRefuseMarkGb = buildMemoryRefuseMarkGb;
@@ -302,7 +302,7 @@ export class HomeConfigService {
             return new HomeConfig(
                 DEFAULT_MAX_CONCURRENT_BUILDS, MARK_FROM_RAM_WHEN_ABSENT, MARK_FROM_RAM_WHEN_ABSENT, MARK_FROM_RAM_WHEN_ABSENT,
                 NO_PRIORITY_REPOS,
-                DEFAULT_MAX_WAITING_BUILDS, DEFAULT_KIND_PRIORITY);
+                MARK_FROM_RAM_WHEN_ABSENT, DEFAULT_KIND_PRIORITY);
         }
         return this.validate(this.parse(raw, this.configPath(homeDir)), this.configPath(homeDir));
     }
@@ -399,14 +399,21 @@ export class HomeConfigService {
             throw new InformAiError(this.error(file, `${outOfOrder}. Fix the values, or delete a mark to derive it ` +
                 'from this machine\'s RAM (refuse 56/64, resume 45/64, kill 62/64).'));
         }
+        const deployAdmit = this.positiveNumberOrAbsent(raw, HOME_KEY_DEPLOY_ADMIT_MARK_GB, file) ?? MARK_FROM_RAM_WHEN_ABSENT;
+        // (#1508) Only against a refuse mark the file NAMES; the daemon checks the resolved pair.
+        const deployProblem = new BuildMemoryMarkOrder().deployProblem(deployAdmit, refuse);
+        if (deployProblem !== '') {
+            throw new InformAiError(this.error(file, `${deployProblem}. Fix the values, or delete "${HOME_KEY_DEPLOY_ADMIT_MARK_GB}" ` +
+                'to admit deploys below the resume mark.'));
+        }
         return new HomeConfig(
             this.readOptionalPositiveInteger(raw, HOME_KEY_MAX_CONCURRENT_BUILDS, file, DEFAULT_MAX_CONCURRENT_BUILDS),
             refuse, resume, kill,
             this.stringListOrAbsent(raw, HOME_KEY_PRIORITY_REPOS, file,
                 'repo names or absolute paths', '["monorepo-nx1"]', 'have no priority lane') ?? NO_PRIORITY_REPOS,
-            this.readOptionalPositiveInteger(raw, HOME_KEY_MAX_WAITING_BUILDS, file, DEFAULT_MAX_WAITING_BUILDS),
+            deployAdmit,
             this.stringListOrAbsent(raw, HOME_KEY_KIND_PRIORITY, file, 'kinds of work, first listed waits first',
-                JSON.stringify(DEFAULT_KIND_PRIORITY), 'wait deploy and terraform work ahead of builds') ??
+                JSON.stringify(DEFAULT_KIND_PRIORITY), 'wait builds first, then terraform, then deploys') ??
                 DEFAULT_KIND_PRIORITY,
         );
     }

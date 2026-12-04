@@ -21,6 +21,7 @@ import {
     VerdictProvenanceService,
 } from '../workflow/verdict-provenance';
 import { WorkTicket } from '../workflow/work-ticket';
+import { QueuePriority } from '../buildd/build-daemon-protocol';
 
 vi.mock('@webpieces/rules-config', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@webpieces/rules-config')>();
@@ -93,7 +94,7 @@ describe('stage ② recovery of an incomplete fixed roster (issue #1087)', () =>
         const command = f.command();
         for (const head of ['updated-1', 'updated-2', 'updated-3']) {
             f.basis.headSha = head;
-            await command.run(new WorkTicket('none', ''));
+            await command.run(new WorkTicket('none', ''), QueuePriority.NORMAL);
             const saved = f.receipts.read(f.root, f.feature);
             expect(saved?.buildHeadSha).toBe(head);
             expect(saved?.buildCommand).toBe('build-current');
@@ -119,7 +120,7 @@ describe('stage ② recovery of an incomplete fixed roster (issue #1087)', () =>
         const f = new RecoveryFixture(2);
         f.reviewersDisabled = true;
         f.basis.headSha = 'updated';
-        await f.command().run(new WorkTicket('none', ''));
+        await f.command().run(new WorkTicket('none', ''), QueuePriority.NORMAL);
         expect(f.report).toHaveBeenCalledOnce();
         expect(f.report.mock.calls[0][0].reviewersSuppressed).toBe(true);
         expect(f.output.join('')).toContain('reviewers suppressed');

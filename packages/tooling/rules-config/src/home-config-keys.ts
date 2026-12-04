@@ -38,7 +38,7 @@ export const HOME_KEY_MAX_CONCURRENT_BUILDS = 'maxConcurrentBuilds';
 /**
  * TOP-LEVEL (#1511): the build daemon's REFUSE mark, in GB of USED memory (total minus what the OS can reclaim
  * without swapping — never swap). When used memory reaches it the daemon stops admitting new builds: they WAIT
- * (a wait, not the `maxWaitingBuilds` refusal that turns a build away). A positive number; absent → 56/64 of
+ * (a wait — a build is never refused, #1508). A positive number; absent → 56/64 of
  * this machine's RAM (56 GB on a 64 GB box), so one default fits every box size.
  *
  * The three marks must be in order — resume < refuse < kill < this machine's RAM. A file whose marks are out
@@ -70,30 +70,29 @@ export const HOME_KEY_BUILD_MEMORY_KILL_MARK_GB = 'buildMemoryKillMarkGb';
  */
 export const HOME_KEY_PRIORITY_REPOS = 'priorityRepos';
 /**
- * TOP-LEVEL (#1504): how many BUILDS may wait in the build daemon's line before it REFUSES a new build at
- * admission instead of queueing it. A positive whole number; absent → `DEFAULT_MAX_WAITING_BUILDS` (1).
+ * TOP-LEVEL (#1508): the build daemon's DEPLOY ADMIT mark, in GB of used memory. A NORMAL deploy joining the line
+ * while used memory is AT OR ABOVE it is REJECTED at once instead of queued — one deploy carries every change
+ * merged before it, so a deploy turned away now ships with the next one, while a refused build is only lost
+ * developer time (Dean, #1508: builds are never refused). Below the mark the deploy queues and is admitted like
+ * everything else (2 slots, never pre-empted). A HIGH or EMERGENCY deploy (human-only) is never rejected for it.
+ * Terraform work is never rejected either; it always queues.
  *
- * With the default, a build that finds a free slot starts, the first build that cannot start waits, and every
- * build after it is refused while any build is waiting — Dean on #1504: deny builds outright while a queue of
- * builds exists, which keeps the machine efficient instead of piling waiting processes (and their memory)
- * behind a backlog. The refusal names this key, the count and what to do instead.
+ * A positive number; absent → the resume mark — `buildMemoryResumeMarkGb`, else 45/64 of this machine's RAM.
+ * It must be ≤ the refuse mark: a file naming both out of order is REJECTED, naming both values.
  *
- * Only waiting BUILDS count, and only builds are refused: deploy and terraform work joining through the public
- * `BuildDaemonQueue` is NEVER refused (it only queues) and a waiting deploy never causes a build's refusal. A
- * build re-announcing itself after a daemon restart or upgrade is never refused either — it was already in
- * line. Only clients of #1504's release or newer can be refused; an older client's build simply queues.
+ * It replaced #1504's backlog refusal of builds, whose key is now a `RETIRED_HOME_CONFIG_KEYS` entry.
  */
-export const HOME_KEY_MAX_WAITING_BUILDS = 'maxWaitingBuilds';
+export const HOME_KEY_DEPLOY_ADMIT_MARK_GB = 'deployAdmitMarkGb';
 /**
  * TOP-LEVEL (#1504): which KINDS of work wait first in the build daemon's line — a JSON array of kinds, first
- * listed goes first, e.g. `["deploy", "terraform", "build"]`. Absent → `DEFAULT_KIND_PRIORITY` (deploy and
- * terraform ahead of builds). A kind the list does not name waits after every kind it does; a name the daemon
- * does not know is ignored, so a newer release's kind is never an error here.
+ * listed goes first, e.g. `["build", "terraform", "deploy"]`. Absent → `DEFAULT_KIND_PRIORITY` (builds first,
+ * #1508). A kind the list does not name waits after every kind it does; a name the daemon does not know is
+ * ignored, so a newer release's kind is never an error here.
  *
- * Precedence in the waiting line, highest first: a priority set by hand (`pnpm wp-build-queue --first <id>` /
- * `--priority <id>:<n>`), then pre-empted builds, then hotfixes, then THIS kind order, then `priorityRepos`
- * within each kind, then first-come first-served. Like every priority it only ORDERS the line: it never
- * pre-empts or stops anything running and never bypasses the memory marks.
+ * Precedence in the waiting line, highest first (#1508): EMERGENCY work (admitted at once, never in line), HIGH
+ * work, then pre-empted builds, then hotfixes, then THIS kind order, then `priorityRepos` within each kind, then
+ * first-come first-served. A level is set by a human with `--priority NORMAL|HIGH|EMERGENCY` on the command or
+ * with `pnpm wp-build-queue --priority <id> <LEVEL>`. Only EMERGENCY bypasses the memory marks and the slots.
  */
 export const HOME_KEY_KIND_PRIORITY = 'kindPriority';
 
@@ -103,13 +102,8 @@ export const HOME_KEY_KIND_PRIORITY = 'kindPriority';
  * and "0 builds allowed" would be a machine that cannot build at all.
  */
 export const DEFAULT_MAX_CONCURRENT_BUILDS = 20;
-/**
- * `maxWaitingBuilds` when absent (#1504): 1 — the first build that cannot start waits, every build after it is
- * refused while it waits (Dean's decision on #1504).
- */
-export const DEFAULT_MAX_WAITING_BUILDS = 1;
-/** `kindPriority` when absent (#1504): deploy and terraform work waits ahead of builds. */
-export const DEFAULT_KIND_PRIORITY: readonly string[] = ['deploy', 'terraform', 'build'];
+/** `kindPriority` when absent (#1508, Dean): builds wait first, then terraform, then deploys. */
+export const DEFAULT_KIND_PRIORITY: readonly string[] = ['build', 'terraform', 'deploy'];
 /** The build daemon's default refuse mark as a fraction of total RAM (#1511): 56 GB of a 64 GB box. */
 export const DEFAULT_REFUSE_MARK_FRACTION = 56 / 64;
 /** The build daemon's default resume mark as a fraction of total RAM (#1511): 45 GB of a 64 GB box. */
@@ -141,7 +135,7 @@ export const DEFAULT_KILL_MARK_FRACTION = 62 / 64;
  */
 export const ALLOWED_TOP_LEVEL_NUMBERS: readonly string[] = [
     HOME_KEY_MAX_CONCURRENT_BUILDS, HOME_KEY_BUILD_MEMORY_REFUSE_MARK_GB, HOME_KEY_BUILD_MEMORY_RESUME_MARK_GB,
-    HOME_KEY_BUILD_MEMORY_KILL_MARK_GB, HOME_KEY_MAX_WAITING_BUILDS,
+    HOME_KEY_BUILD_MEMORY_KILL_MARK_GB, HOME_KEY_DEPLOY_ADMIT_MARK_GB,
 ];
 /** The STRING-ARRAY top-level settings (#1495), walked by the spec with a sample `["some-repo"]`. */
 export const ALLOWED_TOP_LEVEL_STRING_LISTS: readonly string[] = [HOME_KEY_PRIORITY_REPOS, HOME_KEY_KIND_PRIORITY];

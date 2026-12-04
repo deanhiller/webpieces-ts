@@ -64,10 +64,11 @@ export const BUILD_DONE_FAIL = 'DONE-FAIL';
  *                      when the daemon readmits it, under a new id, so a preempted attempt is never the
  *                      build's final word.
  *   - `released`     — not written by the build at all: `wp-build-queue --release` (#1483) closed a build that
- *                      died without its DONE row. Its `exit=137` is nominal; nobody saw how it ended.
+ *                      died without its DONE row. The row has NO `exit=` (#1508): nobody saw how it ended, and a
+ *                      made-up 137 read as "SIGKILL" — a false signal.
  *   - `client-gone`  — not written by the build either: the build daemon (#1506) saw the admitted client's
  *                      connection close while its build still ran and no DONE row existed (a SIGKILLed
- *                      process group), so it wrote the row itself. `exit=137` is nominal here too.
+ *                      process group), so it wrote the row itself. No `exit=` here either (#1508).
  */
 export const REASON_SUCCESS = 'success';
 export const REASON_TASKS_FAILED = 'tasks-failed';
@@ -105,12 +106,6 @@ export const BUILD_MEM = 'MEM';
  * the slack only absorbs `ps`'s whole-second resolution and clock rounding.
  */
 export const PID_START_TOLERANCE_MS = 5_000;
-
-/**
- * The exit a `wp-build-queue --release` DONE-FAIL row records: 128 + SIGKILL, what a killed build would show. The
- * build daemon's `reason=client-gone` row (#1506) records the same nominal code, for the same reason.
- */
-export const RELEASED_EXIT_CODE = 137;
 
 /** `BuildsLog.release` answers: the row was written; or why not. */
 export const RELEASE_WRITTEN = 'WRITTEN';
@@ -415,7 +410,7 @@ export class BuildsLog {
 
     /**
      * The build daemon (#1506): `gone`'s client connection closed while its build was admitted and running —
-     * a killed process group writes no DONE row, so the daemon writes it: `DONE-FAIL`, nominal `exit=137`,
+     * a killed process group writes no DONE row, so the daemon writes it: `DONE-FAIL` with NO `exit=` (#1508),
      * `reason=client-gone`, `took=` from the daemon's admission, `total=` adding the START's `waited=`, and the
      * daemon sampler's `peakMb=`. Only for a START with no DONE yet, checked under the ledger lock, so a client
      * that wrote its own DONE before closing never gets a second row. Returns the ids whose row landed.
@@ -489,7 +484,7 @@ export class BuildsLog {
 
     /**
      * `wp-build-queue --release <id>` (#1483): close a build that died without its DONE row by writing one —
-     * `DONE-FAIL`, `exit=137`, `took=`/`total=` from its START, and `reason=released` so the row says no
+     * `DONE-FAIL` with NO `exit=` (#1508), `took=`/`total=` from its START, and `reason=released` so the row says no
      * build reported it. `id` may be the whole uuid or a unique prefix of one. Writes NOTHING when no START
      * matches, several do, the build already has a DONE, or it is genuinely live (`isLive`) — releasing a
      * running build would let a fifth build start beside it.
@@ -617,10 +612,12 @@ export class BuildsLog {
         ].join('\t');
     }
 
-    // `kind=` and `weight=` (#1504), right after `by=`, for work that went through the build daemon only.
+    // `kind=` and `weight=` (#1504) and `priority=` (#1508), right after `by=`, for work that went through the build
+    // daemon only.
     private workFields(ticket: BuildTicket): string[] {
         const work = ticket.work;
-        return work === null ? [] : [`kind=${this.clip(work.kind, 32)}`, `weight=${String(work.weight)}`];
+        return work === null ? [] : [`kind=${this.clip(work.kind, 32)}`, `weight=${String(work.weight)}`,
+            `priority=${this.clip(work.priority, 32)}`];
     }
 
     private doneRow(ticket: BuildTicket, termination: BuildTermination): string {
@@ -660,7 +657,6 @@ export class BuildsLog {
             `by=${build.by}`,
             `repo=${this.clip(build.repo)}`,
             `took=${String(tookMs)}`,
-            `exit=${String(RELEASED_EXIT_CODE)}`,
             `reason=${REASON_RELEASED}`,
             `pid=${String(this.machine.pid())}`,
             ...(waitedMs === null ? [] : [`total=${String(waitedMs + tookMs)}`]),
@@ -688,7 +684,6 @@ export class BuildsLog {
             `by=${this.field(start, 'by')}`,
             `repo=${this.field(start, 'repo')}`,
             `took=${String(gone.tookMs)}`,
-            `exit=${String(RELEASED_EXIT_CODE)}`,
             `reason=${REASON_CLIENT_GONE}`,
             `pid=${String(this.machine.pid())}`,
             ...(Number.isInteger(waited) ? [`total=${String(waited + gone.tookMs)}`] : []),
