@@ -33,7 +33,7 @@ export class DaemonBuildRequest {
         readonly ticket: string,
         /** (#1504) `build` for every `wp-*` build; `deploy` / `terraform` from the public `BuildDaemonQueue`. */
         readonly kind: WorkKind,
-        /** (#1508) NORMAL, or a human's HIGH / EMERGENCY — already checked by `PriorityEscalation`. */
+        /** (#1508) NORMAL, HIGH, or an EMERGENCY a human already confirmed at the CLI's prompt (#1516). */
         readonly priority: QueuePriority,
     ) {}
 }

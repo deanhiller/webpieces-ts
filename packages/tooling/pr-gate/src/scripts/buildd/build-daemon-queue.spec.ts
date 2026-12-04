@@ -15,8 +15,10 @@ import { BuildAffected, BuildGateOptions, QUEUE_PLACE_FIFO } from '../workflow/b
 import { BUILD_STAGE } from '../workflow/build-gate-log';
 import { WorkTicket } from '../workflow/work-ticket';
 import { RepoConfigFixture } from '../workflow/repo-config-testkit';
-import { AI_HARNESS_ENV } from '../workflow/ai-harness-env';
 import { BuildQueueCommand, BuildQueueOptions } from '../commands/build-queue-command';
+import { PrGateCliApp } from '../pr-gate-cli-app';
+import { PrGateCliExit, PrGateCliInvocation, PrGateCliOutput, PrGateCliStdin } from '../pr-gate-cli-invocation';
+import { EMERGENCY_HUMAN_PROMPT, PriorityEscalation } from './priority-escalation';
 import {
     AcquireMessage, BUILDD_SOCKET_FILE, DaemonCodec, DaemonMessage, PrioritizeMessage, RejectMessage, WaitMessage,
 } from './build-daemon-protocol';
@@ -43,11 +45,12 @@ beforeEach(async () => {
 afterEach(() => {
     output.stop();
     vi.unstubAllEnvs();
+    vi.restoreAllMocks();
 });
 
-/** The command runs at a human's plain terminal: no AI harness env var set (this suite itself runs under one). */
-function asHuman(): void {
-    for (const name of AI_HARNESS_ENV) vi.stubEnv(name, '');
+/** The command runs under an AI agent's harness (#1516: that no longer changes what `--priority` allows). */
+function asAgent(): void {
+    vi.stubEnv('CLAUDECODE', '1');
 }
 
 function home(...parts: string[]): string {
@@ -96,6 +99,83 @@ class HeldBuild {
     async end(): Promise<void> {
         this.finishers.pop()?.(new ScriptedShellRun(`${this.name} built\n`, new ShellTerminationDto(0, null, null)));
         await this.done;
+    }
+
+    runs(): number {
+        return feature.processes.shellCalls.filter((c): boolean => c.args[0] === `build-${this.name}`).length;
+    }
+}
+
+/** One stream a `wp-*` command writes to. */
+class TextSink extends PrGateCliOutput {
+    text = '';
+
+    override write(bytes: string): void {
+        this.text += bytes;
+    }
+}
+
+class NoStdin extends PrGateCliStdin {
+    override read(): string {
+        return '';
+    }
+}
+
+class RecordedExit extends PrGateCliExit {
+    code: number | null = null;
+
+    override exit(code: number): void {
+        this.code = code;
+    }
+}
+
+/** A published `wp-*` command run the way its user runs it — argv in, stdout / stderr / exit code out. */
+class CliRun {
+    readonly done: Promise<void>;
+    readonly exit = new RecordedExit();
+    private readonly out = new TextSink();
+    private readonly err = new TextSink();
+
+    constructor(binName: string, argv: string[], cwd = '/fixture/repo') {
+        this.done = feature.container.get(PrGateCliApp).run(
+            new PrGateCliInvocation(binName, argv, cwd, new NoStdin(), this.out, this.err, this.exit));
+    }
+
+    get stderr(): string {
+        return this.err.text;
+    }
+}
+
+/** `pnpm wp-build gh 1516 <flags>` in a checkout of its own, whose build the test holds open until `end()`. */
+class CliBuild {
+    readonly run: CliRun;
+    private readonly finishers: ((run: ScriptedShellRun) => void)[] = [];
+
+    constructor(readonly name: string, flags: string[]) {
+        const dir = repo(name);
+        vi.spyOn(process, 'cwd').mockReturnValue(dir);
+        feature.processes.respondToShell(`build-${name}`, (): Promise<ScriptedShellRun> =>
+            new Promise<ScriptedShellRun>((resolve: (run: ScriptedShellRun) => void): void => {
+                this.finishers.push(resolve);
+            }));
+        this.run = new CliRun('wp-build', ['gh', '1516', ...flags], dir);
+    }
+
+    get done(): Promise<void> {
+        return this.run.done;
+    }
+
+    get exit(): RecordedExit {
+        return this.run.exit;
+    }
+
+    get stderr(): string {
+        return this.run.stderr;
+    }
+
+    async end(): Promise<void> {
+        this.finishers.pop()?.(new ScriptedShellRun(`${this.name} built\n`, new ShellTerminationDto(0, null, null)));
+        await this.run.done;
     }
 
     runs(): number {
@@ -376,9 +456,9 @@ describe('the waiting line: builds first by default, kindPriority to change it',
     });
 });
 
-describe('--priority NORMAL|HIGH|EMERGENCY: a human\'s escalation, for builds and deploys (#1508)', () => {
+describe('--priority NORMAL|HIGH|EMERGENCY for builds and deploys: HIGH for anyone, EMERGENCY asks for a human (#1508, #1516)', () => {
     it('at 47 GB a HIGH deploy is queued at the FRONT and not rejected; a NORMAL deploy is rejected', async () => {
-        asHuman();
+        asAgent();
         memory(47);
         homeConfig({ maxConcurrentBuilds: 2 });
         const a = new HeldBuild('a');
@@ -411,7 +491,6 @@ describe('--priority NORMAL|HIGH|EMERGENCY: a human\'s escalation, for builds an
     });
 
     it('at 50 GB in REFUSING, an EMERGENCY build is admitted at once while a HIGH build waits — and the alert says so', async () => {
-        asHuman();
         homeConfig({ maxConcurrentBuilds: 4, buildMemoryRefuseMarkGb: 48, buildMemoryResumeMarkGb: 40,
             buildMemoryKillMarkGb: 60 });
         memory(30);
@@ -434,7 +513,10 @@ describe('--priority NORMAL|HIGH|EMERGENCY: a human\'s escalation, for builds an
         expect(feature.daemon.alerts).toHaveLength(1);
         const alert = feature.daemon.alerts[0].message;
         expect(alert).toContain('EMERGENCY build admitted at once: repo-urgent branch=dean/urgent');
-        expect(alert).toContain('Escalated by a human, with `--priority EMERGENCY` on its own `build` command');
+        expect(alert).toContain('stage=build (id ');
+        expect(alert).toContain(') attested=human.');
+        expect(alert).toContain('Escalated by a human who typed `human` at the "are you a human?" prompt, with ' +
+            '`--priority EMERGENCY` on its own `build` command');
         expect(alert).toContain('It bypassed: used 50.0 GB ≥ 48 GB refuse mark');
 
         memory(30);
@@ -446,7 +528,6 @@ describe('--priority NORMAL|HIGH|EMERGENCY: a human\'s escalation, for builds an
     });
 
     it('past the kill mark the EMERGENCY build is never pre-empted, though it is the NEWEST: the other builds are', async () => {
-        asHuman();
         memory(8);
         homeConfig({ maxConcurrentBuilds: 4 });
         feature.machine.setPid(9600);
@@ -479,38 +560,132 @@ describe('--priority NORMAL|HIGH|EMERGENCY: a human\'s escalation, for builds an
         await late.end();
     });
 
-    it('--priority HIGH from an agent-run command is REFUSED with the ask-the-human cure, and nothing runs', async () => {
-        asHuman();
-        vi.stubEnv('CLAUDECODE', '1');
-        const build = new HeldBuild('agent', QueuePriority.HIGH);
-        await build.done;
-        expect(build.error).toBeInstanceOf(RuleFailError);
-        const refusal = build.error as RuleFailError;
-        expect(refusal.message).toContain('`--priority HIGH` is a HUMAN\'s escalation, and this process runs under an ' +
-            'AI agent (CLAUDECODE set), so it was REFUSED and nothing ran or changed.');
-        expect(renderRuleFailForAi(refusal)).toContain('Ask the human whether this work warrants HIGH. If it does, ' +
-            'they run `pnpm wp-build gh 1508 --priority HIGH` themselves');
-        expect(renderRuleFailForAi(refusal)).not.toMatch(/end (your|the) turn|stop working|no further tool calls/i);
-        expect(build.runs()).toBe(0);
+    it('an agent\'s `wp-build --priority HIGH` is accepted with no prompt and waits at the FRONT of the line (#1516)', async () => {
+        asAgent();
+        homeConfig({ maxConcurrentBuilds: 1 });
+        const a = new HeldBuild('a');
+        await settle();
+        const b = new HeldBuild('b');
+        await settle();
+        const high = new CliBuild('high', ['--priority', 'HIGH']);
+        await settle();
+        expect(feature.machine.terminalPrompts).toEqual([]);
+        expect(high.exit.code).toBeNull();
+        const waiting = await section('Waiting');
+        expect(waiting[0]).toMatch(/branch=dean\/high .*\[HIGH\]/);
+        expect(waiting[1]).toMatch(/branch=dean\/b /);
+
+        await a.end();
+        await settle();
+        expect(high.runs()).toBe(1);
+        expect(b.runs()).toBe(0);
+        expect(ledger('START').filter((r: string): boolean => r.includes('\tpriority=HIGH\t'))).toHaveLength(1);
+        expect(ledger('START').filter((r: string): boolean => r.includes('attested='))).toEqual([]);
+        await high.end();
+        await settle();
+        await b.end();
+    });
+
+    it('`wp-build --priority EMERGENCY` with a terminal answering `human` is admitted at once, recorded attested=human', async () => {
+        asAgent();
+        homeConfig({ maxConcurrentBuilds: 1 });
+        const a = new HeldBuild('a');
+        await settle();
+        feature.machine.terminalTypes('human');
+        const urgent = new CliBuild('urgent', ['--priority', 'EMERGENCY']);
+        await settle();
+        expect(feature.machine.terminalPrompts).toEqual([
+            'EMERGENCY bypasses every memory guard and may stop other builds. Are you a human? Type \'human\' to continue: ',
+        ]);
+        expect(urgent.runs()).toBe(1);
+        expect(a.runs()).toBe(1);
+        expect(ledger('START').filter((r: string): boolean => r.includes('\tpriority=EMERGENCY\tattested=human\t')))
+            .toHaveLength(1);
+        expect(feature.daemon.alerts[0].message).toContain('attested=human');
+        await urgent.end();
+        await a.end();
+        expect(urgent.exit.code).toBeNull();
+    });
+
+    it('`wp-build --priority EMERGENCY` answered anything but `human` is refused, and nothing runs', async () => {
+        feature.machine.terminalTypes('yes');
+        const urgent = new CliBuild('urgent', ['--priority', 'EMERGENCY']);
+        // A refusal exits at once; settle() rather than awaiting `done`, which an admitted build never resolves.
+        await settle();
+        expect(urgent.exit.code).toBe(1);
+        expect(urgent.stderr).toContain('the answer to the "are you a human?" prompt was "yes", not `human`');
+        expect(urgent.stderr).toContain('It was REFUSED, and nothing ran or changed.');
+        expect(urgent.runs()).toBe(0);
         expect(feature.daemon.startedVersions).toEqual([]);
         expect(ledger('START')).toEqual([]);
+        expect(ledger('QUEUED')).toEqual([]);
+    });
 
+    it('`wp-build --priority EMERGENCY` with no terminal is refused, naming the human\'s command and --priority HIGH', async () => {
+        asAgent();
+        const urgent = new CliBuild('urgent', ['--priority', 'EMERGENCY']);
+        // A refusal exits at once; settle() rather than awaiting `done`, which an admitted build never resolves.
+        await settle();
+        expect(urgent.exit.code).toBe(1);
+        expect(feature.machine.terminalPrompts).toHaveLength(1);
+        expect(urgent.stderr).toContain('stdin is not a terminal (a piped or agent-run command)');
+        expect(urgent.stderr).toContain('Ask the human to run `pnpm wp-build gh 1516 --priority EMERGENCY` in their own ' +
+            'terminal and type `human` at the prompt.');
+        expect(urgent.stderr).toContain('Or run `pnpm wp-build gh 1516 --priority HIGH` instead: HIGH needs no prompt');
+        expect(urgent.runs()).toBe(0);
+        expect(feature.daemon.startedVersions).toEqual([]);
+        expect(ledger('START')).toEqual([]);
+    });
+
+    it('the refusal, as an agent reads it, never tells it to end its turn (#1516)', async () => {
+        asAgent();
+        const escalation = feature.container.get(PriorityEscalation);
+        const refusal = await escalation.confirm(QueuePriority.EMERGENCY, 'pnpm wp-build gh 1516 --priority EMERGENCY')
+            .then((): null => null, (err: Error): Error => err);
+        expect(refusal).toBeInstanceOf(RuleFailError);
+        const text = renderRuleFailForAi(refusal as RuleFailError);
+        expect(text).toContain('`pnpm wp-build gh 1516 --priority HIGH`');
+        expect(text).not.toMatch(/end (your|the) turn|stop working|no further tool calls/i);
+    });
+
+    it('the gate commands ask the same question: `wp-review-upsert-pr --priority EMERGENCY` with no terminal touches nothing', async () => {
+        const run = new CliRun('wp-review-upsert-pr', ['gh', '1516', '--priority', 'EMERGENCY']);
+        await settle();
+        expect(run.exit.code).toBe(1);
+        expect(run.stderr).toContain('Ask the human to run `pnpm wp-review-upsert-pr gh 1516 --priority EMERGENCY`');
+        expect(feature.git.commandLines()).toEqual([]);
+        expect(feature.processes.shellCalls).toEqual([]);
+    });
+
+    it('wp-build-queue --priority <id> EMERGENCY with no terminal is refused and changes nothing; HIGH needs no prompt', async () => {
+        asAgent();
+        homeConfig({ maxConcurrentBuilds: 1 });
+        const a = new HeldBuild('a');
+        await settle();
+        const b = new HeldBuild('b');
+        await settle();
+        const id = await idOf('b');
+        await expect(queueText(id, 'EMERGENCY')).rejects.toThrow(/stdin is not a terminal/);
+        expect(b.runs()).toBe(0);
+        expect((await section('Waiting'))[0]).not.toMatch(/\[EMERGENCY\]/);
+        expect(feature.daemon.alerts).toEqual([]);
+        expect(await queueText(id, 'HIGH')).toContain(`Set ${id} to HIGH.`);
+        expect(feature.machine.terminalPrompts).toHaveLength(1);
+        await a.end();
+        await settle();
+        await b.end();
+    });
+
+    it('the public client never prompts: an agent\'s EMERGENCY deploy is admitted and recorded attested=human', async () => {
+        asAgent();
         const deploy = new HeldWork(WORK_KIND_DEPLOY, 'deploy', QueuePriority.EMERGENCY);
         await deploy.done;
-        expect(deploy.error).toBeInstanceOf(RuleFailError);
-        expect(deploy.error?.message).toContain('`--priority EMERGENCY` is a HUMAN\'s escalation');
-
-        // NORMAL is never refused, whoever asks; re-levelling a waiting entry to HIGH is.
-        homeConfig({ maxConcurrentBuilds: 1 });
-        const plain = new HeldBuild('plain');
-        await settle();
-        const next = new HeldBuild('next');
-        await settle();
-        expect(plain.runs()).toBe(1);
-        await expect(queueText(await idOf('next'), 'HIGH')).rejects.toThrow(/is a HUMAN's escalation/);
-        await plain.end();
-        await settle();
-        await next.end();
+        expect(deploy.error).toBeNull();
+        expect(deploy.work).not.toBeNull();
+        expect(feature.machine.terminalPrompts).toEqual([]);
+        expect(ledger('START').filter((r: string): boolean => r.includes('\tpriority=EMERGENCY\tattested=human\t')))
+            .toHaveLength(1);
+        await deploy.end();
     });
 
     it('wp-build-queue --priority <id> EMERGENCY admits that waiting entry on the next decision', async () => {
@@ -523,19 +698,23 @@ describe('--priority NORMAL|HIGH|EMERGENCY: a human\'s escalation, for builds an
         await settle();
         expect(c.runs()).toBe(0);
 
-        asHuman();
+        asAgent();
         const id = await idOf('c');
+        feature.machine.terminalTypes('human');
         const text = await queueText(id.slice(0, 8), 'emergency');
+        expect(feature.machine.terminalPrompts).toEqual([EMERGENCY_HUMAN_PROMPT]);
         expect(text).toContain(`Set ${id} to EMERGENCY. Nothing running was stopped.`);
         expect(c.runs()).toBe(1);
         expect(a.runs()).toBe(1);
         expect(b.runs()).toBe(0);
-        expect(feature.daemon.alerts[0].message).toContain('Escalated by a human, with `pnpm wp-build-queue --priority ' +
-            `${id.slice(0, 8)} EMERGENCY\``);
+        expect(feature.daemon.alerts[0].message).toContain('Escalated by a human who typed `human` at the "are you a ' +
+            `human?" prompt, with \`pnpm wp-build-queue --priority ${id.slice(0, 8)} EMERGENCY\``);
         expect(feature.daemon.alerts[0].message).toContain('It bypassed: all 1 build slots are busy');
 
         const idB = await idOf('b');
         expect(await queueText(idB, 'HIGH')).toContain(`Set ${idB} to HIGH.`);
+        // HIGH asks nothing: the one prompt is still the EMERGENCY one above.
+        expect(feature.machine.terminalPrompts).toHaveLength(1);
         expect((await section('Waiting'))[0]).toMatch(/branch=dean\/b .*\[HIGH\].*priority=0 \(set by hand\)/);
 
         await expect(queueText(await idOf('a'), 'HIGH')).rejects.toThrow(/is already running — a priority level only orders/);

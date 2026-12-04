@@ -613,11 +613,13 @@ export class BuildsLog {
     }
 
     // `kind=` and `weight=` (#1504) and `priority=` (#1508), right after `by=`, for work that went through the build
-    // daemon only.
+    // daemon only — then `attested=` (#1516) when somebody vouched for it (an EMERGENCY a human confirmed).
     private workFields(ticket: BuildTicket): string[] {
         const work = ticket.work;
-        return work === null ? [] : [`kind=${this.clip(work.kind, 32)}`, `weight=${String(work.weight)}`,
+        if (work === null) return [];
+        const fields = [`kind=${this.clip(work.kind, 32)}`, `weight=${String(work.weight)}`,
             `priority=${this.clip(work.priority, 32)}`];
+        return work.attested === '' ? fields : [...fields, `attested=${this.clip(work.attested, 32)}`];
     }
 
     private doneRow(ticket: BuildTicket, termination: BuildTermination): string {

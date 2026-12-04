@@ -12,9 +12,10 @@ import { WorkTicket } from '../workflow/work-ticket';
  * `ticket` is the REQUIRED `<tracker> <number>` (or `none`) the build is for (#1491): it names the build's
  * processes `wp-<tracker>-<number>` and is recorded on its ledger rows. It changes nothing about WHAT runs.
  *
- * `priority` (#1508) is the human's `--priority NORMAL|HIGH|EMERGENCY` — where the build stands with the build
+ * `priority` (#1508) is `--priority NORMAL|HIGH|EMERGENCY` — where the build stands with the build
  * daemon, and nothing else. EMERGENCY replaced `--force`: it starts at once like `--force` did, but stays visible
- * in the line, the ledger and the memory accounting. HIGH and EMERGENCY are refused under an AI agent. It does
+ * in the line, the ledger and the memory accounting. HIGH is open to anyone; EMERGENCY is confirmed by a human at
+ * the terminal prompt before this runs (#1516). It does
  * not touch the command, and it must never grow a field that does: `wp-build` runs
  * `commands.pr-gate.buildCommand` verbatim, and a flag that changed the command would make it a different build
  * from the one the PR gate runs — which is the exact drift this bin exists to delete.

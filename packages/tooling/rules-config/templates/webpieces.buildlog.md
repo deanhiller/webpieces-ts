@@ -95,8 +95,8 @@ Every build — `wp-build`, both PR-gate stages, the dev build and the hotfix bu
 one append-only file:
 
 ```
-QUEUED        id=<uuid>  t=<iso>  ms=<epoch>  by=…  kind=…  weight=<n>  priority=<NORMAL|HIGH|EMERGENCY>  repo=…  tree=…  branch=…  ticket=<tracker-number|none>  position=<n>  length=<n>  pid=…
-START         id=<uuid>  t=<iso>  ms=<epoch>  by=<build|review|finish|…>  kind=…  weight=<n>  priority=<NORMAL|HIGH|EMERGENCY>  repo=…  tree=…  cwd=…  branch=…  ticket=<tracker-number|none>  pid=…  wp=<version>  waited=<ms>
+QUEUED        id=<uuid>  t=<iso>  ms=<epoch>  by=…  kind=…  weight=<n>  priority=<NORMAL|HIGH|EMERGENCY>  [attested=human]  repo=…  tree=…  branch=…  ticket=<tracker-number|none>  position=<n>  length=<n>  pid=…
+START         id=<uuid>  t=<iso>  ms=<epoch>  by=<build|review|finish|…>  kind=…  weight=<n>  priority=<NORMAL|HIGH|EMERGENCY>  [attested=human]  repo=…  tree=…  cwd=…  branch=…  ticket=<tracker-number|none>  pid=…  wp=<version>  waited=<ms>
 DONE-SUCCESS  id=<uuid>  …  took=<ms>  pid=…  total=<ms>  peakMb=<n>
 DONE-FAIL     id=<uuid>  …  took=<ms>  exit=<n>  signal=<name>  reason=<why>  pid=…  total=<ms>  peakMb=<n>
 MEM           t=<iso>  ms=<epoch>  running=<n>  queued=<n>  max=<n>  band=<OPEN|COOLING|REFUSING|KILLING|UNKNOWN>  refuseMb=<n>  resumeMb=<n>  killMb=<n>  totalMb=…  usedMb=…  availMb=…  swapUsedMb=…  pressure=<NORMAL|WARN|CRITICAL|UNKNOWN>  pid=…  builds=<id8:mb,…>
@@ -106,7 +106,7 @@ Tab-separated, one line each, deliberately short. `id` is what pairs the rows of
 says whether an unpaired START is a build still running or one that died without writing its DONE row.
 `QUEUED` is written only when the build daemon (below) made the build wait; `kind=`, `weight=` and `priority=`
 appear on the QUEUED and START rows of everything that went through the daemon (`priority=` is the level the
-work joined with — `HIGH` and `EMERGENCY` are a human's escalation); `waited=`, `total=` and
+work joined with, and an `EMERGENCY` row adds `attested=human` — a person typed `human` at the prompt); `waited=`, `total=` and
 `peakMb=` appear on every build that went through the daemon; `took=` is always the BUILD's time alone,
 never the wait. `MEM` is written by the daemon alone, ONE row per 10-second tick while any build runs or
 waits. A `MEM` row whose probe gave no answer carries `probe=unavailable` instead of the memory fields.
@@ -188,14 +188,18 @@ A machine at 50 GB that never reached 56 GB admits freely; one that reached 56 G
   `kindPriority` (default builds, then terraform, then deploys), then `priorityRepos` within a kind, then
   everyone else — first-come first-served within each. Order never pre-empts anything and never bypasses the
   memory marks — only `EMERGENCY` does (below).
-- **`--priority NORMAL|HIGH|EMERGENCY` is a HUMAN's escalation**, the same words for a build and a deploy —
+- **`--priority NORMAL|HIGH|EMERGENCY`** is the same three words for a build and a deploy —
   `pnpm wp-build <tracker> <number> --priority HIGH`, the gate commands, the public `QueuedWorkRequest`, or
   `pnpm wp-build-queue --priority <id> <LEVEL>` for work already waiting. `HIGH` goes to the front of the line
   and a HIGH deploy is never rejected for memory; it still waits for memory and slots and never pre-empts.
   `EMERGENCY` is admitted at once, whatever the band or the slot count, is never rejected or pre-empted, and
   raises a desktop alert naming who escalated it and what it bypassed; past the kill mark the daemon pre-empts
-  the newest OTHER build (never a deploy, never another EMERGENCY). Run under an AI agent, `HIGH` and
-  `EMERGENCY` are REFUSED — the agent asks the human, who runs the command themselves.
+  the newest OTHER build (never a deploy, never another EMERGENCY). **`HIGH` is open to anyone, an AI agent
+  included.** **`EMERGENCY` is a human's word, and it is ASKED for:** the command prints `EMERGENCY bypasses every
+  memory guard and may stop other builds. Are you a human? Type 'human' to continue:` and runs only on the exact
+  answer `human`. With no terminal on stdin (a piped or agent-run command) or any other answer it is refused and
+  nothing runs; the refusal names the command for the human to run in their own terminal, or `--priority HIGH`.
+  The public `QueuedWorkRequest` never prompts — a consumer's CLI that offers EMERGENCY asks its own human first.
 - **With nothing running, one build is admitted anywhere below the kill mark**, so a machine that is just
   busy with other programs still makes progress.
 - **A desktop alert** (macOS, stays until dismissed, at most once per 30 minutes, only at the KILL mark)
@@ -216,7 +220,7 @@ the efficient option — checking every few seconds only spends tokens. To see w
 cat ~/.webpieces/build-queue.status.md      # rewritten on every change by the daemon
 pnpm wp-build-queue                         # the same view, from the daemon; never starts one
 pnpm wp-build-queue --release <id>          # a LEDGER build that died without its DONE row: write it (DONE-FAIL reason=released)
-pnpm wp-build-queue --priority <id> HIGH    # a HUMAN re-levels one WAITING entry: NORMAL | HIGH | EMERGENCY
+pnpm wp-build-queue --priority <id> HIGH    # re-level one WAITING entry: NORMAL | HIGH | EMERGENCY (EMERGENCY asks "are you a human?")
 cat ~/.webpieces/logs/buildd.log            # the daemon's own log: every admit, pre-empt, takeover and alert
 ```
 
@@ -252,7 +256,8 @@ served, and prints once that a newer release is available — the build continue
 
 `pnpm wp-build <tracker> <number> --priority EMERGENCY` is the last resort: the command it runs is byte-for-byte
 the same, it starts at once, and it stays visible in the line, the ledger and the memory accounting. It is a
-human's decision, never a way for an agent past a wait.
+human's decision, typed at the "are you a human?" prompt — never a way for an agent past a wait. An agent that
+needs its build sooner uses `--priority HIGH`.
 
 **Builds outside webpieces bypass the daemon.** A repo's own `ci:local` script, or a plain
 `nx affected` / `nx run-many` typed by hand, never goes through a `wp-*` command, so it neither waits nor

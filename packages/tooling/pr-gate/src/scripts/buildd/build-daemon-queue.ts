@@ -8,7 +8,7 @@ import { BuildDaemonClient, DaemonBuildRequest, DaemonLease } from './build-daem
 import { BuildDaemonHostApi } from './build-daemon-host-api';
 import { BuildDaemonHostClient } from './build-daemon-host-client';
 import { QueuePriority, WORK_KIND_DEPLOY, WORK_KIND_TERRAFORM, WorkPricing } from './build-daemon-protocol';
-import { PriorityEscalation } from './priority-escalation';
+import { ATTESTED_HUMAN } from './priority-escalation';
 
 /**
  * The kinds of work a consumer joins the build daemon's line with (#1504). A `build` is not one of them: builds
@@ -27,8 +27,10 @@ export class QueuedWorkRequest {
         /** The tracker ticket the work is for (`gh 1504`, `none`), recorded as `ticket=` on its ledger rows. */
         readonly ticket: string,
         /**
-         * (#1508) `QueuePriority.NORMAL`, or a HUMAN's `HIGH` / `EMERGENCY` — refused under an AI agent. HIGH waits at
-         * the front of the line and a HIGH deploy is never rejected for memory; EMERGENCY is admitted at once.
+         * (#1508) `QueuePriority.NORMAL`, `HIGH` or `EMERGENCY`. HIGH is open to any caller (#1516): it waits at the
+         * front of the line and a HIGH deploy is never rejected for memory. EMERGENCY is admitted at once, past every
+         * memory guard — and this client NEVER prompts for it: the CONSUMER's CLI asks its human first and passes
+         * EMERGENCY only after they attested (see `QueuePriority.EMERGENCY`). Its ledger rows record `attested=human`.
          */
         readonly priority: QueuePriority,
     ) {}
@@ -64,9 +66,9 @@ export class QueuedWork {
  * `acquire` resolves once the daemon ADMITS the work (it waits in line until then, starting a daemon if none
  * runs). It throws CliExitError when no daemon can be started or reached — webpieces never runs queued work the
  * daemon has not admitted — and when the daemon REJECTS a NORMAL deploy because used memory is at or above the
- * deploy admit mark (#1508: retry later; the next deploy carries the same changes). It throws RuleFailError,
- * before joining anything, for HIGH or EMERGENCY under an AI agent. It writes the work's QUEUED and START rows
- * (`by=deploy kind=deploy weight=2 priority=NORMAL`) and `release` its DONE row, so the ledger shows it beside
+ * deploy admit mark (#1508: retry later; the next deploy carries the same changes). It never reads stdin and never
+ * prompts: a consumer that offers EMERGENCY asks its own human first (#1516). It writes the work's QUEUED and START
+ * rows (`by=deploy kind=deploy weight=2 priority=NORMAL`) and `release` its DONE row, so the ledger shows it beside
  * every build. `status()` is `pnpm wp-build-queue`'s text.
  *
  * Wire it with `new BuildDaemonBindings().bind(container)` beside `new ProcessBindings().bind(container)`; every
@@ -80,10 +82,10 @@ export class BuildDaemonQueue {
 
     /** Wait in the daemon's line until admitted. Throws CliExitError when no daemon can be started or reached. */
     async acquire(request: QueuedWorkRequest, say: (text: string) => void): Promise<QueuedWork> {
-        new PriorityEscalation().assertAllowed(request.priority, `<the ${request.kind} command> --priority ${request.priority}`);
         const weight = this.pricing.weightOf(request.kind);
         const ticket = this.buildsLog.reserve(request.kind, request.checkout, request.ticket,
-            new WorkSize(request.kind, weight, request.priority));
+            new WorkSize(request.kind, weight, request.priority,
+                request.priority === QueuePriority.EMERGENCY ? ATTESTED_HUMAN : ''));
         const lease = await this.daemon.acquire(new DaemonBuildRequest(
             ticket.id, request.checkout, ticket.repo, request.kind, false, request.ticket, request.kind, request.priority), say);
         lease.onQueued((placement: QueuedPlacement): void => this.buildsLog.queued(ticket, request.checkout, placement));

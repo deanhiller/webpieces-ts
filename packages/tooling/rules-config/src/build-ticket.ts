@@ -5,7 +5,11 @@
  * through the daemon. Data-only.
  */
 export class WorkSize {
-    constructor(readonly kind: string, readonly weight: number, readonly priority: string) {}
+    /**
+     * `attested` (#1516) is who vouched for an EMERGENCY — `human` once a person typed it at the prompt — recorded as
+     * `attested=` on the rows; '' for every other level, which writes no field.
+     */
+    constructor(readonly kind: string, readonly weight: number, readonly priority: string, readonly attested: string) {}
 }
 
 /**

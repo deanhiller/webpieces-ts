@@ -6,7 +6,7 @@ import { BranchIdentity } from '@webpieces/repo-workflow-core';
 import { injectable, bindingScopeValues } from 'inversify';
 import { BuildDaemonClient, DaemonBuildRequest, DaemonLease } from '../buildd/build-daemon-client';
 import { QueuePriority, WORK_KIND_BUILD, WorkPricing } from '../buildd/build-daemon-protocol';
-import { PriorityEscalation } from '../buildd/priority-escalation';
+import { ATTESTED_HUMAN } from '../buildd/priority-escalation';
 import { BuildGateLog } from './build-gate-log';
 import { BuildProcessName } from './build-process-name';
 import { StageOutputLog } from './stage-output-log';
@@ -41,8 +41,8 @@ export class BuildGateOptions {
     // build, QUEUE_PLACE_HOTFIX_FIRST for wp-upsert-hotfix-pr. Required, with no default, for the same reason
     // as `stage`: a hotfix that silently queued FIFO is exactly the miss a default would hide.
     queuePlace: QueuePlace;
-    // (#1508) The human's `--priority NORMAL|HIGH|EMERGENCY` — NORMAL from every caller that has no flag. HIGH and
-    // EMERGENCY are refused under an AI agent before anything runs. Required, with no default, like `queuePlace`.
+    // (#1508) `--priority NORMAL|HIGH|EMERGENCY` — NORMAL from every caller that has no flag. EMERGENCY arrives here
+    // only after a human typed `human` at the CLI's prompt (#1516). Required, with no default, like `queuePlace`.
     priority: QueuePriority;
     // The ticket this build is for (#1491): it names the build's processes `wp-<tracker>-<number>` and is
     // recorded as `ticket=` on its ledger rows. Required, with no default — the caller's own args.
@@ -133,8 +133,6 @@ export class BuildAffected {
         // The log's path goes out FIRST, before the command line and before any work (issue #1393): for
         // `wp-build` it is the very first line on stdout, so a caller that backgrounds the build, or whose
         // harness captures the console into a file of its own, already knows which file to read.
-        // (#1508) A HUMAN's escalation only — refused under an AI agent before a log, a ledger row or a daemon.
-        new PriorityEscalation().assertAllowed(opts.priority, `${opts.rerunCommand} --priority ${opts.priority}`);
         const logPath = await this.buildLog.pathFor(repoRoot, opts.stage);
         this.stageConsole.say(this.buildLog.startLine(logPath));
         this.stageConsole.say(`\n${opts.label}: ${buildCommand}\n`);
@@ -162,7 +160,8 @@ export class BuildAffected {
         repoRoot: string, buildCommand: string, logPath: string, stream: boolean, opts: BuildGateOptions,
         say: (text: string) => void,
     ): Promise<BuildTermination> {
-        const size = new WorkSize(WORK_KIND_BUILD, new WorkPricing().weightOf(WORK_KIND_BUILD), opts.priority);
+        const size = new WorkSize(WORK_KIND_BUILD, new WorkPricing().weightOf(WORK_KIND_BUILD), opts.priority,
+            opts.priority === QueuePriority.EMERGENCY ? ATTESTED_HUMAN : '');
         let ticket = this.buildsLog.reserve(opts.stage, repoRoot, opts.ticket.label, size);
         const request = new DaemonBuildRequest(ticket.id, repoRoot, ticket.repo, opts.stage,
             opts.queuePlace === QUEUE_PLACE_HOTFIX_FIRST, opts.ticket.label, WORK_KIND_BUILD, opts.priority);

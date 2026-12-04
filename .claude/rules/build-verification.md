@@ -109,7 +109,7 @@ used memory reaches it until memory cools to a resume mark, and at a kill mark s
 then re-runs by itself, first in line. Nothing refuses on memory; a waiting build is not a hung one, and it starts by itself in the same command — waiting on that
 one call is the efficient option. `ci:local` and a hand-typed `nx affected` bypass the daemon; they
 neither wait nor count. **`.webpieces/instruct-ai/webpieces.buildlog.md` has the ledger's location, its
-row format, the grep recipes, the daemon's settings and status file, and the human-only `--priority HIGH|EMERGENCY` escalation (#1508)** — read it there, not here, for the reason in the corollary in
+row format, the grep recipes, the daemon's settings and status file, and the `--priority HIGH|EMERGENCY` escalation (HIGH open to agents; EMERGENCY asks "are you a human?", #1516)** — read it there, not here, for the reason in the corollary in
 `.claude/rules/no-backwards-compat.md`: a path copied into this hand-written file is exactly what goes
 stale on the next release.
 

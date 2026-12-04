@@ -25,6 +25,10 @@ export class HardLinkCallDto {
  * directory's listing. Symlinks the program makes are kept in memory (`symlinks`), and the test can stage one
  * with `symlinkAt`. `nodeStarts` records every binary it was asked about (`startChecks`) and answers ''
  * unless `failNodeStarts(reason)` was called.
+ *
+ * The terminal (#1516) is ABSENT by default — `askTerminal` answers null, as for a piped or agent-run command.
+ * `terminalTypes(...lines)` makes it a terminal where the person types those lines in order (an exhausted
+ * script reads as end of input, ''); `terminalPrompts` records every question asked.
  */
 export class MockMachineApi extends MachineApi {
     private readonly dead = new Set<number>();
@@ -41,6 +45,10 @@ export class MockMachineApi extends MachineApi {
     readonly symlinks = new Map<string, string>();
     /** Every binary `nodeStarts` was asked about, in order. */
     readonly startChecks: string[] = [];
+    /** Every question `askTerminal` put to the terminal, in order (#1516). */
+    readonly terminalPrompts: string[] = [];
+    // null = no terminal (the default: a spec, like an agent, has none); else the lines typed, in order.
+    private terminalAnswers: string[] | null = null;
 
     constructor(private readonly home: string) {
         super();
@@ -105,6 +113,12 @@ export class MockMachineApi extends MachineApi {
         return this;
     }
 
+    /** stdin is a terminal, and the person types `lines` in answer to successive questions. */
+    terminalTypes(...lines: string[]): this {
+        this.terminalAnswers = [...lines];
+        return this;
+    }
+
     override homeDir(): string {
         return this.home;
     }
@@ -158,5 +172,11 @@ export class MockMachineApi extends MachineApi {
     override nodeStarts(binary: string): string {
         this.startChecks.push(binary);
         return this.startFailure;
+    }
+
+    override askTerminal(prompt: string): Promise<string | null> {
+        this.terminalPrompts.push(prompt);
+        if (this.terminalAnswers === null) return Promise.resolve(null);
+        return Promise.resolve(this.terminalAnswers.shift() ?? '');
     }
 }
