@@ -10,6 +10,7 @@ import {
     HOME_KEY_MAX_CONCURRENT_BUILDS,
     HOME_KEY_BUILD_MEMORY_REFUSE_MARK_GB, HOME_KEY_BUILD_MEMORY_RESUME_MARK_GB, HOME_KEY_BUILD_MEMORY_KILL_MARK_GB,
     HOME_KEY_PRIORITY_REPOS,
+    HOME_KEY_ALLOW_AGENT_BRANCH_PUSH, ALLOWED_EXPERIMENTAL_BOOLEANS,
     ALLOWED_EXPERIMENTAL, ALLOWED_TOP_LEVEL, ALLOWED_TOP_LEVEL_NUMBERS, ALLOWED_TOP_LEVEL_STRING_LISTS,
     HOME_KEY_DOC, HOME_KEY_AI_DOC, DOCUMENTATION_KEYS,
 } from './home-config';
@@ -30,8 +31,8 @@ function fakeHome(): string {
 
 /**
  * A sample value for an understood `experimental.*` key that the loader cannot be reading by accident, so a
- * key read correctly beside an unknown one is actually proven. There is no such key today (#1494, #1495);
- * a future one walks through here automatically.
+ * key read correctly beside an unknown one is actually proven. Every such key today is an OFF-by-default
+ * boolean, so the sample is `true`; a key of another type walks through here automatically.
  */
 function nonDefaultValueFor(key: string): boolean {
     void key;
@@ -229,13 +230,20 @@ describe('PRESENT ~/.webpieces/config.json — rejected shapes', () => {
      * add it and every older release rejects it as unknown. Both rejections block.
      *
      * So every key must load from a file that does not mention it. The test below enumerates the accepted
-     * TOP-LEVEL keys one at a time and asserts each is independently omittable. There is no understood
-     * `experimental.*` key left to walk (#1494 and #1495 ended them all); this pins that, so the day one is
-     * added again it gets its own walked omit-any-key test rather than escaping the invariant.
+     * TOP-LEVEL keys one at a time and asserts each is independently omittable, and the one after it does
+     * the same for every understood `experimental.*` key, so a key added to either list is walked too.
      */
-    it('has no understood experimental key today, so the top-level walk below carries the invariant', () => {
-        expect(ALLOWED_EXPERIMENTAL).toEqual([]);
+    it('accepts a file that omits ANY understood experimental key', () => {
+        expect(ALLOWED_EXPERIMENTAL).toEqual([...ALLOWED_EXPERIMENTAL_BOOLEANS]);
         expect(ALLOWED_TOP_LEVEL).toContain(HOME_EXPERIMENTAL_SECTION);
+        for (const omitted of ALLOWED_EXPERIMENTAL) {
+            const experimental: Record<string, boolean> = {};
+            for (const key of ALLOWED_EXPERIMENTAL) if (key !== omitted) experimental[key] = nonDefaultValueFor(key);
+            const home = fakeHome();
+            writeConfig(home, JSON.stringify({ experimental }));
+            const loaded = new HomeConfigService().load(home);
+            expect(loaded.allowAgentBranchPush).toBe(omitted !== HOME_KEY_ALLOW_AGENT_BRANCH_PUSH);
+        }
     });
 
     // The same invariant for the TOP-LEVEL settings the build daemon reads (#1495).
@@ -468,6 +476,7 @@ describe('an UNKNOWN key is ignored, not rejected — because older releases sha
         expect(loaded.maxConcurrentBuilds).toBe(7);
         expect(loaded.buildMemoryRefuseMarkGb).toBe(7);
         expect(loaded.priorityRepos).toEqual(['some-repo']);
+        expect(loaded.allowAgentBranchPush).toBe(true);
         // …and the section that IS known is still the only one read, so a future sibling section cannot
         // change what this release does.
         expect(ALLOWED_TOP_LEVEL).toContain(HOME_EXPERIMENTAL_SECTION);
@@ -502,8 +511,8 @@ describe('an UNKNOWN key is ignored, not rejected — because older releases sha
         const warnings = captureWarnings((): void => { new HomeConfigService().load(home); });
         expect(warnings).toContain('experimental.some-future-flag');
         expect(warnings).toContain('IGNORED');
-        // No experimental key is understood any more, and the warning says so rather than listing nothing.
-        expect(warnings).toContain('Understood here: nothing.');
+        // …and lists every experimental key this release DOES understand, so a typo can be spotted.
+        for (const key of ALLOWED_EXPERIMENTAL) expect(warnings).toContain(`"${HOME_EXPERIMENTAL_SECTION}.${key}"`);
     });
 
     // The "understood here" list is rendered at the LEVEL the bad key was found, so a mistyped section
@@ -594,6 +603,7 @@ describe('an UNKNOWN key is ignored, not rejected — because older releases sha
         const absent = new HomeConfigService().load(fakeHome());
         expect(loaded.buildQueue).toBe(absent.buildQueue);
         expect(loaded.maxConcurrentBuilds).toBe(absent.maxConcurrentBuilds);
+        expect(loaded.allowAgentBranchPush).toBe(absent.allowAgentBranchPush);
     });
 });
 
@@ -698,6 +708,57 @@ describe('priorityRepos', () => {
  * to this path, so an agent is never blocked from repairing the file the loader just rejected. Every
  * spelling an agent actually writes must resolve, or the carve-out silently does not apply.
  */
+/**
+ * ══ allowAgentBranchPush — one person's opt-in to a plain feature-branch push ═══════════════════════
+ *
+ * The contract, and the one push shape it allows, are on {@link HOME_KEY_ALLOW_AGENT_BRANCH_PUSH}. What
+ * is pinned here is the loader half: OFF in every flavour of "this machine did not opt in", ON only for an
+ * explicit `true`, and a wrong type REJECTED rather than guessed, because a guessed `true` would relax a
+ * push guard nobody chose to relax.
+ */
+describe('experimental.allowAgentBranchPush', () => {
+    it('is one of the keys the cross-version invariants ENUMERATE — not a special case they miss', () => {
+        expect(ALLOWED_EXPERIMENTAL).toContain(HOME_KEY_ALLOW_AGENT_BRANCH_PUSH);
+    });
+    it('is OFF when there is no file at all', () => {
+        expect(new HomeConfigService().load(fakeHome()).allowAgentBranchPush).toBe(false);
+    });
+    it('is OFF when the file has no experimental section', () => {
+        const home = fakeHome();
+        writeConfig(home, JSON.stringify({}));
+        expect(new HomeConfigService().load(home).allowAgentBranchPush).toBe(false);
+    });
+    it('is OFF when the experimental section does not name the key', () => {
+        const home = fakeHome();
+        writeConfig(home, JSON.stringify({ experimental: { 'some-other-flag': true } }));
+        expect(new HomeConfigService().load(home).allowAgentBranchPush).toBe(false);
+    });
+    it('is OFF for an explicit false — declining is not an error', () => {
+        const home = fakeHome();
+        writeConfig(home, JSON.stringify({ experimental: { [HOME_KEY_ALLOW_AGENT_BRANCH_PUSH]: false } }));
+        expect(new HomeConfigService().load(home).allowAgentBranchPush).toBe(false);
+    });
+    it('is ON only for an explicit true', () => {
+        const home = fakeHome();
+        writeConfig(home, JSON.stringify({ experimental: { [HOME_KEY_ALLOW_AGENT_BRANCH_PUSH]: true } }));
+        expect(new HomeConfigService().load(home).allowAgentBranchPush).toBe(true);
+    });
+    it('changes no OTHER setting — one key, one feature', () => {
+        const home = fakeHome();
+        writeConfig(home, JSON.stringify({ experimental: { [HOME_KEY_ALLOW_AGENT_BRANCH_PUSH]: true } }));
+        const loaded = new HomeConfigService().load(home);
+        const absent = new HomeConfigService().load(fakeHome());
+        expect({ ...loaded, allowAgentBranchPush: false }).toEqual({ ...absent });
+    });
+    it('REJECTS a present-but-wrong-type value, naming the key and the fix', () => {
+        const home = fakeHome();
+        writeConfig(home, JSON.stringify({ experimental: { [HOME_KEY_ALLOW_AGENT_BRANCH_PUSH]: 'true' } }));
+        const message = loadError(home).message;
+        expect(message).toContain(`${HOME_EXPERIMENTAL_SECTION}.${HOME_KEY_ALLOW_AGENT_BRANCH_PUSH}`);
+        expect(message).toContain('must be the boolean');
+    });
+});
+
 describe('isHomeConfigPath — the guard carve-out', () => {
     const home = '/home/me';
 
