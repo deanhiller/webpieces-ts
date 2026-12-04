@@ -186,7 +186,7 @@ instalments.
 **Grep the diff:** compare the call-site count for each flag across the diff.
 
 ```bash
-for k in maxConcurrentBuilds buildQueueMemoryGuard; do
+for k in maxConcurrentBuilds buildQueueMemoryGuard allowAgentBranchPush; do
   echo "== $k"; git grep -c "$k" <base> -- packages || true; git grep -c "$k" HEAD -- packages || true
 done
 ```

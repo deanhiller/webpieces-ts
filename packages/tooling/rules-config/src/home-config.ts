@@ -13,6 +13,7 @@ import {
     ALLOWED_EXPERIMENTAL, ALLOWED_TOP_LEVEL, DEFAULT_MAX_CONCURRENT_BUILDS,
     DEFAULT_KIND_PRIORITY, HOME_KEY_KIND_PRIORITY, HOME_CONFIG_DIR, HOME_CONFIG_FILE, HOME_EXPERIMENTAL_SECTION, HOME_KEY_BUILD_MEMORY_REFUSE_MARK_GB,
     HOME_KEY_BUILD_MEMORY_RESUME_MARK_GB, HOME_KEY_BUILD_MEMORY_KILL_MARK_GB, HOME_KEY_MAX_CONCURRENT_BUILDS, HOME_KEY_DEPLOY_ADMIT_MARK_GB, HOME_KEY_PRIORITY_REPOS,
+    HOME_KEY_ALLOW_AGENT_BRANCH_PUSH,
 } from './home-config-keys';
 import { BuildMemoryMarkOrder } from './build-memory-marks';
 
@@ -35,8 +36,8 @@ export { RetiredHomeConfigKey, RETIRED_HOME_CONFIG_KEYS, EndedExperiment, ENDED_
  * This file is MACHINE-GLOBAL: ONE document on the disk, read by EVERY repo on the machine, and those
  * repos are pinned to DIFFERENT webpieces releases. Two rules follow, and they are not negotiable:
  *
- *   (a) NO KEY MAY EVER BE REQUIRED.  `readOptionalPositiveInteger`, `positiveNumberOrAbsent` and
- *       `stringListOrAbsent` are the ONLY readers, and ALL are optional-by-construction. There is no
+ *   (a) NO KEY MAY EVER BE REQUIRED.  `readOptionalPositiveInteger`, `positiveNumberOrAbsent`,
+ *       `stringListOrAbsent` and `readOptionalBoolean` are the ONLY readers, and ALL are optional-by-construction. There is no
  *       `readRequiredBoolean`, no `RequiredHomeFlag`, no `REQUIRED_HOME_FLAGS` — those existed once and were
  *       deleted; do not reintroduce them under any name, in any type.
  *   (b) AN UNKNOWN KEY IS IGNORED, never rejected.  `warnUnknownKeys` warns; nothing throws.
@@ -65,7 +66,8 @@ export { RetiredHomeConfigKey, RETIRED_HOME_CONFIG_KEYS, EndedExperiment, ENDED_
  *                 instruction (#1495: a newer release must never reject what an older one wrote)
  *   WRONG TYPE    a KNOWN key holding a value of the wrong type  → REJECT
  *                 (anything but a positive whole number for `maxConcurrentBuilds`, anything but a
- *                  positive number for a GB mark, anything but an array of strings for `priorityRepos`)
+ *                  positive number for a GB mark, anything but an array of strings for `priorityRepos`,
+ *                  anything but true or false for an `experimental.*` flag)
  *   UNKNOWN KEY   a key no version of this validator has heard of → IGNORED, with a warning
  *   ENDED KEY     an experiment a human ended (ENDED_EXPERIMENTS) → IGNORED, with a one-line notice
  *                 that it can be deleted — never rejected, because OLDER releases on the same machine
@@ -158,6 +160,7 @@ export {
     DEFAULT_RESUME_MARK_FRACTION, DEFAULT_KILL_MARK_FRACTION,
     HOME_KEY_PRIORITY_REPOS, ALLOWED_TOP_LEVEL_STRING_LISTS, HOME_KEY_DEPLOY_ADMIT_MARK_GB,
     HOME_KEY_KIND_PRIORITY, DEFAULT_KIND_PRIORITY, ALLOWED_TOP_LEVEL, ALLOWED_TOP_LEVEL_NUMBERS, ALLOWED_EXPERIMENTAL,
+    HOME_KEY_ALLOW_AGENT_BRANCH_PUSH, ALLOWED_EXPERIMENTAL_BOOLEANS,
 } from './home-config-keys';
 
 /**
@@ -189,6 +192,11 @@ export {
  * reads RAM itself — that is the daemon's memory edge.
  */
 const MARK_FROM_RAM_WHEN_ABSENT = null;
+/**
+ * An `experimental.*` flag for no file and for a file without the key: OFF. Every experiment ships OFF and
+ * stays OFF until a machine writes an explicit `true`, so absent and `false` are the same state.
+ */
+const EXPERIMENT_OFF_WHEN_ABSENT = false;
 /** `priorityRepos` for no file and for a file without the key: no priority lane. */
 const NO_PRIORITY_REPOS: readonly string[] = [];
 /** The value a rejection of a GB mark shows as an EXAMPLE — never applied as a default. */
@@ -244,15 +252,23 @@ export class HomeConfig {
      */
     kindPriority: readonly string[];
 
-    // ALL SEVEN required, no defaults: a defaulted parameter is an old spelling that still typechecks with a
+    /**
+     * EXPERIMENTAL: true lets `pr-creation-or-push-guard` pass ONE narrow shape of plain feature-branch
+     * push. False for no file and for a file without `experimental.allowAgentBranchPush`. The allowed
+     * shape and why the switch lives only in this file are on {@link HOME_KEY_ALLOW_AGENT_BRANCH_PUSH}.
+     */
+    allowAgentBranchPush: boolean;
+
+    // ALL EIGHT required, no defaults: a defaulted parameter is an old spelling that still typechecks with a
     // changed meaning, which is exactly the shim this repo does not ship. The arities this class had before
     // issue #1494 ended three experiments and #1495 replaced the build queue with the build daemon are
     // DELETED rather than overloaded, per `.claude/rules/no-backwards-compat.md`: the compile errors ARE the
     // migration. The absent-file state is constructed in exactly one place — load()'s absent-file branch.
+    // eslint-disable-next-line @typescript-eslint/max-params
     constructor(
         maxConcurrentBuilds: number, buildMemoryRefuseMarkGb: number | null, buildMemoryResumeMarkGb: number | null,
         buildMemoryKillMarkGb: number | null, priorityRepos: readonly string[], deployAdmitMarkGb: number | null,
-        kindPriority: readonly string[],
+        kindPriority: readonly string[], allowAgentBranchPush: boolean,
     ) {
         this.deployAdmitMarkGb = deployAdmitMarkGb;
         this.kindPriority = kindPriority;
@@ -261,6 +277,7 @@ export class HomeConfig {
         this.buildMemoryResumeMarkGb = buildMemoryResumeMarkGb;
         this.buildMemoryKillMarkGb = buildMemoryKillMarkGb;
         this.priorityRepos = priorityRepos;
+        this.allowAgentBranchPush = allowAgentBranchPush;
     }
 }
 
@@ -302,7 +319,7 @@ export class HomeConfigService {
             return new HomeConfig(
                 DEFAULT_MAX_CONCURRENT_BUILDS, MARK_FROM_RAM_WHEN_ABSENT, MARK_FROM_RAM_WHEN_ABSENT, MARK_FROM_RAM_WHEN_ABSENT,
                 NO_PRIORITY_REPOS,
-                MARK_FROM_RAM_WHEN_ABSENT, DEFAULT_KIND_PRIORITY);
+                MARK_FROM_RAM_WHEN_ABSENT, DEFAULT_KIND_PRIORITY, EXPERIMENT_OFF_WHEN_ABSENT);
         }
         return this.validate(this.parse(raw, this.configPath(homeDir)), this.configPath(homeDir));
     }
@@ -415,7 +432,29 @@ export class HomeConfigService {
             this.stringListOrAbsent(raw, HOME_KEY_KIND_PRIORITY, file, 'kinds of work, first listed waits first',
                 JSON.stringify(DEFAULT_KIND_PRIORITY), 'wait builds first, then terraform, then deploys') ??
                 DEFAULT_KIND_PRIORITY,
+            this.readOptionalBoolean(experimental, HOME_KEY_ALLOW_AGENT_BRANCH_PUSH, file, EXPERIMENT_OFF_WHEN_ABSENT),
         );
+    }
+
+    /**
+     * The `experimental.*` boolean reader. An absent key falls back to `whenAbsent`, which the caller states
+     * OUT LOUD (`EXPERIMENT_OFF_WHEN_ABSENT`) rather than an "absent means false" buried here. A PRESENT key
+     * of the wrong type is an ERROR: `"allowAgentBranchPush": "yes"` is a file somebody wrote wrongly, not a
+     * file written for a different release, and guessing would turn it into a silent fallback to OFF.
+     */
+    // webpieces-disable no-any-unknown -- see parse()
+    // eslint-disable-next-line @typescript-eslint/max-params
+    private readOptionalBoolean(
+        experimental: Record<string, unknown>, key: string, file: string, whenAbsent: boolean,
+    ): boolean {
+        const value = experimental[key];
+        if (value === undefined) return whenAbsent;
+        if (typeof value !== 'boolean') {
+            throw new InformAiError(this.error(file,
+                `"${HOME_EXPERIMENTAL_SECTION}.${key}" must be the boolean true or false, not ` +
+                `${JSON.stringify(value)}. Remove the quotes, or delete the key.`));
+        }
+        return value;
     }
 
     /**

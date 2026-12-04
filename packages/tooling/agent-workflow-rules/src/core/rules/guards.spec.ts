@@ -2,7 +2,7 @@ import { policyFixture } from '@webpieces/tooling-testkit';
 import { RulePackRegistry } from '@webpieces/rules-config';
 const fixtureRuleRegistry = new RulePackRegistry(policyFixture.manifests());
 import { specTempDirs } from '@webpieces/tooling-testkit';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import { WEBPIECES_TMP_DIR } from '@webpieces/tooling-common';
@@ -11,6 +11,10 @@ import {
     MERGE_IN_PROGRESS_FILE,
     DEFAULT_UPSERT_PR_COMMAND,
     DEFAULT_MERGE_COMPLETE_COMMAND,
+    DEFAULT_MAX_CONCURRENT_BUILDS,
+    DEFAULT_KIND_PRIORITY,
+    HomeConfig,
+    HomeConfigService,
     allRuleNames,
 } from '@webpieces/rules-config';
 import { PrLifecycleGuardConfig } from '../../configs/rule-configs';
@@ -30,6 +34,15 @@ const mergeInProgressGuard = new MergeInProgressGuardRule(
     new PrLifecycleGuardConfig(),
     DEFAULT_MERGE_COMPLETE_COMMAND,
 );
+
+// pr-creation-or-push-guard reads ~/.webpieces/config.json for experimental.allowAgentBranchPush. Pin it
+// OFF so these tests judge the guard every machine gets, not the developer's own opt-in; the opted-in
+// behaviour has its own suite (agent-branch-push.spec.ts).
+beforeEach(() => {
+    vi.spyOn(HomeConfigService.prototype, 'load')
+        .mockReturnValue(new HomeConfig(DEFAULT_MAX_CONCURRENT_BUILDS, null, null, null, [], null, DEFAULT_KIND_PRIORITY, false));
+});
+afterEach(() => { vi.restoreAllMocks(); });
 
 function ctx(command: string, workspaceRoot: string): BashContext {
     return new BashContext(command, workspaceRoot);

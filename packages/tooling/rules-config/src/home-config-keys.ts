@@ -97,6 +97,33 @@ export const HOME_KEY_DEPLOY_ADMIT_MARK_GB = 'deployAdmitMarkGb';
 export const HOME_KEY_KIND_PRIORITY = 'kindPriority';
 
 /**
+ * ─── ONE PERSON'S OPT-IN TO LET THEIR AGENT PUSH ITS OWN FEATURE BRANCH ──────────────────────────────
+ *
+ * When a machine writes `{"experimental": {"allowAgentBranchPush": true}}` into
+ * `~/.webpieces/config.json`, `pr-creation-or-push-guard` lets through ONE shape of push, written as the
+ * WHOLE Bash command:
+ *
+ *     git [-C <dir>] push [-u | --set-upstream] origin <branch>
+ *
+ * and only when `<branch>` is a plain feature branch: not `main`/`master`/`production`, not the dev branch, not
+ * the dev-deploy namespace, not a `/hotfix/` branch, not `HEAD`, and never a refspec (`a:b`, `:b`,
+ * `+b`). Force, `--no-verify`, `--delete`, `--all`, `--mirror`, `--tags`, a `-c` override, an env-var
+ * prefix and a chained command stay blocked. So do `gh pr create` and `gh pr edit`: opening a PR still
+ * goes through the gated flow. Every allowed push is a decision-log line naming this key.
+ *
+ * Why it exists: in some setups the agent pushes its own new feature branch, and the guard left two
+ * ways to do that: a human typing the push, or a `git -c … push` that slipped past the pattern (the
+ * guard now catches that form too). It is configurable per user, so the switch is HERE and only here: a
+ * key in the TRACKED `webpieces.config.json` rides in a branch, and a branch must not be able to relax
+ * the guard that judges its own push.
+ *
+ * It is an `experimental.*` flag, so `.claude/rules/experiments.md` applies in full: it ships OFF, an AI
+ * never deletes it, renames it, widens what it allows or flips its default, and the guard never names it
+ * to an agent on a machine that has not opted in. A HUMAN sets it, by hand.
+ */
+export const HOME_KEY_ALLOW_AGENT_BRANCH_PUSH = 'allowAgentBranchPush';
+
+/**
  * `maxConcurrentBuilds` when absent (#1495): 20 — deliberately high, because the build daemon admits by
  * used MEMORY and the count is only an emergency ceiling (Dean's decision on #1495). It is not an experiment,
  * and "0 builds allowed" would be a machine that cannot build at all.
@@ -145,10 +172,10 @@ export const ALLOWED_TOP_LEVEL: readonly string[] = [
 /**
  * The understood `experimental.*` keys, by VALUE TYPE — because the spec walks these lists to build a
  * sample document, and a sample that wrote the wrong type into a key would be rejected by the very loader
- * it is testing. There is NO understood key today: the boolean list went with the three experiments a human
- * ended on issue #1494, and the numeric one with the two a human ended on #1495 (`maxConcurrentBuilds` moved
- * to the top level). A future key gets its own typed list beside this one, and the section itself stays
- * allowed so a file that still carries ended keys loads.
+ * it is testing. The boolean list's three earlier keys went with the experiments a human ended on issue #1494,
+ * and the numeric list with the two a human ended on #1495 (`maxConcurrentBuilds` moved to the top level);
+ * the boolean list now holds `allowAgentBranchPush` alone. A key of another type gets its own typed list beside
+ * it, and the section itself stays allowed so a file that still carries ended keys loads.
  *
  * `ALLOWED_EXPERIMENTAL` stays the ONE list the validator warns against — derived, never hand-maintained
  * beside the typed list, so it cannot fall out of step.
@@ -171,4 +198,6 @@ export const ALLOWED_TOP_LEVEL: readonly string[] = [
  * human-ended retirement looks like — issue #1494 is one: Dean's decision, recorded on the issue, ended
  * `whole-repo-build-guard`, `orphan-dir-sweep` and `turnOffAllReviewers` (see ENDED_EXPERIMENTS).
  */
-export const ALLOWED_EXPERIMENTAL: readonly string[] = [];
+/** The understood BOOLEAN `experimental.*` keys, walked by the spec with a sample `true`. */
+export const ALLOWED_EXPERIMENTAL_BOOLEANS: readonly string[] = [HOME_KEY_ALLOW_AGENT_BRANCH_PUSH];
+export const ALLOWED_EXPERIMENTAL: readonly string[] = [...ALLOWED_EXPERIMENTAL_BOOLEANS];
