@@ -105,6 +105,7 @@ graph TD
     PrGateApp["PrGateApp"]:::controller
     PrMerger["PrMerger"]
     PrNumberPredictor["PrNumberPredictor"]
+    PriorityEscalation["PriorityEscalation"]
     ProvenanceEnforcer["ProvenanceEnforcer"]
     PushDevStateStore["PushDevStateStore"]
     ReapOutcomeSignal["ReapOutcomeSignal"]
@@ -209,6 +210,7 @@ graph TD
     BuildQueueCommand --> BuildDaemonClient
     BuildQueueCommand --> BuildsLog
     BuildQueueCommand --> MachineApi
+    BuildQueueCommand --> PriorityEscalation
     BuildQueueCommand --> TimerApi
     BuildsLog --> DotWebpieces
     BuildsLog --> MachineApi
@@ -422,6 +424,7 @@ graph TD
     PrGateApp --> WriteReviewFixesCommand
     PrMerger --> NativeProcessApi
     PrNumberPredictor --> NativeProcessApi
+    PriorityEscalation --> MachineApi
     ProvenanceEnforcer --> AiBranchName
     ProvenanceEnforcer --> GitProcessApi
     ProvenanceEnforcer --> ReviewJsonService

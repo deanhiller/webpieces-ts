@@ -64,6 +64,7 @@ export class PrGateCliApp {
         private readonly writeReviewInput: WriteReviewInput,
         private readonly writeReviewFixesInput: WriteReviewFixesInput,
         private readonly workTicketArgs: WorkTicketArgs,
+        private readonly escalation: PriorityEscalation,
     ) {}
 
     async run(invocation: PrGateCliInvocation): Promise<void> {
@@ -104,7 +105,7 @@ export class PrGateCliApp {
             const usage = this.finishUpsertUsage();
             const args = this.parse(invocation, usage);
             const ticket = this.workTicketArgs.parse(usage.command, args.positionals);
-            await this.app.finishUpsertPr(ticket, this.priorityOf(args, `pnpm ${usage.command} ${ticket.args}`));
+            await this.app.finishUpsertPr(ticket, await this.priorityOf(args, `pnpm ${usage.command} ${ticket.args}`));
             return true;
         }
         if (binName === 'wp-start-upsert-pr') {
@@ -166,7 +167,7 @@ export class PrGateCliApp {
             const usage = this.reviewUpsertUsage();
             const args = this.parse(invocation, usage);
             const ticket = this.workTicketArgs.parse(usage.command, args.positionals);
-            await this.app.reviewUpsertPr(ticket, this.priorityOf(args, `pnpm ${usage.command} ${ticket.args}`));
+            await this.app.reviewUpsertPr(ticket, await this.priorityOf(args, `pnpm ${usage.command} ${ticket.args}`));
             return true;
         }
         if (binName === 'wp-await-reviews') {
@@ -188,7 +189,7 @@ export class PrGateCliApp {
         if (binName === 'wp-build') {
             const args = this.parse(invocation, this.buildUsage());
             const ticket = this.workTicketArgs.parse('wp-build', args.positionals);
-            await this.app.build(new BuildOptions(this.priorityOf(args, `pnpm wp-build ${ticket.args}`), ticket));
+            await this.app.build(new BuildOptions(await this.priorityOf(args, `pnpm wp-build ${ticket.args}`), ticket));
             return true;
         }
         if (binName === 'wp-build-queue') {
@@ -324,9 +325,14 @@ export class PrGateCliApp {
         return this.workTicketArgs.parse(usage.command, this.parse(invocation, usage).positionals);
     }
 
-    /** (#1508) `--priority NORMAL|HIGH|EMERGENCY`, NORMAL when absent; a misspelling refuses naming the three words. */
-    private priorityOf(args: CliArgSet, command: string): QueuePriority {
-        return new PriorityEscalation().parse(args.has(PRIORITY) ? args.value(PRIORITY) : '', command);
+    /**
+     * (#1508) `--priority NORMAL|HIGH|EMERGENCY`, NORMAL when absent; a misspelling refuses naming the three words.
+     * (#1516) EMERGENCY asks "are you a human?" on the terminal HERE, before the command touches anything.
+     */
+    private async priorityOf(args: CliArgSet, command: string): Promise<QueuePriority> {
+        const level = this.escalation.parse(args.has(PRIORITY) ? args.value(PRIORITY) : '', command);
+        await this.escalation.confirm(level, `${command} ${PRIORITY} ${level}`, `${command} ${PRIORITY} ${QueuePriority.HIGH}`);
+        return level;
     }
 
     private async noArgs(
@@ -363,7 +369,8 @@ export class PrGateCliApp {
                     PRIORITY,
                     'Re-level ONE waiting build or deploy: `--priority <id> <LEVEL>`, the id (or a unique prefix) then ' +
                         'NORMAL | HIGH | EMERGENCY. HIGH goes to the front of the line; EMERGENCY is admitted on the next ' +
-                        'decision past the memory marks and the slots. HIGH and EMERGENCY are a HUMAN\'s escalation.',
+                        'decision past the memory marks and the slots. HIGH is open to anyone, agents included; ' +
+                        'EMERGENCY asks "are you a human?" on the terminal first.',
                     true,
                 ),
             ],
@@ -375,9 +382,9 @@ export class PrGateCliApp {
     private priorityFlag(): CliFlag {
         return new CliFlag(
             PRIORITY,
-            'NORMAL (default), HIGH or EMERGENCY — a HUMAN\'s escalation, refused under an AI agent. HIGH waits at the ' +
-                'front of the build daemon\'s line; EMERGENCY starts at once past the memory marks and the slots, and ' +
-                'raises a desktop alert.',
+            'NORMAL (default), HIGH or EMERGENCY. HIGH (anyone, agents included) waits at the front of the build ' +
+                'daemon\'s line; EMERGENCY asks "are you a human?" on the terminal, then starts at once past the memory ' +
+                'marks and the slots, and raises a desktop alert.',
             true,
         );
     }

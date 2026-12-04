@@ -547,7 +547,7 @@ describe('a client gone mid-build: the daemon writes its DONE row (#1506)', () =
         feature.machine.setPid(9500);
         const dir = repo('raw');
         const buildsLog = feature.container.get(BuildsLog);
-        const ticket = buildsLog.reserve('review', dir, 'gh-1506', new WorkSize('build', 1, 'NORMAL'));
+        const ticket = buildsLog.reserve('review', dir, 'gh-1506', new WorkSize('build', 1, 'NORMAL', ''));
         const client = await rawClient();
         const replies = await exchange(client, new AcquireMessage(
             ticket.id, ticket.repo, 'gh 1506', 9500, 'review', 'primary', 'dean/raw', false, 1, false, 0, 0, 'build', 1, true, ''));

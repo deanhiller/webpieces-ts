@@ -86,7 +86,7 @@ export type WorkKind = typeof WORK_KIND_BUILD | typeof WORK_KIND_DEPLOY | typeof
 export const DEPLOY_WEIGHT = 2;
 
 /**
- * (#1508) How urgently a human wants one build or deploy run — the same three words on `wp-build`, the gate
+ * (#1508) How urgently one build or deploy should run — the same three words on `wp-build`, the gate
  * commands, `wp-build-queue --priority <id> <LEVEL>` and the public `QueuedWorkRequest`.
  *
  *   NORMAL     the default: the waiting line's ordinary rules.
@@ -95,11 +95,20 @@ export const DEPLOY_WEIGHT = 2;
  *   EMERGENCY  admitted NOW, whatever the memory band or the slot count; never rejected and never pre-empted
  *              itself. Past the kill mark the daemon pre-empts the newest OTHER build. It raises a desktop alert.
  *
- * HIGH and EMERGENCY are a HUMAN's escalation: run under an AI agent they are refused (`PriorityEscalation`).
+ * HIGH is open to every caller, an AI agent included (#1516). EMERGENCY is a HUMAN's word, ASKED for on the terminal.
  */
 export enum QueuePriority {
     NORMAL = 'NORMAL',
+    /** Open to any caller, an AI agent included (#1516): no prompt, no check. */
     HIGH = 'HIGH',
+    /**
+     * A HUMAN's word (#1516). `wp-build`, the gate commands and `wp-build-queue --priority <id> EMERGENCY` ask "are you
+     * a human?" on the terminal and refuse without the exact answer `human` (or without a terminal at all).
+     *
+     * The public `QueuedWorkRequest` NEVER prompts and never reads stdin — a library cannot know whose terminal it
+     * has. A consumer's CLI (e.g. a deploy script) that offers EMERGENCY must ask its own human first and pass
+     * EMERGENCY only after they attested; the ledger rows and the desktop alert record `attested=human`.
+     */
     EMERGENCY = 'EMERGENCY',
 }
 

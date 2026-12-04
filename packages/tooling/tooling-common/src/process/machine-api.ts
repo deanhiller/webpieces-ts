@@ -1,7 +1,7 @@
 import { ProcessEdgeCopies } from './process-edge-copies';
 
 /**
- * THE machine edge (#1474): the three facts about the computer that machine-wide build coordination reads —
+ * THE machine edge (#1474): the facts about the computer that machine-wide build coordination reads —
  * whose home directory holds `~/.webpieces`, which process this is, and whether another process is still
  * alive. Production answers from node and the kernel (`MachineClient`); a feature test binds
  * `MockMachineApi` from `@webpieces/tooling-testkit`, so a spec never reads or writes the developer's real
@@ -72,5 +72,13 @@ export abstract class MachineApi {
      * Never throws.
      */
     abstract nodeStarts(binary: string): string;
+
+    /**
+     * Ask the person at this process's terminal one question (#1516) and return the line they typed, or null
+     * when stdin is NOT a terminal — a piped, scripted or agent-run command, where nobody can answer. End of
+     * input before a line is ''. This is how `--priority EMERGENCY` asks "are you a human?"; a feature test
+     * scripts the answer (or the absence of a terminal) on `MockMachineApi`, so no spec ever reads real stdin.
+     */
+    abstract askTerminal(prompt: string): Promise<string | null>;
 }
 new ProcessEdgeCopies().register(MachineApi);

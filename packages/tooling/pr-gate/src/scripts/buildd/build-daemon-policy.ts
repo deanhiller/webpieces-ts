@@ -27,7 +27,7 @@ export class DaemonEntry {
     observedMb = 0;
     /** In a `priorityRepos` repo (#1495) — decided by the daemon from `~/.webpieces/config.json` on every decision. */
     priority = false;
-    /** (#1508) NORMAL | HIGH | EMERGENCY — what it joined with, or what a human set with `wp-build-queue --priority`. */
+    /** (#1508) NORMAL | HIGH | EMERGENCY — what it joined with, or what was set by hand with `wp-build-queue --priority`. */
     level: QueuePriority;
     /** (#1508) True once `wp-build-queue --priority <id> <LEVEL>` re-levelled it. */
     levelSetByHand = false;

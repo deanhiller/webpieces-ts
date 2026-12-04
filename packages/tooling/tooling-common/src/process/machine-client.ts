@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import * as readline from 'readline';
 import { bindingScopeValues, injectable } from 'inversify';
 
 import { toError } from '../to-error';
@@ -178,6 +179,23 @@ export class MachineClient extends MachineApi {
         if (result.code === 0) return '';
         const line = result.stderr.split('\n').map((l: string): string => l.trim()).find((l: string): boolean => l !== '');
         return line ?? `exit ${String(result.code)}`;
+    }
+
+    override askTerminal(prompt: string): Promise<string | null> {
+        if (process.stdin.isTTY !== true) return Promise.resolve(null);
+        const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
+        return new Promise<string | null>((resolve: (answer: string | null) => void): void => {
+            let answered = false;
+            rl.question(prompt, (answer: string): void => {
+                answered = true;
+                rl.close();
+                resolve(answer);
+            });
+            // EOF (Ctrl-D) before a line is an empty answer, which every caller refuses.
+            rl.on('close', (): void => {
+                if (!answered) resolve('');
+            });
+        });
     }
 
     // True when both paths exist and are one inode — what a concurrent `ensureHardLink` leaves behind.

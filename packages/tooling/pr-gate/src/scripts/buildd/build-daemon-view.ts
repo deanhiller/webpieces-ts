@@ -99,7 +99,8 @@ export class BuildDaemonView {
             ? `\`pnpm wp-build-queue --priority ${e.id.slice(0, 8)} EMERGENCY\``
             : `\`--priority EMERGENCY\` on its own \`${a.stage}\` command (pid ${String(a.pid)})`;
         return `EMERGENCY ${e.kind} admitted at once: ${path.basename(a.repo)} branch=${a.branch || '?'} ` +
-            `ticket=${a.ticket || '?'} stage=${a.stage} (id ${e.id}).\n\nEscalated by a human, with ${how}.\n\n` +
+            `ticket=${a.ticket || '?'} stage=${a.stage} (id ${e.id}) attested=human.\n\nEscalated by a human who typed ` +
+            `\`human\` at the "are you a human?" prompt, with ${how}.\n\n` +
             `It bypassed: ${emergency.bypassed}. It is never pre-empted; past the ${this.policy.mark(s.limits.killMb)} ` +
             `kill mark the daemon stops the newest OTHER build instead.\n\nMemory: ${this.memoryLine(s)}`;
     }

@@ -45,7 +45,8 @@ export class BuildQueueOptions {
  *
  * `--priority <id> <LEVEL>` (#1508) re-levels ONE waiting build or deploy by hand — NORMAL, HIGH (the front of
  * the line) or EMERGENCY (admitted on the next decision, past the memory marks and the slots). The daemon applies
- * it live and never stops anything running. HIGH and EMERGENCY are a human's escalation: refused under an agent.
+ * it live and never stops anything running. HIGH is open to anyone; EMERGENCY asks "are you a human?" on the
+ * terminal first and changes nothing without the exact answer `human` (#1516).
  *
  * `--release <id>` (#1483) is the ONE ledger-writing form: it closes a ledger build that died without its DONE row
  * (a SIGKILL, a closed terminal) by writing that row — `DONE-FAIL reason=released`, with no `exit=` (#1508). It refuses, writing nothing, for
@@ -61,6 +62,7 @@ export class BuildQueueCommand {
         private readonly buildsLog: BuildsLog,
         private readonly machine: MachineApi,
         private readonly timer: TimerApi,
+        private readonly escalation: PriorityEscalation,
     ) {}
 
     async run(options: BuildQueueOptions, write: (text: string) => void): Promise<void> {
@@ -95,7 +97,8 @@ export class BuildQueueCommand {
                     `${JSON.stringify(`${id} ${levelText}`.trim())}. Nothing was changed.`,
                 undefined, undefined, [new Option('e.g. `pnpm wp-build-queue --priority 3f2a9c1e HIGH`', true)]);
         }
-        new PriorityEscalation().assertAllowed(level, `pnpm wp-build-queue --priority ${id} ${level}`);
+        await this.escalation.confirm(level, `pnpm wp-build-queue --priority ${id} ${level}`,
+            `pnpm wp-build-queue --priority ${id} ${QueuePriority.HIGH}`);
         const reply = await this.daemon.prioritize(id, level);
         const list = new Option('Run `pnpm wp-build-queue` with no arguments to see the waiting line and every id.');
         if (reply === null) {

@@ -753,6 +753,14 @@
                     "level": 3
                 },
                 {
+                    "id": "PriorityEscalation",
+                    "className": "PriorityEscalation",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/pr-gate/src/scripts/buildd/priority-escalation.ts",
+                    "level": 2
+                },
+                {
                     "id": "ProvenanceEnforcer",
                     "className": "ProvenanceEnforcer",
                     "kind": "class",
@@ -1644,6 +1652,15 @@
                     "tokenKey": "class:packages/tooling/tooling-common/src/process/machine-api.ts#MachineApi",
                     "paramName": "machine",
                     "paramType": "MachineApi"
+                },
+                {
+                    "from": "BuildQueueCommand",
+                    "to": "PriorityEscalation",
+                    "injection": "type",
+                    "token": "PriorityEscalation",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/buildd/priority-escalation.ts#PriorityEscalation",
+                    "paramName": "escalation",
+                    "paramType": "PriorityEscalation"
                 },
                 {
                     "from": "BuildQueueCommand",
@@ -3561,6 +3578,15 @@
                     "tokenKey": "class:packages/tooling/tooling-common/src/process/native-process-api.ts#NativeProcessApi",
                     "paramName": "processes",
                     "paramType": "NativeProcessApi"
+                },
+                {
+                    "from": "PriorityEscalation",
+                    "to": "MachineApi",
+                    "injection": "type",
+                    "token": "MachineApi",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/process/machine-api.ts#MachineApi",
+                    "paramName": "machine",
+                    "paramType": "MachineApi"
                 },
                 {
                     "from": "ProvenanceEnforcer",
