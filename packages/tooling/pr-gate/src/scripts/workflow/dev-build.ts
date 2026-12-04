@@ -1,6 +1,7 @@
 import { CliExitError, WP_BUILD_PUSH_DEV } from '@webpieces/rules-config';
 import { injectable, bindingScopeValues } from 'inversify';
 
+import { QueuePriority } from '../buildd/build-daemon-protocol';
 import { BuildAffected, BuildGateOptions, QUEUE_PLACE_FIFO } from './build-affected';
 import { DEV_BUILD_STAGE } from './build-gate-log';
 import { DevDeployRefs } from './dev-deploy-refs';
@@ -64,6 +65,7 @@ export class DevBuild {
             DEV_BUILD_STAGE,
             QUEUE_PLACE_FIFO,
             ticket,
+            QueuePriority.NORMAL,
         ));
     }
 }

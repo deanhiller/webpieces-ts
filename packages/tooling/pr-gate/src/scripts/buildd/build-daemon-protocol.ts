@@ -18,25 +18,28 @@
  *   → hello    {protocol, version}               first line on every connection
  *   ← hello    {protocol, version, upgrade}      `upgrade.latest` when the client is OLDER than the daemon
  *   → acquire  {id, repo, ticket, pid, stage, tree, branch, hotfix, enqueuedMs, running, startedMs,
- *               preemptions, kind, weight, rejectable}
+ *               preemptions, kind, weight, rejectable, priority}
  *              running=true RE-ANNOUNCES a build that is already running (after a daemon restart)
  *              kind/weight/rejectable (#1504): what the work is (`build` | `deploy` | `terraform`; absent →
  *              build), how many slots it occupies (absent or < 1 → the kind's price: deploy 2, else 1), and
  *              whether this client understands `reject` on a FIRST join (absent → false: never refused)
+ *              priority (#1508): `NORMAL` | `HIGH` | `EMERGENCY` — absent or unknown → NORMAL
  *   ← wait     {id, position, length, reason}    sent again whenever the position or the reason changes
  *   ← admit    {id}                              start the build now
  *   ← preempt  {id, reason}                      stop the build now; it is requeued at the FRONT and
  *                                                readmitted later with another `admit`. Only ever sent to
  *                                                kind `build` — a deploy or terraform run is never stopped
- *   ← reject   {id, reason}                      (#1504) refused at admission: the waiting line is past
- *                                                `maxWaitingBuilds`. Sent only for a `rejectable` build
+ *   ← reject   {id, reason}                      (#1508) refused at admission: a NORMAL deploy while used memory
+ *                                                is at or above the deploy admit mark. Sent only when `rejectable`;
+ *                                                a build or terraform run is never rejected
  *   → release  {id}                              the build ended
  *   ← release  {id, peakMb}                      its observed process-tree peak, for the ledger
  *   → status   {}                                ← status {text}: the rendered build-queue view
- *   → prioritize {id, priority, first}            (#1504) reorder ONE waiting entry by hand: `id` (or a unique
- *                                                prefix) gets `priority` — lower starts sooner — or, with
- *                                                first=true, goes to the very front. Never touches running work
- *   ← prioritize {id, priority, first, error}     the full id and the priority it now has; `error` says why
+ *   → prioritize {id, level}                     (#1508) re-level ONE waiting entry by hand: `id` (or a unique
+ *                                                prefix) gets `level` NORMAL | HIGH | EMERGENCY. Never touches
+ *                                                running work. A #1504 client's {priority, first} carries no
+ *                                                level and is answered with an `error`
+ *   ← prioritize {id, level, error}              the full id and the level it now has; `error` says why
  *                                                nothing changed ('' when it did)
  *   → takeover {version}                         daemon → daemon: a NEWER daemon asks the running one to
  *   ← takeover {version, accepted}               hand over the lock and socket; an older one is refused
@@ -69,10 +72,11 @@ export const MSG_REJECT = 'reject';
 export const MSG_PRIORITIZE = 'prioritize';
 
 /**
- * The KINDS of work in the daemon's line (#1504). A `build` is pre-emptible and can be refused for backlog; a
- * `deploy` or a `terraform` run is NEVER pre-empted (stopping one half way can leave a stack half shipped) and
- * NEVER refused — it only queues. A kind this release does not know is treated like a deploy: it is never
- * pre-empted or refused, so a newer client's new kind is safe on an older daemon's rules.
+ * The KINDS of work in the daemon's line (#1504). A `build` is pre-emptible and NEVER refused (#1508); a `deploy`
+ * or a `terraform` run is NEVER pre-empted (stopping one half way can leave a stack half shipped). A NORMAL
+ * deploy is REJECTED while used memory is at or above the deploy admit mark (#1508); terraform only queues. A
+ * kind this release does not know is never pre-empted or rejected, so a newer client's new kind is safe on an
+ * older daemon's rules.
  */
 export const WORK_KIND_BUILD = 'build';
 export const WORK_KIND_DEPLOY = 'deploy';
@@ -80,6 +84,40 @@ export const WORK_KIND_TERRAFORM = 'terraform';
 export type WorkKind = typeof WORK_KIND_BUILD | typeof WORK_KIND_DEPLOY | typeof WORK_KIND_TERRAFORM;
 /** What a deploy costs in slots, in admission and in accounting (#1504) — Docker images plus an app build. */
 export const DEPLOY_WEIGHT = 2;
+
+/**
+ * (#1508) How urgently a human wants one build or deploy run — the same three words on `wp-build`, the gate
+ * commands, `wp-build-queue --priority <id> <LEVEL>` and the public `QueuedWorkRequest`.
+ *
+ *   NORMAL     the default: the waiting line's ordinary rules.
+ *   HIGH       the front of the waiting line (behind only EMERGENCY). A HIGH deploy is never rejected for memory.
+ *              It still waits for memory and slots, and never pre-empts anything.
+ *   EMERGENCY  admitted NOW, whatever the memory band or the slot count; never rejected and never pre-empted
+ *              itself. Past the kill mark the daemon pre-empts the newest OTHER build. It raises a desktop alert.
+ *
+ * HIGH and EMERGENCY are a HUMAN's escalation: run under an AI agent they are refused (`PriorityEscalation`).
+ */
+export enum QueuePriority {
+    NORMAL = 'NORMAL',
+    HIGH = 'HIGH',
+    EMERGENCY = 'EMERGENCY',
+}
+
+/** A wire or argv spelling → its level, or null for anything else (the wire's '' included). */
+export class QueuePriorityReader {
+    parse(value: string): QueuePriority | null {
+        const upper = value.trim().toUpperCase();
+        if (upper === QueuePriority.NORMAL) return QueuePriority.NORMAL;
+        if (upper === QueuePriority.HIGH) return QueuePriority.HIGH;
+        if (upper === QueuePriority.EMERGENCY) return QueuePriority.EMERGENCY;
+        return null;
+    }
+
+    /** An acquire's `priority`: absent or unknown (an older or a newer client) is NORMAL. */
+    ofWire(value: string): QueuePriority {
+        return this.parse(value) ?? QueuePriority.NORMAL;
+    }
+}
 
 /** The slots a kind costs when its `acquire` names no weight of its own. */
 export class WorkPricing {
@@ -137,6 +175,8 @@ export class AcquireMessage {
          * work was already accepted into the line) and from every older client — neither is ever refused.
          */
         readonly rejectable: boolean,
+        /** (#1508) `NORMAL` | `HIGH` | `EMERGENCY`; '' from an older client, which the daemon reads as NORMAL. */
+        readonly priority: string,
     ) {}
 }
 
@@ -168,21 +208,20 @@ export class StatusMessage {
     constructor(readonly text: string) {}
 }
 
-/** (#1504) The daemon refused this work at admission; the reason names the limit and how to retry. */
+/** (#1508) The daemon refused this work at admission; the reason names used memory, the mark and how to retry. */
 export class RejectMessage {
     readonly type = MSG_REJECT;
     constructor(readonly id: string, readonly reason: string) {}
 }
 
 /**
- * (#1504) Reorder one WAITING entry by hand (`pnpm wp-build-queue --first <id>` / `--priority <id>:<n>`). The
- * client sends `error` ''; the daemon's reply carries the full id, the priority now in effect, and `error` ''
- * — or why nothing changed (no such waiting entry, an ambiguous prefix, already running).
+ * (#1508) Re-level one WAITING entry by hand (`pnpm wp-build-queue --priority <id> <LEVEL>`). The client sends
+ * `error` ''; the daemon's reply carries the full id, the level now in effect, and `error` '' — or why nothing
+ * changed (no such waiting entry, an ambiguous prefix, already running, no level).
  */
 export class PrioritizeMessage {
     readonly type = MSG_PRIORITIZE;
-    // eslint-disable-next-line @typescript-eslint/max-params
-    constructor(readonly id: string, readonly priority: number, readonly first: boolean, readonly error: string) {}
+    constructor(readonly id: string, readonly level: string, readonly error: string) {}
 }
 
 export class TakeoverMessage {
@@ -256,7 +295,7 @@ export class DaemonCodec {
             return new AcquireMessage(
                 r.str('id'), r.str('repo'), r.str('ticket'), r.num('pid'), r.str('stage'), r.str('tree'),
                 r.str('branch'), r.bool('hotfix'), r.num('enqueuedMs'), r.bool('running'), r.num('startedMs'),
-                r.num('preemptions'), r.str('kind'), r.num('weight'), r.bool('rejectable'));
+                r.num('preemptions'), r.str('kind'), r.num('weight'), r.bool('rejectable'), r.str('priority'));
         }
         if (type === MSG_WAIT) return new WaitMessage(r.str('id'), r.num('position'), r.num('length'), r.str('reason'));
         if (type === MSG_ADMIT) return new AdmitMessage(r.str('id'));
@@ -266,7 +305,7 @@ export class DaemonCodec {
         if (type === MSG_TAKEOVER) return new TakeoverMessage(r.str('version'), r.bool('accepted'));
         if (type === MSG_REJECT) return new RejectMessage(r.str('id'), r.str('reason'));
         if (type === MSG_PRIORITIZE) {
-            return new PrioritizeMessage(r.str('id'), r.num('priority'), r.bool('first'), r.str('error'));
+            return new PrioritizeMessage(r.str('id'), r.str('level'), r.str('error'));
         }
         return null;
     }

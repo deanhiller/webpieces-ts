@@ -1,10 +1,11 @@
 /**
- * What one piece of work weighs in the build daemon's line (#1504): its kind (`build`, `deploy`, `terraform`)
- * and how many of the daemon's slots it occupies. Recorded as `kind=` and `weight=` on the QUEUED and START
- * rows of work that went through the daemon. Data-only.
+ * What one piece of work weighs in the build daemon's line (#1504): its kind (`build`, `deploy`, `terraform`),
+ * how many of the daemon's slots it occupies, and (#1508) the priority level it joined with (`NORMAL`, `HIGH`,
+ * `EMERGENCY`). Recorded as `kind=`, `weight=` and `priority=` on the QUEUED and START rows of work that went
+ * through the daemon. Data-only.
  */
 export class WorkSize {
-    constructor(readonly kind: string, readonly weight: number) {}
+    constructor(readonly kind: string, readonly weight: number, readonly priority: string) {}
 }
 
 /**
@@ -25,7 +26,7 @@ export class BuildTicket {
 
     /**
      * How long this build waited in the machine-wide queue before its START, or null when it never queued
-     * (the build daemon admitted it at once, or `wp-build --force` skipped it). Non-null adds `waited=` to START and `total=`
+     * (the build daemon admitted it at once, or it never went through the daemon). Non-null adds `waited=` to START and `total=`
      * to DONE; null leaves both rows byte-for-byte what they were before the queue existed.
      */
     waitedMs: number | null = null;
@@ -35,7 +36,7 @@ export class BuildTicket {
 
     /**
      * Its kind and slot weight in the build daemon's line (#1504), or null for work that never went through the
-     * daemon (`wp-build --force`, a bare `start()`). Non-null adds `kind=` and `weight=` to QUEUED and START.
+     * daemon (a bare `start()`). Non-null adds `kind=`, `weight=` and (#1508) `priority=` to QUEUED and START.
      */
     work: WorkSize | null;
 

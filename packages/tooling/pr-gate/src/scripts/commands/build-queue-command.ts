@@ -5,29 +5,34 @@ import {
 import { MachineApi, TimerApi } from '@webpieces/tooling-common';
 import { injectable, bindingScopeValues } from 'inversify';
 import { BuildDaemonClient } from '../buildd/build-daemon-client';
+import { QueuePriority, QueuePriorityReader } from '../buildd/build-daemon-protocol';
 import { BuildDaemonView } from '../buildd/build-daemon-view';
+import { PriorityEscalation } from '../buildd/priority-escalation';
 
 /** The rule name a refused `--release` is reported under, so it is greppable from a transcript. */
 export const BUILD_QUEUE_RELEASE = 'build-queue-release';
-/** The rule name a refused `--first` / `--priority` is reported under (#1504). */
+/** The rule name a refused `--priority <id> <LEVEL>` is reported under (#1508). */
 export const BUILD_QUEUE_PRIORITY = 'build-queue-priority';
 
 /**
  * What `wp-build-queue` was asked to do. Data-only. `release` is the id after `--release`, or '' for none;
- * `first` the id after `--first` (#1504), '' for none; `priority` the `<id>:<n>` after `--priority`, '' for none.
+ * (#1508) `priorityGiven` whether `--priority` was passed, `priorityId` the id after it and `priorityLevel` the
+ * NORMAL | HIGH | EMERGENCY after that.
  */
 export class BuildQueueOptions {
     release: string;
     releaseGiven: boolean;
-    first: string;
-    priority: string;
+    priorityGiven: boolean;
+    priorityId: string;
+    priorityLevel: string;
 
     // eslint-disable-next-line @typescript-eslint/max-params
-    constructor(releaseGiven: boolean, release: string, first: string, priority: string) {
+    constructor(releaseGiven: boolean, release: string, priorityGiven: boolean, priorityId: string, priorityLevel: string) {
         this.releaseGiven = releaseGiven;
         this.release = release;
-        this.first = first;
-        this.priority = priority;
+        this.priorityGiven = priorityGiven;
+        this.priorityId = priorityId;
+        this.priorityLevel = priorityLevel;
     }
 }
 
@@ -38,12 +43,12 @@ export class BuildQueueOptions {
  * text the daemon keeps in `~/.webpieces/build-queue.status.md`. It never STARTS a daemon: with none running
  * it says so and lists the ledger's live builds instead.
  *
- * `--first <id>` and `--priority <id>:<n>` (#1504) reorder ONE waiting build or deploy by hand — to the very
- * front, or to priority `n` (lower starts sooner). The daemon applies it live; it only changes who starts
- * next and never stops anything running.
+ * `--priority <id> <LEVEL>` (#1508) re-levels ONE waiting build or deploy by hand — NORMAL, HIGH (the front of
+ * the line) or EMERGENCY (admitted on the next decision, past the memory marks and the slots). The daemon applies
+ * it live and never stops anything running. HIGH and EMERGENCY are a human's escalation: refused under an agent.
  *
  * `--release <id>` (#1483) is the ONE ledger-writing form: it closes a ledger build that died without its DONE row
- * (a SIGKILL, a closed terminal) by writing that row — `DONE-FAIL exit=137`. It refuses, writing nothing, for
+ * (a SIGKILL, a closed terminal) by writing that row — `DONE-FAIL reason=released`, with no `exit=` (#1508). It refuses, writing nothing, for
  * a build that is genuinely still running. The daemon needs no release: a dead client's connection closes,
  * and that frees its slot by itself.
  */
@@ -64,17 +69,7 @@ export class BuildQueueCommand {
             this.release(options.release.trim(), home, write);
             write(`\n`);
         }
-        if (options.first !== '') await this.prioritize(options.first.trim(), 0, true, write);
-        if (options.priority !== '') {
-            const match = /^\s*([^:\s]+)\s*:\s*(-?\d+)\s*$/.exec(options.priority);
-            if (match === null) {
-                throw new RuleFailError(BUILD_QUEUE_PRIORITY,
-                    `\`--priority\` takes \`<id>:<n>\` — the id (or a unique prefix) of a waiting build or deploy, ` +
-                        `a colon, and a whole number (lower starts sooner) — not ${JSON.stringify(options.priority)}.`,
-                    undefined, undefined, [new Option('e.g. `pnpm wp-build-queue --priority 3f2a9c1e:5`', true)]);
-            }
-            await this.prioritize(match[1], Number.parseInt(match[2], 10), false, write);
-        }
+        if (options.priorityGiven) await this.prioritize(options.priorityId.trim(), options.priorityLevel, write);
         const status = await this.daemon.status();
         if (status !== null) {
             write(status);
@@ -90,10 +85,18 @@ export class BuildQueueCommand {
         for (const build of live) write(`  • ${this.describe(build, now)}\n`);
     }
 
-    // One hand-made reorder (#1504), or throw why nothing changed.
-    // eslint-disable-next-line @typescript-eslint/max-params
-    private async prioritize(id: string, priority: number, first: boolean, write: (text: string) => void): Promise<void> {
-        const reply = await this.daemon.prioritize(id, priority, first);
+    // One hand-made re-level (#1508), or throw why nothing changed.
+    private async prioritize(id: string, levelText: string, write: (text: string) => void): Promise<void> {
+        const level = new QueuePriorityReader().parse(levelText);
+        if (id === '' || level === null) {
+            throw new RuleFailError(BUILD_QUEUE_PRIORITY,
+                `\`--priority\` takes \`<id> <LEVEL>\` — the id (or a unique prefix) of a waiting build or deploy, then ` +
+                    `${QueuePriority.NORMAL}, ${QueuePriority.HIGH} or ${QueuePriority.EMERGENCY} — not ` +
+                    `${JSON.stringify(`${id} ${levelText}`.trim())}. Nothing was changed.`,
+                undefined, undefined, [new Option('e.g. `pnpm wp-build-queue --priority 3f2a9c1e HIGH`', true)]);
+        }
+        new PriorityEscalation().assertAllowed(level, `pnpm wp-build-queue --priority ${id} ${level}`);
+        const reply = await this.daemon.prioritize(id, level);
         const list = new Option('Run `pnpm wp-build-queue` with no arguments to see the waiting line and every id.');
         if (reply === null) {
             throw new RuleFailError(BUILD_QUEUE_PRIORITY,
@@ -102,8 +105,7 @@ export class BuildQueueCommand {
         if (reply.error !== '') {
             throw new RuleFailError(BUILD_QUEUE_PRIORITY, `Nothing was reordered: ${reply.error}.`, undefined, undefined, [list]);
         }
-        write(`${first ? 'Moved' : 'Re-prioritized'} ${reply.id}: priority=${String(reply.priority)}` +
-            `${first ? ', first in line' : ''}. Nothing running was stopped.\n\n`);
+        write(`Set ${reply.id} to ${reply.level}. Nothing running was stopped.\n\n`);
     }
 
     private describe(build: RunningBuild, now: number): string {
@@ -115,7 +117,7 @@ export class BuildQueueCommand {
     private release(id: string, home: string, write: (text: string) => void): void {
         const outcome = this.buildsLog.release(id, home);
         if (outcome.kind === RELEASE_WRITTEN) {
-            write(`Released ${outcome.id}: wrote DONE-FAIL (exit=137, took ${this.view.duration(outcome.tookMs)}) ` +
+            write(`Released ${outcome.id}: wrote DONE-FAIL (reason=released, took ${this.view.duration(outcome.tookMs)}) ` +
                 `to ${this.buildsLog.logPath(home)}.\n`);
             return;
         }

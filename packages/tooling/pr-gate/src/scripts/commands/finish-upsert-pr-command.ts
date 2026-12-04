@@ -9,6 +9,7 @@ import { BranchNaming } from '../workflow/branch-naming';
 import { ChecklistScan, ChecklistScanOptions, ChecklistScanner } from '../workflow/checklist-scanner';
 import { ReviewerVerdictGate } from '../workflow/reviewer-verdict-gate';
 import { GitExec } from '../workflow/git-exec';
+import { QueuePriority } from '../buildd/build-daemon-protocol';
 import { BuildAffected, BuildGateOptions, QUEUE_PLACE_FIFO } from '../workflow/build-affected';
 import { WorkTicket, WorkTicketArgs } from '../workflow/work-ticket';
 import { BuildGateLog, FINISH_STAGE, REVIEW_STAGE } from '../workflow/build-gate-log';
@@ -158,14 +159,14 @@ export class FinishUpsertPrCommand {
      * the PR link and whatever is still owed. The dashboard computation, the gh round trips and the
      * comment upserts are in the file.
      */
-    async run(ticket: WorkTicket): Promise<void> {
+    async run(ticket: WorkTicket, priority: QueuePriority): Promise<void> {
         // A /hotfix/ branch is published by wp-upsert-hotfix-pr, never by this stage (issue #1057).
         this.hotfixRedirect.assertNotHotfix('wp-finish-upsert-pr');
         const repoRoot = this.repoRootFinder.resolveRepoRoot(process.cwd());
-        await this.stageConsole.withCapture(repoRoot, FINISH_CONSOLE_LOG, (): Promise<void> => this.runStage(repoRoot, ticket));
+        await this.stageConsole.withCapture(repoRoot, FINISH_CONSOLE_LOG, (): Promise<void> => this.runStage(repoRoot, ticket, priority));
     }
 
-    private async runStage(repoRoot: string, ticket: WorkTicket): Promise<void> {
+    private async runStage(repoRoot: string, ticket: WorkTicket, priority: QueuePriority): Promise<void> {
         // Refresh the AI-facing workflow doc so it's present + current for any failure message to cite.
         writeTemplate(repoRoot, 'webpieces.git-workflow.md');
         // 1. REQUIRE stage ② — see assertStageTwoRan. Returns true when its receipt covers THIS commit,
@@ -212,7 +213,7 @@ export class FinishUpsertPrCommand {
         await this.gitExec.assertCleanTree(repoRoot);
 
         // 3. Build gate, then post the gated body, then push (that ORDER — see GatedPrPublisher).
-        await this.runOrSkipBuildGate(repoRoot, buildAlreadyGreen, ticket);
+        await this.runOrSkipBuildGate(repoRoot, buildAlreadyGreen, ticket, priority);
         const base = this.branchNaming.baseBranchName(await this.gitExec.currentBranch(process.cwd()));
 
         process.stdout.write('\n' + SEP + '📋 Dashboard + PR\n' + SEP + '\n');
@@ -266,14 +267,17 @@ export class FinishUpsertPrCommand {
      * since stage ② verified it buys nothing and costs a full `nx affected`. That skip is what makes the
      * three-stage flow cost ONE build rather than two, and it is why moving the gate earlier was affordable.
      */
-    private async runOrSkipBuildGate(repoRoot: string, alreadyGreen: boolean, ticket: WorkTicket): Promise<void> {
+    // eslint-disable-next-line @typescript-eslint/max-params
+    private async runOrSkipBuildGate(
+        repoRoot: string, alreadyGreen: boolean, ticket: WorkTicket, priority: QueuePriority,
+    ): Promise<void> {
         if (alreadyGreen) {
             // `say`, for the same reason the gate's own two lines are: a caller watching for a build needs
             // to be told, live, that there is not going to be one.
             this.stageConsole.say('\n🛠️  Build gate: already green for this commit (stage ② receipt) — skipping the rebuild.\n' + await this.skippedBuildLogNote(repoRoot));
             return;
         }
-        await this.buildAffected.runBuildGate(repoRoot, new BuildGateOptions('🛠️  Build gate (authoritative)', `pnpm wp-finish-upsert-pr ${ticket.args}`, 'Build failed — no PR created/updated.', FINISH_STAGE, QUEUE_PLACE_FIFO, ticket));
+        await this.buildAffected.runBuildGate(repoRoot, new BuildGateOptions('🛠️  Build gate (authoritative)', `pnpm wp-finish-upsert-pr ${ticket.args}`, 'Build failed — no PR created/updated.', FINISH_STAGE, QUEUE_PLACE_FIFO, ticket, priority));
     }
 
     /**

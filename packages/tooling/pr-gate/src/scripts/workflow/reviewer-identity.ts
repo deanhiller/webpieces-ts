@@ -1,14 +1,8 @@
 import { InformAiError } from '@webpieces/tooling-common';
 import { ReviewIdentityStampService, WRITE_REVIEW_BIN } from '@webpieces/repo-workflow-core';
 import { injectable, bindingScopeValues } from 'inversify';
+import { AiHarnessEnv } from './ai-harness-env';
 import { HARNESS_TERMINAL } from './verdict-provenance';
-
-/**
- * Env vars whose presence means an AI harness launched this process. Any one of them and there MUST be a
- * hook stamp — a harness-launched submission without one either bypassed the hook or ran where the hook is
- * not installed, and neither can say who is calling.
- */
-const HARNESS_ENV = ['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CODEX_SESSION_ID', 'CODEX_THREAD_ID'] as const;
 
 /** WHO is submitting a verdict. Data-only. */
 export class ReviewerIdentity {
@@ -59,7 +53,9 @@ export class ReviewerIdentityResolver {
             if (this.stamps.isCoordinator(stamp)) throw new InformAiError(this.coordinatorRefusal(checklistId, stamp.aiType));
             return new ReviewerIdentity(stamp.aiType, stamp.sessionId, stamp.agentId, stamp.agentType);
         }
-        const inHarness = HARNESS_ENV.filter((name: string): boolean => (env[name] ?? '').trim() !== '');
+        // Any harness env var and there MUST be a hook stamp — a harness-launched submission without one either
+        // bypassed the hook or ran where the hook is not installed, and neither can say who is calling.
+        const inHarness = new AiHarnessEnv().present(env);
         if (inHarness.length > 0) throw new InformAiError(this.unstampedRefusal(cwd, checklistId, inHarness));
         return new ReviewerIdentity(HARNESS_TERMINAL, '', '', '');
     }

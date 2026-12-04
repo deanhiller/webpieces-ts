@@ -5,7 +5,8 @@ import {
 import { BranchIdentity } from '@webpieces/repo-workflow-core';
 import { injectable, bindingScopeValues } from 'inversify';
 import { BuildDaemonClient, DaemonBuildRequest, DaemonLease } from '../buildd/build-daemon-client';
-import { WORK_KIND_BUILD, WorkPricing } from '../buildd/build-daemon-protocol';
+import { QueuePriority, WORK_KIND_BUILD, WorkPricing } from '../buildd/build-daemon-protocol';
+import { PriorityEscalation } from '../buildd/priority-escalation';
 import { BuildGateLog } from './build-gate-log';
 import { BuildProcessName } from './build-process-name';
 import { StageOutputLog } from './stage-output-log';
@@ -22,9 +23,7 @@ import { WorkTicket } from './work-ticket';
 export const QUEUE_PLACE_FIFO = 'FIFO';
 /** `wp-upsert-hotfix-pr`: ahead of every ordinary waiter (still behind a pre-empted build, still in the band). */
 export const QUEUE_PLACE_HOTFIX_FIRST = 'HOTFIX_FIRST';
-/** `wp-build --force`: the daemon is not asked at all. */
-export const QUEUE_PLACE_SKIP = 'SKIP';
-export type QueuePlace = typeof QUEUE_PLACE_FIFO | typeof QUEUE_PLACE_HOTFIX_FIRST | typeof QUEUE_PLACE_SKIP;
+export type QueuePlace = typeof QUEUE_PLACE_FIFO | typeof QUEUE_PLACE_HOTFIX_FIRST;
 
 /**
  * The caller-supplied framing for the build gate (label, re-run command, failure headline, stage id). Kept
@@ -39,10 +38,12 @@ export class BuildGateOptions {
     // it decides the captured log's filename, and a default would silently make two stages share one file.
     stage: string;
     // WHERE this build waits in the build daemon's line (#1495) — QUEUE_PLACE_FIFO for every ordinary
-    // build, QUEUE_PLACE_HOTFIX_FIRST for wp-upsert-hotfix-pr, QUEUE_PLACE_SKIP for `wp-build --force`.
-    // Required, with no default, for the same reason as `stage`: a hotfix that silently queued FIFO is
-    // exactly the miss a default would hide.
+    // build, QUEUE_PLACE_HOTFIX_FIRST for wp-upsert-hotfix-pr. Required, with no default, for the same reason
+    // as `stage`: a hotfix that silently queued FIFO is exactly the miss a default would hide.
     queuePlace: QueuePlace;
+    // (#1508) The human's `--priority NORMAL|HIGH|EMERGENCY` — NORMAL from every caller that has no flag. HIGH and
+    // EMERGENCY are refused under an AI agent before anything runs. Required, with no default, like `queuePlace`.
+    priority: QueuePriority;
     // The ticket this build is for (#1491): it names the build's processes `wp-<tracker>-<number>` and is
     // recorded as `ticket=` on its ledger rows. Required, with no default — the caller's own args.
     ticket: WorkTicket;
@@ -50,9 +51,10 @@ export class BuildGateOptions {
     // eslint-disable-next-line @typescript-eslint/max-params
     constructor(
         label: string, rerunCommand: string, failureHeadline: string, stage: string, queuePlace: QueuePlace,
-        ticket: WorkTicket,
+        ticket: WorkTicket, priority: QueuePriority,
     ) {
         this.ticket = ticket;
+        this.priority = priority;
         this.label = label;
         this.rerunCommand = rerunCommand;
         this.failureHeadline = failureHeadline;
@@ -131,13 +133,13 @@ export class BuildAffected {
         // The log's path goes out FIRST, before the command line and before any work (issue #1393): for
         // `wp-build` it is the very first line on stdout, so a caller that backgrounds the build, or whose
         // harness captures the console into a file of its own, already knows which file to read.
+        // (#1508) A HUMAN's escalation only — refused under an AI agent before a log, a ledger row or a daemon.
+        new PriorityEscalation().assertAllowed(opts.priority, `${opts.rerunCommand} --priority ${opts.priority}`);
         const logPath = await this.buildLog.pathFor(repoRoot, opts.stage);
         this.stageConsole.say(this.buildLog.startLine(logPath));
         this.stageConsole.say(`\n${opts.label}: ${buildCommand}\n`);
         const say = (text: string): void => this.stageConsole.say(text);
-        const termination = opts.queuePlace === QUEUE_PLACE_SKIP
-            ? await this.runUnqueued(repoRoot, buildCommand, logPath, stream, opts)
-            : await this.runAdmitted(repoRoot, buildCommand, logPath, stream, opts, say);
+        const termination = await this.runAdmitted(repoRoot, buildCommand, logPath, stream, opts, say);
         const buildCode =
             termination.code === null || termination.signal !== null ? 1 : termination.code;
         if (buildCode !== 0) {
@@ -149,27 +151,8 @@ export class BuildAffected {
         this.stageConsole.say(this.buildLog.successMessage(logPath));
     }
 
-    /** `wp-build --force`: no daemon — one START row, the build, one DONE row. */
-    private async runUnqueued(
-        repoRoot: string, buildCommand: string, logPath: string, stream: boolean, opts: BuildGateOptions,
-    ): Promise<BuildTermination> {
-        const ticket = this.buildsLog.start(opts.stage, repoRoot, opts.ticket.label);
-        // Stays this only when something threw BEFORE the build command ran, so the DONE row then says
-        // `reason=not-started` rather than blaming a build that never existed.
-        let termination = new BuildTermination(1, null, REASON_NOT_STARTED);
-        // webpieces-disable no-unmanaged-exceptions -- chokepoint: the DONE row must be written whether the build
-        // passed, failed, or the spawn itself blew up; the throw is re-raised untouched
-        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
-        try {
-            termination = await this.spawn(repoRoot, buildCommand, logPath, stream, opts.ticket, '', null);
-        } finally {
-            this.buildsLog.finish(ticket, termination);
-        }
-        return termination;
-    }
-
     /**
-     * THE BUILD DAEMON (#1495). Every build but `wp-build --force` waits here until `wp-buildd` admits it —
+     * THE BUILD DAEMON (#1495). Every build waits here until `wp-buildd` admits it (an EMERGENCY one at once, #1508) —
      * and if no daemon can be started or reached it FAILS rather than running unqueued. The build stays this
      * process's child; the daemon only decides. When the daemon pre-empts it, the build is stopped, its DONE
      * row says `reason=preempted`, and it waits again (first in line) under a fresh ticket.
@@ -179,10 +162,10 @@ export class BuildAffected {
         repoRoot: string, buildCommand: string, logPath: string, stream: boolean, opts: BuildGateOptions,
         say: (text: string) => void,
     ): Promise<BuildTermination> {
-        const size = new WorkSize(WORK_KIND_BUILD, new WorkPricing().weightOf(WORK_KIND_BUILD));
+        const size = new WorkSize(WORK_KIND_BUILD, new WorkPricing().weightOf(WORK_KIND_BUILD), opts.priority);
         let ticket = this.buildsLog.reserve(opts.stage, repoRoot, opts.ticket.label, size);
         const request = new DaemonBuildRequest(ticket.id, repoRoot, ticket.repo, opts.stage,
-            opts.queuePlace === QUEUE_PLACE_HOTFIX_FIRST, opts.ticket.label, WORK_KIND_BUILD);
+            opts.queuePlace === QUEUE_PLACE_HOTFIX_FIRST, opts.ticket.label, WORK_KIND_BUILD, opts.priority);
         let lease: DaemonLease | null = null;
         let termination = new BuildTermination(1, null, REASON_NOT_STARTED);
         // webpieces-disable no-unmanaged-exceptions -- chokepoint: the slot is given back to the daemon and the DONE

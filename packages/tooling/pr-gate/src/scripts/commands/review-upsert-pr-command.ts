@@ -3,6 +3,7 @@ import { loadAndValidate, writeTemplate, PrGateConfig, RepoRootFinder, RequiredC
 import { injectable, bindingScopeValues } from 'inversify';
 import { ActiveHatch, ActiveHatchReport } from '../workflow/active-hatches';
 import { AiBranchName } from '../workflow/git-readAiBranchName';
+import { QueuePriority } from '../buildd/build-daemon-protocol';
 import { BuildAffected, BuildGateOptions, QUEUE_PLACE_FIFO } from '../workflow/build-affected';
 import { WorkTicket } from '../workflow/work-ticket';
 import { REVIEW_STAGE } from '../workflow/build-gate-log';
@@ -85,14 +86,14 @@ export class ReviewUpsertPrCommand {
      * printed nothing for 600 seconds — after a full build. Guarding the pipe without first shrinking the
      * output would only have traded that kill for a flooded context.
      */
-    async run(ticket: WorkTicket): Promise<void> {
+    async run(ticket: WorkTicket, priority: QueuePriority): Promise<void> {
         // A /hotfix/ branch has no review stage — it publishes with wp-upsert-hotfix-pr (issue #1057).
         this.hotfixRedirect.assertNotHotfix('wp-review-upsert-pr');
         const repoRoot = this.repoRootFinder.resolveRepoRoot(process.cwd());
-        await this.stageConsole.withCapture(repoRoot, REVIEW_CONSOLE_LOG, (): Promise<void> => this.runStage(repoRoot, ticket));
+        await this.stageConsole.withCapture(repoRoot, REVIEW_CONSOLE_LOG, (): Promise<void> => this.runStage(repoRoot, ticket, priority));
     }
 
-    private async runStage(repoRoot: string, ticket: WorkTicket): Promise<void> {
+    private async runStage(repoRoot: string, ticket: WorkTicket, priority: QueuePriority): Promise<void> {
         writeTemplate(repoRoot, 'webpieces.git-workflow.md');
         writeTemplate(repoRoot, 'webpieces.review-checklists.md');
         const featureName = await this.aiBranchName.getFeatureName();
@@ -100,7 +101,7 @@ export class ReviewUpsertPrCommand {
 
         const mergeValidated = await this.finalizeAnyInProgressMerge(repoRoot);
         await this.gitExec.assertCleanTree(repoRoot);
-        const buildPassedAt = await this.runBuildGate(repoRoot, ticket);
+        const buildPassedAt = await this.runBuildGate(repoRoot, ticket, priority);
 
         const scan = await this.checklistScanner.scan(repoRoot, config.checklists, new ChecklistScanOptions(config.maxReviewerRounds, false, '')); // '' — THIS command writes the context itself, after materializing
         const previousReceipt = this.receipts.read(repoRoot, featureName);
@@ -221,8 +222,8 @@ export class ReviewUpsertPrCommand {
      * which is what lets `wp-finish-upsert-pr` skip its own gate when HEAD has not moved, so moving the gate
      * earlier did not turn one build into two.
      */
-    private async runBuildGate(repoRoot: string, ticket: WorkTicket): Promise<string> {
-        await this.buildAffected.runBuildGate(repoRoot, new BuildGateOptions('🛠️  Build gate', `pnpm wp-review-upsert-pr ${ticket.args}`, 'Build failed — NO reviewer was briefed and no diff was extracted. Fix it, then re-run.', REVIEW_STAGE, QUEUE_PLACE_FIFO, ticket));
+    private async runBuildGate(repoRoot: string, ticket: WorkTicket, priority: QueuePriority): Promise<string> {
+        await this.buildAffected.runBuildGate(repoRoot, new BuildGateOptions('🛠️  Build gate', `pnpm wp-review-upsert-pr ${ticket.args}`, 'Build failed — NO reviewer was briefed and no diff was extracted. Fix it, then re-run.', REVIEW_STAGE, QUEUE_PLACE_FIFO, ticket, priority));
         // Repo-wide: the build must not have left anything uncommitted AND unstaged. Runs HERE, not in
         // finish, because this is the stage that ran buildCommand and is therefore holding the dirty
         // tree at the exact moment the question is answerable. Replaces the per-project

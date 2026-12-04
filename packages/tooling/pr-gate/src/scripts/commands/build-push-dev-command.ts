@@ -19,6 +19,7 @@ import { AiBranchName } from '../workflow/git-readAiBranchName';
 import { MergeState } from '../workflow/merge-state';
 import { MergeEnd, MergeEndOptions } from '../workflow/merge-end';
 import { MergeContext } from '../workflow/merge-start';
+import { QueuePriority } from '../buildd/build-daemon-protocol';
 import { BuildAffected, BuildGateOptions, QUEUE_PLACE_FIFO } from '../workflow/build-affected';
 import { PUSH_DEV_MAIN_BUILD_STAGE } from '../workflow/build-gate-log';
 import { WorkTicket } from '../workflow/work-ticket';
@@ -138,6 +139,7 @@ export class BuildPushDevCommand {
             PUSH_DEV_MAIN_BUILD_STAGE,
             QUEUE_PLACE_FIFO,
             ticket,
+            QueuePriority.NORMAL,
         ));
     }
 

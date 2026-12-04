@@ -95,8 +95,8 @@ Every build — `wp-build`, both PR-gate stages, the dev build and the hotfix bu
 one append-only file:
 
 ```
-QUEUED        id=<uuid>  t=<iso>  ms=<epoch>  by=…  repo=…  tree=…  branch=…  ticket=<tracker-number|none>  position=<n>  length=<n>  pid=…
-START         id=<uuid>  t=<iso>  ms=<epoch>  by=<build|review|finish|…>  repo=…  tree=…  cwd=…  branch=…  ticket=<tracker-number|none>  pid=…  wp=<version>  waited=<ms>
+QUEUED        id=<uuid>  t=<iso>  ms=<epoch>  by=…  kind=…  weight=<n>  priority=<NORMAL|HIGH|EMERGENCY>  repo=…  tree=…  branch=…  ticket=<tracker-number|none>  position=<n>  length=<n>  pid=…
+START         id=<uuid>  t=<iso>  ms=<epoch>  by=<build|review|finish|…>  kind=…  weight=<n>  priority=<NORMAL|HIGH|EMERGENCY>  repo=…  tree=…  cwd=…  branch=…  ticket=<tracker-number|none>  pid=…  wp=<version>  waited=<ms>
 DONE-SUCCESS  id=<uuid>  …  took=<ms>  pid=…  total=<ms>  peakMb=<n>
 DONE-FAIL     id=<uuid>  …  took=<ms>  exit=<n>  signal=<name>  reason=<why>  pid=…  total=<ms>  peakMb=<n>
 MEM           t=<iso>  ms=<epoch>  running=<n>  queued=<n>  max=<n>  band=<OPEN|COOLING|REFUSING|KILLING|UNKNOWN>  refuseMb=<n>  resumeMb=<n>  killMb=<n>  totalMb=…  usedMb=…  availMb=…  swapUsedMb=…  pressure=<NORMAL|WARN|CRITICAL|UNKNOWN>  pid=…  builds=<id8:mb,…>
@@ -104,7 +104,9 @@ MEM           t=<iso>  ms=<epoch>  running=<n>  queued=<n>  max=<n>  band=<OPEN|
 
 Tab-separated, one line each, deliberately short. `id` is what pairs the rows of one build; `pid` is what
 says whether an unpaired START is a build still running or one that died without writing its DONE row.
-`QUEUED` is written only when the build daemon (below) made the build wait; `waited=`, `total=` and
+`QUEUED` is written only when the build daemon (below) made the build wait; `kind=`, `weight=` and `priority=`
+appear on the QUEUED and START rows of everything that went through the daemon (`priority=` is the level the
+work joined with — `HIGH` and `EMERGENCY` are a human's escalation); `waited=`, `total=` and
 `peakMb=` appear on every build that went through the daemon; `took=` is always the BUILD's time alone,
 never the wait. `MEM` is written by the daemon alone, ONE row per 10-second tick while any build runs or
 waits. A `MEM` row whose probe gave no answer carries `probe=unavailable` instead of the memory fields.
@@ -115,7 +117,7 @@ maximum is kept. It is missing when no sample was taken — a build shorter than
 whose `ps` gave no answer. RSS counts shared pages once per process, so it reads high.
 
 **`exit=` is the build process's raw exit code, and it does NOT tell you whether the build was
-interrupted.** Read `reason=` for that. `nx` exits **130** — the shell's "terminated by SIGINT" number —
+interrupted.** A `released` or `client-gone` row has NO `exit=` at all: nobody saw how that process ended. Read `reason=` for that. `nx` exits **130** — the shell's "terminated by SIGINT" number —
 on an ordinary red build whenever a failed task leaves a dependent task unrun, and `pnpm` and `sh` pass
 that 130 through unchanged. So `exit=130` alone means nothing was necessarily killed:
 
@@ -126,8 +128,8 @@ that 130 through unchanged. So `exit=130` alone means nothing was necessarily ki
 | `preempted` | the build daemon stopped it because used memory reached the kill mark. It is re-run automatically, first in line, under a NEW id — that later START/DONE pair is its real result. |
 | `not-started` | the build command never ran — it could not be spawned, the daemon could not be reached, or the gate failed before launching it. |
 | `exit-code` | non-zero exit with no signal and no `Failed tasks:` block; only the code is known. Read the build's own log. |
-| `released` | not written by the build: `pnpm wp-build-queue --release <id>` closed a build that died without its DONE row. |
-| `client-gone` | not written by the build: the build daemon saw the build's `wp-*` process disconnect mid-build with no DONE row (a killed process group) and wrote it — `exit=137` is nominal, `took=` runs from admission, `peakMb=` is the daemon's own sample. |
+| `released` | not written by the build: `pnpm wp-build-queue --release <id>` closed a build that died without its DONE row. No `exit=`: nobody saw how it ended. |
+| `client-gone` | not written by the build: the build daemon saw the build's `wp-*` process disconnect mid-build with no DONE row (a killed process group) and wrote it — no `exit=` (nobody saw how it ended), `took=` runs from admission, `peakMb=` is the daemon's own sample. |
 
 `signal=` appears only when a signal ended the process; `reason=` appears on every `DONE-FAIL`.
 
@@ -177,10 +179,23 @@ A machine at 50 GB that never reached 56 GB admits freely; one that reached 56 G
 - **A pre-empted build is stopped, and re-runs by itself** — first in line, once used memory plus the size
   it was observed at stays under the refuse mark. Its stopped attempt is a `DONE-FAIL reason=preempted` row,
   and nx's cache makes the re-run cheap.
-- **The waiting line** is: anything reordered by hand (`wp-build-queue --first` / `--priority`), then
-  pre-empted builds, then hotfixes (`wp-upsert-hotfix-pr`), then by `kindPriority` (deploy and terraform
-  before builds), then `priorityRepos` within a kind, then everyone else — first-come first-served within each. Priority only reorders the line; it never
-  pre-empts anything and never bypasses the memory marks.
+- **Builds are never refused** — they only wait, for memory and slots.
+- **A deploy is admitted only while used memory is BELOW the deploy admit mark** (`deployAdmitMarkGb`, default
+  the resume mark, 45 GB on a 64 GB box). At or above it a NORMAL deploy is REJECTED at once, naming used
+  memory and the mark — retry later; the next deploy carries the same changes too. Below it the deploy queues
+  like anything else (2 slots, never pre-empted). Terraform work is never rejected: it always queues.
+- **The waiting line** is: `HIGH` work, then pre-empted builds, then hotfixes (`wp-upsert-hotfix-pr`), then by
+  `kindPriority` (default builds, then terraform, then deploys), then `priorityRepos` within a kind, then
+  everyone else — first-come first-served within each. Order never pre-empts anything and never bypasses the
+  memory marks — only `EMERGENCY` does (below).
+- **`--priority NORMAL|HIGH|EMERGENCY` is a HUMAN's escalation**, the same words for a build and a deploy —
+  `pnpm wp-build <tracker> <number> --priority HIGH`, the gate commands, the public `QueuedWorkRequest`, or
+  `pnpm wp-build-queue --priority <id> <LEVEL>` for work already waiting. `HIGH` goes to the front of the line
+  and a HIGH deploy is never rejected for memory; it still waits for memory and slots and never pre-empts.
+  `EMERGENCY` is admitted at once, whatever the band or the slot count, is never rejected or pre-empted, and
+  raises a desktop alert naming who escalated it and what it bypassed; past the kill mark the daemon pre-empts
+  the newest OTHER build (never a deploy, never another EMERGENCY). Run under an AI agent, `HIGH` and
+  `EMERGENCY` are REFUSED — the agent asks the human, who runs the command themselves.
 - **With nothing running, one build is admitted anywhere below the kill mark**, so a machine that is just
   busy with other programs still makes progress.
 - **A desktop alert** (macOS, stays until dismissed, at most once per 30 minutes, only at the KILL mark)
@@ -200,12 +215,13 @@ the efficient option — checking every few seconds only spends tokens. To see w
 ```bash
 cat ~/.webpieces/build-queue.status.md      # rewritten on every change by the daemon
 pnpm wp-build-queue                         # the same view, from the daemon; never starts one
-pnpm wp-build-queue --release <id>          # a LEDGER build that died without its DONE row: write it (DONE-FAIL exit=137)
+pnpm wp-build-queue --release <id>          # a LEDGER build that died without its DONE row: write it (DONE-FAIL reason=released)
+pnpm wp-build-queue --priority <id> HIGH    # a HUMAN re-levels one WAITING entry: NORMAL | HIGH | EMERGENCY
 cat ~/.webpieces/logs/buildd.log            # the daemon's own log: every admit, pre-empt, takeover and alert
 ```
 
 The view shows every running build with its wait and build time as two figures and its live memory, the
-waiting line in order with `[HOTFIX]` / `[PRIORITY]`, the three marks, the band in plain words ("used 57.1 GB
+waiting line in order with `[HOTFIX]` / `[PRIORITY]` / `[HIGH]` / `[EMERGENCY]`, the three marks, the band in plain words ("used 57.1 GB
 ≥ 56 GB refuse mark — not admitting until it cools to 45 GB", "cooling: 50.2 GB, admitting again at 45 GB")
 and current used memory, pre-emption counts,
 and the real reason the next build is not admitted. `--release` writes nothing for a build that is still
@@ -217,17 +233,15 @@ writes the build's `DONE-FAIL reason=client-gone` row when the client did not wr
 
 ```json
 { "maxConcurrentBuilds": 20, "buildMemoryRefuseMarkGb": 56, "buildMemoryResumeMarkGb": 45, "buildMemoryKillMarkGb": 62,
-  "priorityRepos": ["monorepo-nx1"], "maxWaitingBuilds": 1, "kindPriority": ["deploy", "terraform", "build"] }
+  "deployAdmitMarkGb": 45, "priorityRepos": ["monorepo-nx1"], "kindPriority": ["build", "terraform", "deploy"] }
 ```
 
-`maxConcurrentBuilds` defaults to 20 slots; a deploy occupies 2. `maxWaitingBuilds` defaults to 1: while
-that many builds wait, a NEW build is refused at once instead of queued — it did not run; finish other work
-first, or run the same command again later. Deploy and terraform work is never refused and never pre-empted.
-`kindPriority` orders the waiting line by kind (default: deploy, terraform, then builds). One waiting entry can
-be reordered by hand: `pnpm wp-build-queue --first <id>`, or `--priority <id>:<n>` (lower starts sooner); the
+`maxConcurrentBuilds` defaults to 20 slots; a deploy occupies 2. Deploy and terraform work is never
+pre-empted. `kindPriority` orders the waiting line by kind (default: builds, terraform, then deploys); the
 status view shows each entry's `priority=`. The marks default to 56/64 (refuse), 45/64 (resume) and
 62/64 (kill) of this machine's RAM, and must be in order resume < refuse < kill < RAM — a file out of order is
-rejected naming the three values. A waiting build (the memory marks) is not a refused one (`maxWaitingBuilds`).
+rejected naming the three values. `deployAdmitMarkGb` defaults to the resume mark and must be at or below the
+refuse mark.
 `priorityRepos` lists repo directory names or absolute paths, matched against the MAIN repo root, so every
 worktree of a priority repo is priority too. Older @webpieces releases sharing this file ignore keys they do
 not know, with a notice.
@@ -236,8 +250,9 @@ not know, with a notice.
 one over; the old one exits, and running builds are not affected. A build from an OLDER release is still
 served, and prints once that a newer release is available — the build continues either way.
 
-`pnpm wp-build <tracker> <number> --force` skips the daemon — and only the daemon; the command it runs is byte-for-byte the
-same. It is never pre-empted and never waits, so it is the last resort, not a way past a wait.
+`pnpm wp-build <tracker> <number> --priority EMERGENCY` is the last resort: the command it runs is byte-for-byte
+the same, it starts at once, and it stays visible in the line, the ledger and the memory accounting. It is a
+human's decision, never a way for an agent past a wait.
 
 **Builds outside webpieces bypass the daemon.** A repo's own `ci:local` script, or a plain
 `nx affected` / `nx run-many` typed by hand, never goes through a `wp-*` command, so it neither waits nor

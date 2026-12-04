@@ -31,6 +31,7 @@ import { BuildPushDevCommand, BuildPushDevOptions } from './commands/build-push-
 import { FinishPushDevCommand, FinishPushDevOptions } from './commands/finish-push-dev-command';
 import { HumanPostPrCommand } from './commands/human-post-pr-command';
 import { UpsertHotfixPrCommand } from './commands/upsert-hotfix-pr-command';
+import { QueuePriority } from './buildd/build-daemon-protocol';
 import { PushDevStateStore } from './workflow/push-dev-state';
 import { RepoRootFinder } from '@webpieces/rules-config';
 
@@ -191,9 +192,9 @@ export class PrGateApp {
     }
 
     /** `wp-finish-upsert-pr`: finalize merge, authoritative build gate, dashboard, create/update PR. */
-    finishUpsertPr(ticket: WorkTicket): Promise<void> {
+    finishUpsertPr(ticket: WorkTicket, priority: QueuePriority): Promise<void> {
         this.assertNoResolveInProgress('wp-finish-upsert-pr');
-        return this.finishUpsertPrCommand.run(ticket);
+        return this.finishUpsertPrCommand.run(ticket, priority);
     }
 
     /** `wp-human-post-pr`: human-attested post with optional local build and no automated review. */
@@ -245,9 +246,9 @@ export class PrGateApp {
      * branch's diff, and brief the reviewer subagents. Unlike the report-only command it replaces, this CAN
      * fail — before any reviewer is spawned, so a broken branch costs no reviewer tokens.
      */
-    reviewUpsertPr(ticket: WorkTicket): Promise<void> {
+    reviewUpsertPr(ticket: WorkTicket, priority: QueuePriority): Promise<void> {
         this.assertNoResolveInProgress('wp-review-upsert-pr');
-        return this.reviewUpsertPrCommand.run(ticket);
+        return this.reviewUpsertPrCommand.run(ticket, priority);
     }
 
     /** `wp-check-pr`: READ-ONLY CI check — verify the PR body carries a valid HMAC gate token for its head sha. */

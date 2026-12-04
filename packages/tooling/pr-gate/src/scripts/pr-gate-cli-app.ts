@@ -6,6 +6,7 @@ import {
     CliArgSet,
     CliExitError,
     CliFlag,
+    CliPositional,
     CliUsage,
     RuleFailError,
     renderRuleFailForHuman,
@@ -14,6 +15,8 @@ import { toError } from '@webpieces/tooling-common/to-error';
 import { bindingScopeValues, injectable } from 'inversify';
 
 import { AwaitChecksArgs } from './commands/await-checks-command';
+import { QueuePriority } from './buildd/build-daemon-protocol';
+import { PriorityEscalation } from './buildd/priority-escalation';
 import { BuildOptions } from './commands/build-command';
 import { BuildQueueOptions } from './commands/build-queue-command';
 import {
@@ -46,9 +49,7 @@ const ABORT = '--abort';
 const CHECK = '--check';
 const CHECKLIST = '--checklist';
 const FILE = '--file';
-const FIRST = '--first';
 const PRIORITY = '--priority';
-const FORCE = '--force';
 const LIST = '--list';
 const PR = '--pr';
 const RELEASE = '--release';
@@ -100,8 +101,10 @@ export class PrGateCliApp {
         invocation: PrGateCliInvocation,
     ): Promise<boolean> {
         if (binName === 'wp-finish-upsert-pr') {
-            const ticket = this.ticketOf(invocation, this.finishUpsertUsage());
-            await this.app.finishUpsertPr(ticket);
+            const usage = this.finishUpsertUsage();
+            const args = this.parse(invocation, usage);
+            const ticket = this.workTicketArgs.parse(usage.command, args.positionals);
+            await this.app.finishUpsertPr(ticket, this.priorityOf(args, `pnpm ${usage.command} ${ticket.args}`));
             return true;
         }
         if (binName === 'wp-start-upsert-pr') {
@@ -160,7 +163,10 @@ export class PrGateCliApp {
             return true;
         }
         if (binName === 'wp-review-upsert-pr') {
-            await this.app.reviewUpsertPr(this.ticketOf(invocation, this.reviewUpsertUsage()));
+            const usage = this.reviewUpsertUsage();
+            const args = this.parse(invocation, usage);
+            const ticket = this.workTicketArgs.parse(usage.command, args.positionals);
+            await this.app.reviewUpsertPr(ticket, this.priorityOf(args, `pnpm ${usage.command} ${ticket.args}`));
             return true;
         }
         if (binName === 'wp-await-reviews') {
@@ -174,21 +180,32 @@ export class PrGateCliApp {
         return false;
     }
 
-    private async dispatchRepoCommand(
+    // `wp-build` and `wp-build-queue` — the two commands that carry a `--priority` (#1508).
+    private async dispatchBuildCommand(
         binName: string,
         invocation: PrGateCliInvocation,
     ): Promise<boolean> {
         if (binName === 'wp-build') {
             const args = this.parse(invocation, this.buildUsage());
-            await this.app.build(new BuildOptions(args.has(FORCE), this.workTicketArgs.parse('wp-build', args.positionals)));
+            const ticket = this.workTicketArgs.parse('wp-build', args.positionals);
+            await this.app.build(new BuildOptions(this.priorityOf(args, `pnpm wp-build ${ticket.args}`), ticket));
             return true;
         }
         if (binName === 'wp-build-queue') {
             const args = this.parse(invocation, this.buildQueueUsage());
-            const options = new BuildQueueOptions(args.has(RELEASE), args.value(RELEASE), args.value(FIRST), args.value(PRIORITY));
+            const options = new BuildQueueOptions(args.has(RELEASE), args.value(RELEASE), args.has(PRIORITY),
+                args.value(PRIORITY), args.positionals[0] ?? '');
             await this.app.buildQueue(options, (text: string): void => invocation.stdout.write(text));
             return true;
         }
+        return false;
+    }
+
+    private async dispatchRepoCommand(
+        binName: string,
+        invocation: PrGateCliInvocation,
+    ): Promise<boolean> {
+        if (await this.dispatchBuildCommand(binName, invocation)) return true;
         if (binName === 'wp-cleanup') {
             const args = this.parse(invocation, this.cleanupUsage.declare());
             await this.app.cleanup(
@@ -307,6 +324,11 @@ export class PrGateCliApp {
         return this.workTicketArgs.parse(usage.command, this.parse(invocation, usage).positionals);
     }
 
+    /** (#1508) `--priority NORMAL|HIGH|EMERGENCY`, NORMAL when absent; a misspelling refuses naming the three words. */
+    private priorityOf(args: CliArgSet, command: string): QueuePriority {
+        return new PriorityEscalation().parse(args.has(PRIORITY) ? args.value(PRIORITY) : '', command);
+    }
+
     private async noArgs(
         invocation: PrGateCliInvocation,
         usage: CliUsage,
@@ -320,12 +342,7 @@ export class PrGateCliApp {
         return new CliUsage(
             'wp-build',
             'Run this repo`s configured build (commands.pr-gate.buildCommand) — the same command the PR gate runs.',
-            [
-                new CliFlag(
-                    FORCE,
-                    'Skip the concurrent-build limit: the refusal while the machine-wide build queue is off, the queue while it is on.',
-                ),
-            ],
+            [this.priorityFlag()],
             TICKET_POSITIONALS,
         );
     }
@@ -338,23 +355,30 @@ export class PrGateCliApp {
             [
                 new CliFlag(
                     RELEASE,
-                    'Free the slot of a build that died without finishing: write its DONE-FAIL row (exit=137) and ' +
+                    'Free the slot of a build that died without finishing: write its DONE-FAIL row (reason=released) and ' +
                         'refresh the status file. Refused for a build that is still running.',
                     true,
                 ),
                 new CliFlag(
-                    FIRST,
-                    'Move ONE waiting build or deploy (its id, or a unique prefix) to the very front of the line. ' +
-                        'Only changes who starts next; nothing running is stopped.',
-                    true,
-                ),
-                new CliFlag(
                     PRIORITY,
-                    'Set ONE waiting build or deploy\'s priority: <id>:<n>, lower starts sooner (the status view shows ' +
-                        'each entry\'s priority=). Only changes who starts next; nothing running is stopped.',
+                    'Re-level ONE waiting build or deploy: `--priority <id> <LEVEL>`, the id (or a unique prefix) then ' +
+                        'NORMAL | HIGH | EMERGENCY. HIGH goes to the front of the line; EMERGENCY is admitted on the next ' +
+                        'decision past the memory marks and the slots. HIGH and EMERGENCY are a HUMAN\'s escalation.',
                     true,
                 ),
             ],
+            [new CliPositional('<LEVEL>', 'With --priority: NORMAL, HIGH or EMERGENCY.')],
+        );
+    }
+
+    /** (#1508) The one `--priority` flag of every command that builds. */
+    private priorityFlag(): CliFlag {
+        return new CliFlag(
+            PRIORITY,
+            'NORMAL (default), HIGH or EMERGENCY — a HUMAN\'s escalation, refused under an AI agent. HIGH waits at the ' +
+                'front of the build daemon\'s line; EMERGENCY starts at once past the memory marks and the slots, and ' +
+                'raises a desktop alert.',
+            true,
         );
     }
 
@@ -362,7 +386,7 @@ export class PrGateCliApp {
         return new CliUsage(
             'wp-finish-upsert-pr',
             'Finalize the merge, run the authoritative build gate, render the dashboard, and create/update the PR.',
-            [],
+            [this.priorityFlag()],
             TICKET_POSITIONALS,
         );
     }
@@ -416,7 +440,7 @@ export class PrGateCliApp {
         return new CliUsage(
             'wp-review-upsert-pr',
             'Validate the merge, build, extract the diff, and brief required reviewers.',
-            [],
+            [this.priorityFlag()],
             TICKET_POSITIONALS,
         );
     }

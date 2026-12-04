@@ -7,12 +7,14 @@ import {
 import { BuildDaemonClient, DaemonBuildRequest, DaemonLease } from './build-daemon-client';
 import { BuildDaemonHostApi } from './build-daemon-host-api';
 import { BuildDaemonHostClient } from './build-daemon-host-client';
-import { WORK_KIND_DEPLOY, WORK_KIND_TERRAFORM, WorkPricing } from './build-daemon-protocol';
+import { QueuePriority, WORK_KIND_DEPLOY, WORK_KIND_TERRAFORM, WorkPricing } from './build-daemon-protocol';
+import { PriorityEscalation } from './priority-escalation';
 
 /**
  * The kinds of work a consumer joins the build daemon's line with (#1504). A `build` is not one of them: builds
- * go through `pnpm wp-build` (and the PR gate), which can be pre-empted and refused. A deploy or a terraform run
- * is NEVER pre-empted and NEVER refused — it only queues — and a deploy occupies 2 slots.
+ * go through `pnpm wp-build` (and the PR gate), which can be pre-empted but are never refused. A deploy or a
+ * terraform run is NEVER pre-empted, and a deploy occupies 2 slots. A NORMAL deploy is REJECTED while used memory
+ * is at or above the deploy admit mark (#1508); a terraform run always queues.
  */
 export type QueuedWorkKind = typeof WORK_KIND_DEPLOY | typeof WORK_KIND_TERRAFORM;
 
@@ -24,6 +26,11 @@ export class QueuedWorkRequest {
         readonly checkout: string,
         /** The tracker ticket the work is for (`gh 1504`, `none`), recorded as `ticket=` on its ledger rows. */
         readonly ticket: string,
+        /**
+         * (#1508) `QueuePriority.NORMAL`, or a HUMAN's `HIGH` / `EMERGENCY` — refused under an AI agent. HIGH waits at
+         * the front of the line and a HIGH deploy is never rejected for memory; EMERGENCY is admitted at once.
+         */
+        readonly priority: QueuePriority,
     ) {}
 }
 
@@ -50,14 +57,17 @@ export class QueuedWork {
  * THE PUBLIC CLIENT of the machine-wide build daemon `wp-buildd` (#1504), for work that is not a `wp-*` build —
  * a deploy pipeline, a terraform apply — so the daemon counts it when it admits builds:
  *
- *     const work = await queue.acquire(new QueuedWorkRequest(WORK_KIND_DEPLOY, checkout, 'none'), say);
+ *     const work = await queue.acquire(new QueuedWorkRequest(WORK_KIND_DEPLOY, checkout, 'none', QueuePriority.NORMAL), say);
  *     // … run the deploy …
  *     await queue.release(work, exitCode);
  *
  * `acquire` resolves once the daemon ADMITS the work (it waits in line until then, starting a daemon if none
- * runs) and throws CliExitError when no daemon can be started or reached — webpieces never runs queued work the
- * daemon has not admitted. It writes the work's QUEUED and START rows (`by=deploy kind=deploy weight=2`) and
- * `release` its DONE row, so the ledger shows it beside every build. `status()` is `pnpm wp-build-queue`'s text.
+ * runs). It throws CliExitError when no daemon can be started or reached — webpieces never runs queued work the
+ * daemon has not admitted — and when the daemon REJECTS a NORMAL deploy because used memory is at or above the
+ * deploy admit mark (#1508: retry later; the next deploy carries the same changes). It throws RuleFailError,
+ * before joining anything, for HIGH or EMERGENCY under an AI agent. It writes the work's QUEUED and START rows
+ * (`by=deploy kind=deploy weight=2 priority=NORMAL`) and `release` its DONE row, so the ledger shows it beside
+ * every build. `status()` is `pnpm wp-build-queue`'s text.
  *
  * Wire it with `new BuildDaemonBindings().bind(container)` beside `new ProcessBindings().bind(container)`; every
  * other class it needs auto-binds.
@@ -70,10 +80,12 @@ export class BuildDaemonQueue {
 
     /** Wait in the daemon's line until admitted. Throws CliExitError when no daemon can be started or reached. */
     async acquire(request: QueuedWorkRequest, say: (text: string) => void): Promise<QueuedWork> {
+        new PriorityEscalation().assertAllowed(request.priority, `<the ${request.kind} command> --priority ${request.priority}`);
         const weight = this.pricing.weightOf(request.kind);
-        const ticket = this.buildsLog.reserve(request.kind, request.checkout, request.ticket, new WorkSize(request.kind, weight));
+        const ticket = this.buildsLog.reserve(request.kind, request.checkout, request.ticket,
+            new WorkSize(request.kind, weight, request.priority));
         const lease = await this.daemon.acquire(new DaemonBuildRequest(
-            ticket.id, request.checkout, ticket.repo, request.kind, false, request.ticket, request.kind), say);
+            ticket.id, request.checkout, ticket.repo, request.kind, false, request.ticket, request.kind, request.priority), say);
         lease.onQueued((placement: QueuedPlacement): void => this.buildsLog.queued(ticket, request.checkout, placement));
         let waitedMs: number | null = null;
         // webpieces-disable no-unmanaged-exceptions -- chokepoint: work that never got admitted gives its place back

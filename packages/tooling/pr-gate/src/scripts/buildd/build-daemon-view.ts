@@ -1,6 +1,9 @@
 import { MemorySampleDto, ProcessRowDto } from '@webpieces/tooling-common';
 
-import { BuildDaemonPolicy, DaemonEntry, DaemonLimits } from './build-daemon-policy';
+import * as path from 'path';
+
+import { BuildDaemonPolicy, DaemonEntry, DaemonLimits, EmergencyAdmission } from './build-daemon-policy';
+import { QueuePriority } from './build-daemon-protocol';
 
 /** How many of the biggest memory users the alert and the status view name. */
 export const TOP_PROCESSES = 5;
@@ -54,11 +57,12 @@ export class BuildDaemonView {
             `Band: ${s.band} — ${s.bandSentence}.`,
             `Marks: at ${this.policy.mark(s.limits.refuseMb)} new builds wait (refuse); after that, admission resumes ` +
                 `once memory cools to ${this.policy.mark(s.limits.resumeMb)} (resume); at ` +
-                `${this.policy.mark(s.limits.killMb)} the newest build is stopped to avoid swapping (kill).`,
+                `${this.policy.mark(s.limits.killMb)} the newest build is stopped to avoid swapping (kill); a NORMAL ` +
+                `deploy is admitted only below ${this.policy.mark(s.limits.deployAdmitMb)} (deploy admit).`,
             ...(s.limits.marksProblem === '' ? [] : [`Marks config ignored: ${s.limits.marksProblem}.`]),
             `Builds: ${String(s.running.length)} running on ${String(this.slots(s.running))} of ` +
-                `${String(s.limits.max)} slots, ${String(s.waiting.length)} waiting (a new build is refused once ` +
-                `${String(s.limits.maxWaiting)} build(s) wait; a deploy takes 2 slots and is never pre-empted or refused).`,
+                `${String(s.limits.max)} slots, ${String(s.waiting.length)} waiting (a build is never refused; a deploy ` +
+                'takes 2 slots and is never pre-empted).',
             '',
             '## Running',
             ...(s.running.length === 0 ? ['- (none)'] : s.running.map((e: DaemonEntry): string => this.runningLine(e, s.nowMs))),
@@ -82,6 +86,22 @@ export class BuildDaemonView {
             `${this.policy.mark(s.limits.killMb)} we will stop builds to avoid swapping.`;
         return `${marks}\n\n${action}.\n\nMemory: ${this.memoryLine(s)}\n${String(s.waiting.length)} build(s) waiting, ` +
             `${String(s.running.length)} running.\n\nBiggest memory users: ${s.top.join(', ') || '(unknown)'}.`;
+    }
+
+    /**
+     * (#1508) The alert an EMERGENCY admission raises at once: what was admitted, who escalated it, and which guard
+     * rails it went past — so the human knows the daemon did not decide this on its own.
+     */
+    emergencyAlertText(s: DaemonSnapshot, emergency: EmergencyAdmission): string {
+        const e = emergency.entry;
+        const a = e.announced;
+        const how = e.levelSetByHand
+            ? `\`pnpm wp-build-queue --priority ${e.id.slice(0, 8)} EMERGENCY\``
+            : `\`--priority EMERGENCY\` on its own \`${a.stage}\` command (pid ${String(a.pid)})`;
+        return `EMERGENCY ${e.kind} admitted at once: ${path.basename(a.repo)} branch=${a.branch || '?'} ` +
+            `ticket=${a.ticket || '?'} stage=${a.stage} (id ${e.id}).\n\nEscalated by a human, with ${how}.\n\n` +
+            `It bypassed: ${emergency.bypassed}. It is never pre-empted; past the ${this.policy.mark(s.limits.killMb)} ` +
+            `kill mark the daemon stops the newest OTHER build instead.\n\nMemory: ${this.memoryLine(s)}`;
     }
 
     /**
@@ -131,7 +151,8 @@ export class BuildDaemonView {
         const a = e.announced;
         // Same field order as the ledger listing: branch, ticket (#1491; '?' from a client that sent none), stage.
         return `${a.repo} [tree=${a.tree || 'primary'}] branch=${a.branch || '?'} ticket=${a.ticket || '?'} ` +
-            `stage=${a.stage}${a.hotfix ? ' [HOTFIX]' : ''}${e.priority ? ' [PRIORITY]' : ''}`;
+            `stage=${a.stage}${a.hotfix ? ' [HOTFIX]' : ''}${e.priority ? ' [PRIORITY]' : ''}` +
+            `${e.level === QueuePriority.NORMAL ? '' : ` [${e.level}]`}`;
     }
 
     private runningLine(e: DaemonEntry, nowMs: number): string {
@@ -142,7 +163,7 @@ export class BuildDaemonView {
 
     private waitingLine(e: DaemonEntry, position: number, nowMs: number): string {
         const needs = e.preemptions > 0 ? `, pre-empted ${String(e.preemptions)}x (needs ~${this.policy.gb(e.observedMb)})` : '';
-        const priority = `priority=${String(e.effectivePriority)}${e.manualPriority === null ? '' : ' (set by hand)'}`;
+        const priority = `priority=${String(e.effectivePriority)}${e.levelSetByHand ? ' (set by hand)' : ''}`;
         return `${String(position)}. ${this.who(e)} — waiting ${this.duration(nowMs - e.announced.enqueuedMs)}${needs}, ` +
             `${priority}, ${this.size(e)}, pid ${String(e.announced.pid)}, id ${e.id}`;
     }

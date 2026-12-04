@@ -15,6 +15,7 @@ import { BuildQueueCommand, BuildQueueOptions } from '../commands/build-queue-co
 import {
     AcquireMessage, AdmitMessage, BUILDD_PROTOCOL, BUILDD_SOCKET_FILE, DaemonCodec, DaemonMessage, HelloMessage,
     PreemptMessage, ReleaseMessage, StatusMessage, TakeoverMessage, UpgradeAdvice, WaitMessage,
+    QueuePriority,
 } from './build-daemon-protocol';
 
 /**
@@ -52,7 +53,7 @@ class HeldBuild {
             }));
         this.done = feature.container.get(BuildAffected)
             .runBuildGate(dir, new BuildGateOptions(
-                '🛠️  Build gate', 'pnpm wp-build gh 1495', 'Build failed.', BUILD_STAGE, place, new WorkTicket('gh', '1495')))
+                '🛠️  Build gate', 'pnpm wp-build gh 1495', 'Build failed.', BUILD_STAGE, place, new WorkTicket('gh', '1495'), QueuePriority.NORMAL))
             .catch((err: Error): void => {
                 this.error = err;
             });
@@ -124,7 +125,7 @@ function memory(usedGb: number, totalGb = 64): void {
 
 async function queueText(): Promise<string> {
     let text = '';
-    await feature.container.get(BuildQueueCommand).run(new BuildQueueOptions(false, '', '', ''), (chunk: string): void => {
+    await feature.container.get(BuildQueueCommand).run(new BuildQueueOptions(false, '', false, '', ''), (chunk: string): void => {
         text += chunk;
     });
     return text;
@@ -171,7 +172,7 @@ describe('the contract: one feature test per message', () => {
     it('acquire → admit when there is room', async () => {
         await daemonRunning();
         const replies = await exchange(await rawClient(), new AcquireMessage(
-            'raw-1', '/repos/r', '', 4242, 'build', 'primary', 'dean/x', false, 1, false, 0, 0, '', 0, false));
+            'raw-1', '/repos/r', '', 4242, 'build', 'primary', 'dean/x', false, 1, false, 0, 0, '', 0, false, ''));
         expect(replies).toEqual([new AdmitMessage('raw-1')]);
     });
 
@@ -181,7 +182,7 @@ describe('the contract: one feature test per message', () => {
         await settle();
         const client = await rawClient();
         const replies = await exchange(client, new AcquireMessage(
-            'raw-2', '/repos/r', 'gh 1495', 4242, 'build', 'primary', 'dean/x', false, 1, false, 0, 0, '', 0, false));
+            'raw-2', '/repos/r', 'gh 1495', 4242, 'build', 'primary', 'dean/x', false, 1, false, 0, 0, '', 0, false, ''));
         expect(replies).toEqual([new WaitMessage('raw-2', 1, 1, 'all 1 build slots are busy')]);
         await a.end();
         await settle();
@@ -289,7 +290,7 @@ describe('the contract: one feature test per message', () => {
         expect(codec.decode('{"type":"admit","id":"x","futureField":{"deep":true}}')).toEqual(new AdmitMessage('x'));
         // A field a FUTURE release adds to acquire, and one an older release never sent, both decode.
         const acquire = codec.decode('{"type":"acquire","id":"y","repo":"/r","pid":1,"stage":"build","priority":9}');
-        expect(acquire).toEqual(new AcquireMessage('y', '/r', '', 1, 'build', '', '', false, 0, false, 0, 0, '', 0, false));
+        expect(acquire).toEqual(new AcquireMessage('y', '/r', '', 1, 'build', '', '', false, 0, false, 0, 0, '', 0, false, ''));
         for (const m of [new ReleaseMessage('z', 12), new StatusMessage('text'), new PreemptMessage('p', 'why'),
             new WaitMessage('w', 2, 3, 'hold')]) {
             expect(codec.decode(codec.encode(m).trimEnd())).toEqual(m);
@@ -299,8 +300,7 @@ describe('the contract: one feature test per message', () => {
 
 describe('the waiting line: hotfix → priorityRepos → everyone else', () => {
     it('orders by lane, FIFO within each, and shows [HOTFIX] and [PRIORITY]', async () => {
-        // Three builds wait at once here, so the #1504 backlog refusal (default: one waiting build) is raised.
-        homeConfig({ maxConcurrentBuilds: 1, priorityRepos: ['monorepo-nx1'], maxWaitingBuilds: 10 });
+        homeConfig({ maxConcurrentBuilds: 1, priorityRepos: ['monorepo-nx1'] });
         const running = build('running');
         await settle();
         feature.timer.setNow(1_000);
@@ -525,6 +525,8 @@ describe('a client gone mid-build: the daemon writes its DONE row (#1506)', () =
         expect(failed).toHaveLength(1);
         expect(field(failed[0], 'id')).toBe(field(starts[0], 'id'));
         expect(field(failed[0], 'reason')).toBe('client-gone');
+        // (#1508) No process exited, so the row carries no `exit=` — only its reason.
+        expect(failed[0]).not.toContain('exit=');
         expect(field(failed[0], 'by')).toBe(field(starts[0], 'by'));
         expect(field(failed[0], 'took')).toBe('60000');
         expect(field(failed[0], 'total')).toBe('60000');
@@ -545,10 +547,10 @@ describe('a client gone mid-build: the daemon writes its DONE row (#1506)', () =
         feature.machine.setPid(9500);
         const dir = repo('raw');
         const buildsLog = feature.container.get(BuildsLog);
-        const ticket = buildsLog.reserve('review', dir, 'gh-1506', new WorkSize('build', 1));
+        const ticket = buildsLog.reserve('review', dir, 'gh-1506', new WorkSize('build', 1, 'NORMAL'));
         const client = await rawClient();
         const replies = await exchange(client, new AcquireMessage(
-            ticket.id, ticket.repo, 'gh 1506', 9500, 'review', 'primary', 'dean/raw', false, 1, false, 0, 0, 'build', 1, true));
+            ticket.id, ticket.repo, 'gh 1506', 9500, 'review', 'primary', 'dean/raw', false, 1, false, 0, 0, 'build', 1, true, ''));
         expect(replies).toEqual([new AdmitMessage(ticket.id)]);
         buildsLog.startAfterWait(ticket, dir, 0);
         buildsLog.finish(ticket, new BuildTermination(0, null, REASON_SUCCESS));
@@ -624,7 +626,7 @@ describe('three memory marks: refuse, resume (hysteresis) and kill (#1511)', () 
         expect(refusing).toContain('Why the next build is not admitted: used 57.0 GB ≥ 56 GB refuse mark — not admitting ' +
             'until it cools to 45 GB.');
         expect(refusing).toContain('Marks: at 56 GB new builds wait (refuse); after that, admission resumes once memory ' +
-            'cools to 45 GB (resume); at 62 GB the newest build is stopped to avoid swapping (kill).');
+            'cools to 45 GB (resume); at 62 GB the newest build is stopped to avoid swapping (kill); a NORMAL deploy is admitted only below 45 GB (deploy admit).');
 
         memory(50);
         await tick();

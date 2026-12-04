@@ -13,6 +13,7 @@ import { BuildCommand, BuildOptions } from './build-command';
 import { ReviewUpsertPrCommand } from './review-upsert-pr-command';
 import { FinishUpsertPrCommand } from './finish-upsert-pr-command';
 import { WorkTicket } from '../workflow/work-ticket';
+import { QueuePriority } from '../buildd/build-daemon-protocol';
 
 /**
  * Issue #1393, as the user of these commands meets it: an unattended agent in a LINKED WORKTREE runs
@@ -98,7 +99,7 @@ describe('wp-build names its FullLog first, inside the worktree (issue #1393)', 
         });
 
         output = CapturedOutput.start();
-        await feature.container.get(BuildCommand).run(new BuildOptions(true, new WorkTicket('gh', '1491')));
+        await feature.container.get(BuildCommand).run(new BuildOptions(QueuePriority.NORMAL, new WorkTicket('gh', '1491')));
         output.stop();
 
         expect(firstLineWhileRunning).toBe(`FullLog : ${expected}`);
@@ -118,8 +119,8 @@ describe('wp-build names its FullLog first, inside the worktree (issue #1393)', 
  * BEFORE any work, and that the file it named was already there while the stage was working.
  */
 describe.each([
-    ['wp-review-upsert-pr', REVIEW_CONSOLE_LOG, (): Promise<void> => feature.container.get(ReviewUpsertPrCommand).run(new WorkTicket('none', ''))],
-    ['wp-finish-upsert-pr', FINISH_CONSOLE_LOG, (): Promise<void> => feature.container.get(FinishUpsertPrCommand).run(new WorkTicket('none', ''))],
+    ['wp-review-upsert-pr', REVIEW_CONSOLE_LOG, (): Promise<void> => feature.container.get(ReviewUpsertPrCommand).run(new WorkTicket('none', ''), QueuePriority.NORMAL)],
+    ['wp-finish-upsert-pr', FINISH_CONSOLE_LOG, (): Promise<void> => feature.container.get(FinishUpsertPrCommand).run(new WorkTicket('none', ''), QueuePriority.NORMAL)],
 ])('%s names its FullLog first, inside the worktree (issue #1393)', (_name: string, logName: string, run: () => Promise<void>) => {
     it('prints FullLog as the FIRST stdout line, and that file exists while the stage runs', async () => {
         const expected = inWorktreeLog(logName);

@@ -1,7 +1,8 @@
 import { RepoRootFinder } from '@webpieces/rules-config';
 import { injectable, bindingScopeValues } from 'inversify';
 
-import { BuildAffected, BuildGateOptions, QUEUE_PLACE_FIFO, QUEUE_PLACE_SKIP } from '../workflow/build-affected';
+import { QueuePriority } from '../buildd/build-daemon-protocol';
+import { BuildAffected, BuildGateOptions, QUEUE_PLACE_FIFO } from '../workflow/build-affected';
 import { BUILD_STAGE } from '../workflow/build-gate-log';
 import { WorkTicket } from '../workflow/work-ticket';
 
@@ -11,23 +12,23 @@ import { WorkTicket } from '../workflow/work-ticket';
  * `ticket` is the REQUIRED `<tracker> <number>` (or `none`) the build is for (#1491): it names the build's
  * processes `wp-<tracker>-<number>` and is recorded on its ledger rows. It changes nothing about WHAT runs.
  *
- * `force` SKIPS THE BUILD DAEMON AND NOTHING ELSE (#1474: "`--force` can stay as 'skip the queue'"; #1495
- * kept it): the build starts at once, never waits, and is never pre-empted. It does not touch the command, and it must never
- * grow a field that does: `wp-build` runs `commands.pr-gate.buildCommand` verbatim, and a flag that
- * changed the command would make it a different build from the one the PR gate runs — which is the exact
- * drift this bin exists to delete.
+ * `priority` (#1508) is the human's `--priority NORMAL|HIGH|EMERGENCY` — where the build stands with the build
+ * daemon, and nothing else. EMERGENCY replaced `--force`: it starts at once like `--force` did, but stays visible
+ * in the line, the ledger and the memory accounting. HIGH and EMERGENCY are refused under an AI agent. It does
+ * not touch the command, and it must never grow a field that does: `wp-build` runs
+ * `commands.pr-gate.buildCommand` verbatim, and a flag that changed the command would make it a different build
+ * from the one the PR gate runs — which is the exact drift this bin exists to delete.
  */
 export class BuildOptions {
-    force: boolean;
+    priority: QueuePriority;
     ticket: WorkTicket;
 
-    // REQUIRED, no default. `new BuildOptions()` and `new BuildOptions(false)` would be two spellings of
-    // one decision, and the bare form would keep compiling unchanged if this class ever grew a second
-    // field — silently meaning "not forced" at a call site that was never revisited. That is the same
-    // argument HomeConfig's constructor makes about its own four required parameters; a defaulted
-    // parameter is exactly the shim this repo does not ship.
-    constructor(force: boolean, ticket: WorkTicket) {
-        this.force = force;
+    // REQUIRED, no default. A defaulted parameter would keep a call site compiling unchanged if this class ever
+    // grew another field — silently meaning "NORMAL" at a call site that was never revisited. That is the same
+    // argument HomeConfig's constructor makes about its own required parameters; a defaulted parameter is
+    // exactly the shim this repo does not ship.
+    constructor(priority: QueuePriority, ticket: WorkTicket) {
+        this.priority = priority;
         this.ticket = ticket;
     }
 }
@@ -96,8 +97,9 @@ export class BuildCommand {
             `pnpm wp-build ${opts.ticket.args}`,
             'Build failed.',
             BUILD_STAGE,
-            opts.force ? QUEUE_PLACE_SKIP : QUEUE_PLACE_FIFO,
+            QUEUE_PLACE_FIFO,
             opts.ticket,
+            opts.priority,
         );
         return stream
             ? this.buildAffected.runBuildGateStreaming(repoRoot, gateOptions)

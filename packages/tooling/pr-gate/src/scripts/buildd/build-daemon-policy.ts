@@ -1,5 +1,5 @@
 import { DaemonConnection } from './build-daemon-host-api';
-import { AcquireMessage, WORK_KIND_BUILD, WorkPricing } from './build-daemon-protocol';
+import { AcquireMessage, QueuePriority, QueuePriorityReader, WORK_KIND_BUILD, WorkPricing } from './build-daemon-protocol';
 
 const PRICING = new WorkPricing();
 
@@ -27,9 +27,11 @@ export class DaemonEntry {
     observedMb = 0;
     /** In a `priorityRepos` repo (#1495) — decided by the daemon from `~/.webpieces/config.json` on every decision. */
     priority = false;
-    /** (#1504) A priority set by hand (`wp-build-queue --first` / `--priority`), or null. Lower starts sooner. */
-    manualPriority: number | null = null;
-    /** (#1504) Where it stands in the waiting line — the hand-set priority, else its lane's; lower starts sooner. */
+    /** (#1508) NORMAL | HIGH | EMERGENCY — what it joined with, or what a human set with `wp-build-queue --priority`. */
+    level: QueuePriority;
+    /** (#1508) True once `wp-build-queue --priority <id> <LEVEL>` re-levelled it. */
+    levelSetByHand = false;
+    /** (#1504) Where it stands in the waiting line — its level's, else its lane's; lower starts sooner. */
     effectivePriority = 0;
     /** The `wait` last sent, so an unchanged one is not sent again. */
     lastWaitSent = '';
@@ -38,6 +40,7 @@ export class DaemonEntry {
         this.admitted = announced.running;
         this.startedMs = announced.startedMs;
         this.preemptions = announced.preemptions;
+        this.level = new QueuePriorityReader().ofWire(announced.priority);
     }
 
     get id(): string {
@@ -54,9 +57,12 @@ export class DaemonEntry {
         return PRICING.slotsOf(this.announced.kind, this.announced.weight);
     }
 
-    /** Only a build is ever pre-empted (#1504). A deploy stopped half way can leave a stack half shipped. */
+    /**
+     * Only a build is ever pre-empted (#1504) — a deploy stopped half way can leave a stack half shipped — and never
+     * an EMERGENCY one (#1508): a human said it runs.
+     */
     preemptible(): boolean {
-        return this.kind === WORK_KIND_BUILD;
+        return this.kind === WORK_KIND_BUILD && this.level !== QueuePriority.EMERGENCY;
     }
 
     running(): boolean {
@@ -76,16 +82,21 @@ export class DaemonLimits {
         readonly resumeMb: number,
         /** (#1511) Used memory reaching it pre-empts the newest build and raises the alert. */
         readonly killMb: number,
-        /** `maxWaitingBuilds` (#1504): with this many waiting, a new rejectable build is refused. */
-        readonly maxWaiting: number,
+        /** (#1508) A NORMAL deploy joining while used memory is at or above it is rejected. */
+        readonly deployAdmitMb: number,
         /** (#1511) Why the configured marks were not used ('' when they were) — shown in the status view. */
         readonly marksProblem: string,
     ) {}
 }
 
+/** (#1508) One EMERGENCY entry admitted past the guard rails, and what it bypassed. Data-only. */
+export class EmergencyAdmission {
+    constructor(readonly entry: DaemonEntry, readonly bypassed: string) {}
+}
+
 /** Who to admit now, and why the next waiter (if any) was not. Data-only. */
 export class AdmitDecision {
-    constructor(readonly admit: DaemonEntry[], readonly holdReason: string) {}
+    constructor(readonly admit: DaemonEntry[], readonly holdReason: string, readonly emergencies: EmergencyAdmission[]) {}
 }
 
 /** Who to pre-empt now (null: nobody), and why memory is still high when nobody is. Data-only. */
@@ -112,6 +123,10 @@ export class PreemptDecision {
  * From cold (never refused) admission is open anywhere below the refuse mark. Unknown memory (no probe on this
  * OS) decides nothing: builds are admitted by `max` alone. With NOTHING running, one build is admitted below the
  * kill mark whatever the band — a box that is simply busy with other programs must still make progress.
+ *
+ * EMERGENCY (#1508, a human's escalation) is admitted FIRST and at once, whatever the band or the slots; every
+ * other entry then decides against the slots and memory it left. A NORMAL deploy joining at or above the deploy
+ * admit mark is rejected (`deployRejection`) — nothing else is ever turned away.
  */
 export class BuildDaemonPolicy {
     /** (#1511) The hysteresis: cooling starts when used memory reaches the refuse mark, ends at the resume mark. */
@@ -153,11 +168,19 @@ export class BuildDaemonPolicy {
         usedMb: number | null, limits: DaemonLimits, cooling: boolean, runningSlots: number, waiting: readonly DaemonEntry[],
     ): AdmitDecision {
         const admitted: DaemonEntry[] = [];
+        const emergencies: EmergencyAdmission[] = [];
         let projected = usedMb;
         let busy = runningSlots;
+        for (const entry of waiting.filter((e: DaemonEntry): boolean => e.level === QueuePriority.EMERGENCY)) {
+            emergencies.push(new EmergencyAdmission(entry, this.bypassed(projected, limits, cooling, busy, entry)));
+            admitted.push(entry);
+            busy += entry.weight;
+            if (projected !== null) projected += entry.observedMb;
+        }
         for (const entry of waiting) {
+            if (entry.level === QueuePriority.EMERGENCY) continue;
             const full = this.slotReason(busy, limits, entry);
-            if (full !== '') return new AdmitDecision(admitted, full);
+            if (full !== '') return new AdmitDecision(admitted, full, emergencies);
             const idle = busy === 0;
             busy += entry.weight;
             if (projected === null) {
@@ -170,11 +193,23 @@ export class BuildDaemonPolicy {
                 continue;
             }
             const reason = this.memoryReason(projected, limits, cooling, entry);
-            if (reason !== '') return new AdmitDecision(admitted, reason);
+            if (reason !== '') return new AdmitDecision(admitted, reason, emergencies);
             admitted.push(entry);
             projected += entry.observedMb;
         }
-        return new AdmitDecision(admitted, '');
+        return new AdmitDecision(admitted, '', emergencies);
+    }
+
+    /**
+     * (#1508) Why a NORMAL deploy joining now is turned away, or ''. Only a deploy, only at or above the deploy
+     * admit mark, and never on unknown memory: one deploy carries every change merged before it, so the next one
+     * ships these too.
+     */
+    deployRejection(usedMb: number | null, limits: DaemonLimits): string {
+        if (usedMb === null || usedMb < limits.deployAdmitMb) return '';
+        return `used memory ${this.gb(usedMb)} is at or above the ${this.mark(limits.deployAdmitMb)} deploy admit mark ` +
+            '(`deployAdmitMarkGb` in ~/.webpieces/config.json, default the resume mark), so this deploy was rejected ' +
+            'rather than queued behind builds. Retry later — the next deploy will carry these changes too';
     }
 
     preempt(usedMb: number | null, limits: DaemonLimits, running: readonly DaemonEntry[]): PreemptDecision {
@@ -184,6 +219,10 @@ export class BuildDaemonPolicy {
             return new PreemptDecision(null, `${over}, but the only build running is never pre-empted`);
         }
         const builds = running.filter((e: DaemonEntry): boolean => e.preemptible());
+        if (builds.length === 0 && running.some((e: DaemonEntry): boolean => e.level === QueuePriority.EMERGENCY)) {
+            return new PreemptDecision(null, `${over}, but only EMERGENCY, deploy or terraform work is running, and ` +
+                'that is never pre-empted');
+        }
         if (builds.length === 0) {
             return new PreemptDecision(null, `${over}, but only deploy / terraform work is running, and that is never pre-empted`);
         }
@@ -207,6 +246,20 @@ export class BuildDaemonPolicy {
     /** A configured mark as a person reads it (#1511): `56 GB`, `44.5 GB` — no trailing `.0`. */
     mark(mb: number): string {
         return `${String(Math.round(mb / 102.4) / 10)} GB`;
+    }
+
+    // (#1508) What an EMERGENCY admission went past: what would have held it as a NORMAL head of the line.
+    // eslint-disable-next-line @typescript-eslint/max-params
+    private bypassed(
+        projected: number | null, limits: DaemonLimits, cooling: boolean, busy: number, entry: DaemonEntry,
+    ): string {
+        const reasons: string[] = [];
+        const slots = this.slotReason(busy, limits, entry);
+        if (slots !== '') reasons.push(slots);
+        const idle = busy === 0 && projected !== null && projected < limits.killMb;
+        const memory = projected === null || idle ? '' : this.memoryReason(projected, limits, cooling, entry);
+        if (memory !== '') reasons.push(memory);
+        return reasons.length === 0 ? 'nothing — memory and slots were open' : reasons.join('; ');
     }
 
     // '' when `entry` fits in the free slots — or nothing runs at all, so even an oversize deploy makes progress.

@@ -266,25 +266,46 @@ describe('PRESENT ~/.webpieces/config.json — rejected shapes', () => {
         }
     });
 
-    // #1504: the backlog refusal and the kind order are optional, with the defaults Dean chose.
-    it('reads maxWaitingBuilds and kindPriority, defaulting to 1 and deploy → terraform → build', () => {
+    // #1508: builds first by default; the deploy admit mark is optional and derives from the resume mark.
+    it('reads deployAdmitMarkGb and kindPriority, defaulting to the resume mark (null) and build → terraform → deploy', () => {
         const absent = new HomeConfigService().load(fakeHome());
-        expect(absent.maxWaitingBuilds).toBe(1);
-        expect(absent.kindPriority).toEqual(['deploy', 'terraform', 'build']);
+        expect(absent.deployAdmitMarkGb).toBeNull();
+        expect(absent.kindPriority).toEqual(['build', 'terraform', 'deploy']);
         const home = fakeHome();
-        writeConfig(home, JSON.stringify({ maxWaitingBuilds: 4, kindPriority: ['build', 'deploy'] }));
+        writeConfig(home, JSON.stringify({ deployAdmitMarkGb: 40, kindPriority: ['deploy', 'build'] }));
         const loaded = new HomeConfigService().load(home);
-        expect(loaded.maxWaitingBuilds).toBe(4);
-        expect(loaded.kindPriority).toEqual(['build', 'deploy']);
+        expect(loaded.deployAdmitMarkGb).toBe(40);
+        expect(loaded.kindPriority).toEqual(['deploy', 'build']);
     });
 
     it('rejects a kindPriority that is not a list of kinds, naming the default as the example', () => {
         const home = fakeHome();
         writeConfig(home, JSON.stringify({ kindPriority: 'deploy' }));
         expect(loadError(home).message).toContain('"kindPriority" must be a JSON ARRAY of kinds of work');
-        expect(loadError(home).message).toContain('["deploy","terraform","build"]');
-        writeConfig(home, JSON.stringify({ maxWaitingBuilds: 0 }));
-        expect(loadError(home).message).toContain('"maxWaitingBuilds" must be a POSITIVE WHOLE NUMBER');
+        expect(loadError(home).message).toContain('["build","terraform","deploy"]');
+    });
+
+    it('rejects a deploy admit mark above the refuse mark, naming both values (#1508)', () => {
+        const home = fakeHome();
+        writeConfig(home, JSON.stringify({ deployAdmitMarkGb: 50, buildMemoryRefuseMarkGb: 48 }));
+        expect(loadError(home).message).toContain('"deployAdmitMarkGb" must be at or below the refuse mark, but it is ' +
+            '50 GB and "buildMemoryRefuseMarkGb" is 48 GB');
+        writeConfig(home, JSON.stringify({ deployAdmitMarkGb: 48, buildMemoryRefuseMarkGb: 48 }));
+        expect(new HomeConfigService().load(home).deployAdmitMarkGb).toBe(48);
+        writeConfig(home, JSON.stringify({ deployAdmitMarkGb: 0 }));
+        expect(loadError(home).message).toContain('"deployAdmitMarkGb"');
+    });
+
+    it('a file still carrying maxWaitingBuilds loads, ignores it, and prints the retired-key notice (#1508)', () => {
+        const home = fakeHome();
+        writeConfig(home, JSON.stringify({ maxWaitingBuilds: 4 }));
+        let loaded: HomeConfig | null = null;
+        const warnings = captureWarnings((): void => {
+            loaded = new HomeConfigService().load(home);
+        });
+        expect(loaded).not.toBeNull();
+        expect(warnings).toContain('"maxWaitingBuilds"');
+        expect(warnings).toContain('never refuses a build any more (#1508)');
     });
 
     it('rejects a non-object experimental section', () => {
