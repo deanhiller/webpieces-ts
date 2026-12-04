@@ -6,10 +6,11 @@ const PRICING = new WorkPricing();
 /** After this many pre-emptions a build is never chosen as the victim again (anti-starvation, #1495). */
 export const MAX_PREEMPTIONS = 3;
 
-/** The decision zone a reading falls in. */
-export const BAND_LOW = 'LOW';
-export const BAND_HOLD = 'HOLD';
-export const BAND_HIGH = 'HIGH';
+/** The decision zone a reading falls in (#1511) — the `band=` of a MEM row. */
+export const BAND_OPEN = 'OPEN';
+export const BAND_COOLING = 'COOLING';
+export const BAND_REFUSING = 'REFUSING';
+export const BAND_KILLING = 'KILLING';
 export const BAND_UNKNOWN = 'UNKNOWN';
 
 /** One build the daemon knows: what it announced, plus what the daemon has observed. Mutable daemon state. */
@@ -69,10 +70,16 @@ export class DaemonLimits {
     constructor(
         /** Slots (#1504): a deploy occupies 2 of them, anything else 1. */
         readonly max: number,
-        readonly highMb: number,
-        readonly lowMb: number,
+        /** (#1511) Used memory reaching it stops admission: builds wait. */
+        readonly refuseMb: number,
+        /** (#1511) After a refusal, admission opens again once used memory cools to it. */
+        readonly resumeMb: number,
+        /** (#1511) Used memory reaching it pre-empts the newest build and raises the alert. */
+        readonly killMb: number,
         /** `maxWaitingBuilds` (#1504): with this many waiting, a new rejectable build is refused. */
         readonly maxWaiting: number,
+        /** (#1511) Why the configured marks were not used ('' when they were) — shown in the status view. */
+        readonly marksProblem: string,
     ) {}
 }
 
@@ -87,34 +94,64 @@ export class PreemptDecision {
 }
 
 /**
- * THE POLICY (#1495, Dean's design): a band of USED memory with hysteresis.
+ * THE POLICY (#1511, Dean's design): three marks of USED memory, with hysteresis on admission.
  *
  * SLOTS (#1504): `max` counts slots, not entries — a deploy occupies 2, anything else 1. The head of the line
  * waits until its whole weight fits (it is never skipped for a lighter waiter behind it, which would starve
  * deploys), except that with NOTHING running it is admitted whatever its weight.
  *
- *   used > high   pre-empt the most recently started BUILD — never a deploy or terraform run (#1504), never the
- *                 last one running, never one already
- *                 pre-empted MAX_PREEMPTIONS times, and never when killing it would not get used memory
- *                 back under the high mark (the memory is a browser or a VM, not a build): hold and notify.
- *   low..high     hold: admit nothing, kill nothing.
- *   used < low    admit waiting builds, no pacing, up to `max`; a pre-empted build only once used memory
- *                 plus the size it was observed at stays under the low mark.
+ *   used ≥ kill     pre-empt the most recently started BUILD — never a deploy or terraform run (#1504), never the
+ *                   last one running, never one already pre-empted MAX_PREEMPTIONS times, and never when killing
+ *                   it would not get used memory back under the kill mark (the memory is a browser or a VM, not a
+ *                   build). The daemon raises the desktop alert here, and only here.
+ *   used ≥ refuse   stop admitting: builds wait. The daemon is now COOLING.
+ *   cooling         after a refusal, admit nothing until used memory cools to the resume mark.
+ *   otherwise       admit waiting builds, no pacing, up to `max`; a pre-empted build only once used memory plus
+ *                   the size it was observed at stays under the refuse mark.
  *
- * Unknown memory (no probe on this OS) decides nothing: builds are admitted by `max` alone. With NOTHING
- * running, one build is admitted below the high mark whatever the band — a box that is simply busy with
- * other programs must still make progress.
+ * From cold (never refused) admission is open anywhere below the refuse mark. Unknown memory (no probe on this
+ * OS) decides nothing: builds are admitted by `max` alone. With NOTHING running, one build is admitted below the
+ * kill mark whatever the band — a box that is simply busy with other programs must still make progress.
  */
 export class BuildDaemonPolicy {
-    band(usedMb: number | null, limits: DaemonLimits): string {
+    /** (#1511) The hysteresis: cooling starts when used memory reaches the refuse mark, ends at the resume mark. */
+    nextCooling(usedMb: number | null, limits: DaemonLimits, cooling: boolean): boolean {
+        if (usedMb === null) return false;
+        if (usedMb >= limits.refuseMb) return true;
+        if (usedMb <= limits.resumeMb) return false;
+        return cooling;
+    }
+
+    band(usedMb: number | null, limits: DaemonLimits, cooling: boolean): string {
         if (usedMb === null) return BAND_UNKNOWN;
-        if (usedMb > limits.highMb) return BAND_HIGH;
-        if (usedMb >= limits.lowMb) return BAND_HOLD;
-        return BAND_LOW;
+        if (usedMb >= limits.killMb) return BAND_KILLING;
+        if (usedMb >= limits.refuseMb) return BAND_REFUSING;
+        if (cooling && usedMb > limits.resumeMb) return BAND_COOLING;
+        return BAND_OPEN;
+    }
+
+    /** The band in plain words (#1511) — the status view and "why not admitted" use the same sentences. */
+    bandSentence(usedMb: number | null, limits: DaemonLimits, cooling: boolean): string {
+        const band = this.band(usedMb, limits, cooling);
+        const used = usedMb ?? 0;
+        if (band === BAND_KILLING) {
+            return `used ${this.gb(used)} ≥ ${this.mark(limits.killMb)} kill mark — stopping the newest build to ` +
+                `avoid swapping, and not admitting until it cools to ${this.mark(limits.resumeMb)}`;
+        }
+        if (band === BAND_REFUSING) {
+            return `used ${this.gb(used)} ≥ ${this.mark(limits.refuseMb)} refuse mark — not admitting until it cools ` +
+                `to ${this.mark(limits.resumeMb)}`;
+        }
+        if (band === BAND_COOLING) return `cooling: ${this.gb(used)}, admitting again at ${this.mark(limits.resumeMb)}`;
+        if (band === BAND_OPEN) return `used ${this.gb(used)} — admitting below the ${this.mark(limits.refuseMb)} refuse mark`;
+        return 'memory unknown — only the build count decides';
     }
 
     /** `runningSlots` is the summed weight of everything running — not how many entries run. */
-    admit(usedMb: number | null, limits: DaemonLimits, runningSlots: number, waiting: readonly DaemonEntry[]): AdmitDecision {
+    // eslint-disable-next-line @typescript-eslint/max-params
+    admit(
+        usedMb: number | null, limits: DaemonLimits, cooling: boolean, runningSlots: number, waiting: readonly DaemonEntry[],
+    ): AdmitDecision {
         const admitted: DaemonEntry[] = [];
         let projected = usedMb;
         let busy = runningSlots;
@@ -127,12 +164,12 @@ export class BuildDaemonPolicy {
                 admitted.push(entry);
                 continue;
             }
-            if (idle && projected <= limits.highMb) {
+            if (idle && projected < limits.killMb) {
                 admitted.push(entry);
                 projected += entry.observedMb;
                 continue;
             }
-            const reason = this.memoryReason(projected, limits, entry);
+            const reason = this.memoryReason(projected, limits, cooling, entry);
             if (reason !== '') return new AdmitDecision(admitted, reason);
             admitted.push(entry);
             projected += entry.observedMb;
@@ -141,32 +178,35 @@ export class BuildDaemonPolicy {
     }
 
     preempt(usedMb: number | null, limits: DaemonLimits, running: readonly DaemonEntry[]): PreemptDecision {
-        if (usedMb === null || usedMb <= limits.highMb) return new PreemptDecision(null, '');
+        if (usedMb === null || usedMb < limits.killMb) return new PreemptDecision(null, '');
+        const over = `used memory ${this.gb(usedMb)} reached the ${this.mark(limits.killMb)} kill mark`;
         if (running.length <= 1) {
-            return new PreemptDecision(null, `used memory ${this.gb(usedMb)} is above the ${this.gb(limits.highMb)} ` +
-                'high mark, but the only build running is never pre-empted');
+            return new PreemptDecision(null, `${over}, but the only build running is never pre-empted`);
         }
         const builds = running.filter((e: DaemonEntry): boolean => e.preemptible());
         if (builds.length === 0) {
-            return new PreemptDecision(null, `used memory ${this.gb(usedMb)} is above the ${this.gb(limits.highMb)} ` +
-                'high mark, but only deploy / terraform work is running, and that is never pre-empted');
+            return new PreemptDecision(null, `${over}, but only deploy / terraform work is running, and that is never pre-empted`);
         }
         const newestFirst = [...builds].sort((a: DaemonEntry, b: DaemonEntry): number => b.startedMs - a.startedMs);
         const victim = newestFirst.find((e: DaemonEntry): boolean => e.preemptions < MAX_PREEMPTIONS);
         if (victim === undefined) {
-            return new PreemptDecision(null, `used memory ${this.gb(usedMb)} is above the high mark, but every ` +
-                `running build has already been pre-empted ${String(MAX_PREEMPTIONS)} times`);
+            return new PreemptDecision(null, `${over}, but every running build has already been pre-empted ` +
+                `${String(MAX_PREEMPTIONS)} times`);
         }
-        if (usedMb - victim.lastMb > limits.highMb) {
-            return new PreemptDecision(null, `used memory ${this.gb(usedMb)} is above the ${this.gb(limits.highMb)} ` +
-                `high mark, and stopping the newest build (${this.gb(victim.lastMb)}) would not bring it under — ` +
-                'the memory is held by something other than builds');
+        if (usedMb - victim.lastMb >= limits.killMb) {
+            return new PreemptDecision(null, `${over}, and stopping the newest build (${this.gb(victim.lastMb)}) would ` +
+                'not bring it under — the memory is held by something other than builds');
         }
         return new PreemptDecision(victim, '');
     }
 
     gb(mb: number): string {
         return `${(mb / 1024).toFixed(1)} GB`;
+    }
+
+    /** A configured mark as a person reads it (#1511): `56 GB`, `44.5 GB` — no trailing `.0`. */
+    mark(mb: number): string {
+        return `${String(Math.round(mb / 102.4) / 10)} GB`;
     }
 
     // '' when `entry` fits in the free slots — or nothing runs at all, so even an oversize deploy makes progress.
@@ -177,17 +217,11 @@ export class BuildDaemonPolicy {
             `${String(limits.max - busy)} of ${String(limits.max)} are free`;
     }
 
-    private memoryReason(usedMb: number, limits: DaemonLimits, entry: DaemonEntry): string {
-        if (usedMb > limits.highMb) {
-            return `used memory ${this.gb(usedMb)} is above the ${this.gb(limits.highMb)} high mark`;
-        }
-        if (usedMb >= limits.lowMb) {
-            return `used memory ${this.gb(usedMb)} is between the ${this.gb(limits.lowMb)} low mark and the ` +
-                `${this.gb(limits.highMb)} high mark — holding`;
-        }
-        if (entry.preemptions > 0 && usedMb + entry.observedMb >= limits.lowMb) {
-            return `this build was pre-empted at ${this.gb(entry.observedMb)}; it is readmitted once used memory ` +
-                `(${this.gb(usedMb)}) plus that stays under the ${this.gb(limits.lowMb)} low mark`;
+    private memoryReason(usedMb: number, limits: DaemonLimits, cooling: boolean, entry: DaemonEntry): string {
+        if (usedMb >= limits.refuseMb || cooling) return this.bandSentence(usedMb, limits, cooling);
+        if (entry.preemptions > 0 && usedMb + entry.observedMb >= limits.refuseMb) {
+            return `this build was stopped at ${this.gb(entry.observedMb)}; it starts again once used memory ` +
+                `(${this.gb(usedMb)}) plus that stays under the ${this.mark(limits.refuseMb)} refuse mark`;
         }
         return '';
     }

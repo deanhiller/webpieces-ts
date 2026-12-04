@@ -99,7 +99,7 @@ QUEUED        id=<uuid>  t=<iso>  ms=<epoch>  by=…  repo=…  tree=…  branch
 START         id=<uuid>  t=<iso>  ms=<epoch>  by=<build|review|finish|…>  repo=…  tree=…  cwd=…  branch=…  ticket=<tracker-number|none>  pid=…  wp=<version>  waited=<ms>
 DONE-SUCCESS  id=<uuid>  …  took=<ms>  pid=…  total=<ms>  peakMb=<n>
 DONE-FAIL     id=<uuid>  …  took=<ms>  exit=<n>  signal=<name>  reason=<why>  pid=…  total=<ms>  peakMb=<n>
-MEM           t=<iso>  ms=<epoch>  running=<n>  queued=<n>  max=<n>  band=<LOW|HOLD|HIGH|UNKNOWN>  highMb=<n>  lowMb=<n>  totalMb=…  usedMb=…  availMb=…  swapUsedMb=…  pressure=<NORMAL|WARN|CRITICAL|UNKNOWN>  pid=…  builds=<id8:mb,…>
+MEM           t=<iso>  ms=<epoch>  running=<n>  queued=<n>  max=<n>  band=<OPEN|COOLING|REFUSING|KILLING|UNKNOWN>  refuseMb=<n>  resumeMb=<n>  killMb=<n>  totalMb=…  usedMb=…  availMb=…  swapUsedMb=…  pressure=<NORMAL|WARN|CRITICAL|UNKNOWN>  pid=…  builds=<id8:mb,…>
 ```
 
 Tab-separated, one line each, deliberately short. `id` is what pairs the rows of one build; `pid` is what
@@ -123,7 +123,7 @@ that 130 through unchanged. So `exit=130` alone means nothing was necessarily ki
 |---|---|
 | `tasks-failed` | a check FAILED: non-zero exit, no signal, and the build log has nx's `Failed tasks:` block. Not an interrupt, whatever `exit=` says. |
 | `signal` | the build process was ENDED by a signal, named in `signal=` (`SIGINT` is a Ctrl-C, `SIGTERM` a kill). The only reason that means interrupted. |
-| `preempted` | the build daemon stopped it because memory crossed the high mark. It is re-run automatically, first in line, under a NEW id — that later START/DONE pair is its real result. |
+| `preempted` | the build daemon stopped it because used memory reached the kill mark. It is re-run automatically, first in line, under a NEW id — that later START/DONE pair is its real result. |
 | `not-started` | the build command never ran — it could not be spawned, the daemon could not be reached, or the gate failed before launching it. |
 | `exit-code` | non-zero exit with no signal and no `Failed tasks:` block; only the code is known. Read the build's own log. |
 | `released` | not written by the build: `pnpm wp-build-queue --release <id>` closed a build that died without its DONE row. |
@@ -163,26 +163,31 @@ with nothing running or waiting. The daemon DECIDES and never RUNS: every build 
 command that asked for it, so restarting or upgrading the daemon never kills a build.
 
 It admits builds by the machine's USED memory (total − free − inactive − purgeable; swap is not counted),
-read once every 10 seconds, against two marks:
+read once every 10 seconds, against three marks:
 
-| used memory | what the daemon does |
-|---|---|
-| below the LOW mark (45 GB on a 64 GB machine) | admits waiting builds, no pacing, up to `maxConcurrentBuilds` (20) at once |
-| between the marks | HOLDS: admits nothing, stops nothing |
-| above the HIGH mark (56 GB on a 64 GB machine) | PRE-EMPTS the most recently started BUILD (never a deploy or terraform run) — at most one every 20 seconds, never the last one running, never one already pre-empted 3 times, and never when stopping it would not bring used memory under the high mark (the memory is then held by something else: it holds and raises the alert below) |
+| mark (64 GB machine) | band | what the daemon does |
+|---|---|---|
+| below the REFUSE mark (56 GB), from cold | `OPEN` | admits waiting builds, no pacing, up to `maxConcurrentBuilds` (20) at once |
+| used memory reaches the REFUSE mark (56 GB) | `REFUSING` | stops admitting: new builds WAIT (they are not turned away) |
+| after a refusal, until it cools to the RESUME mark (45 GB) | `COOLING` | still not admitting; admission opens again once used memory is at or below 45 GB, so it does not flap around one line |
+| used memory reaches the KILL mark (62 GB) | `KILLING` | PRE-EMPTS the most recently started BUILD (never a deploy or terraform run) — at most one every 20 seconds, never the last one running, never one already pre-empted 3 times, and never when stopping it would not bring used memory under the kill mark (the memory is then held by something else) — and raises the desktop alert below |
+
+A machine at 50 GB that never reached 56 GB admits freely; one that reached 56 GB waits until 45 GB.
 
 - **A pre-empted build is stopped, and re-runs by itself** — first in line, once used memory plus the size
-  it was observed at stays under the low mark. Its stopped attempt is a `DONE-FAIL reason=preempted` row,
+  it was observed at stays under the refuse mark. Its stopped attempt is a `DONE-FAIL reason=preempted` row,
   and nx's cache makes the re-run cheap.
 - **The waiting line** is: anything reordered by hand (`wp-build-queue --first` / `--priority`), then
   pre-empted builds, then hotfixes (`wp-upsert-hotfix-pr`), then by `kindPriority` (deploy and terraform
   before builds), then `priorityRepos` within a kind, then everyone else — first-come first-served within each. Priority only reorders the line; it never
-  pre-empts anything and never bypasses the memory band.
-- **With nothing running, one build is admitted anywhere below the high mark**, so a machine that is just
+  pre-empts anything and never bypasses the memory marks.
+- **With nothing running, one build is admitted anywhere below the kill mark**, so a machine that is just
   busy with other programs still makes progress.
-- **A desktop alert** (macOS, stays until dismissed, at most once per 30 minutes, only while builds wait or
-  were pre-empted) names used/total memory, how many builds wait, and the biggest memory users — "Open
-  Activity Monitor" is one click away.
+- **A desktop alert** (macOS, stays until dismissed, at most once per 30 minutes, only at the KILL mark)
+  states the three marks in plain words — "You hit 56 GB of memory, so new builds are waiting. We start
+  admitting again once memory cools down to 45 GB. If memory reaches 62 GB we will stop builds to avoid
+  swapping." — then which build it is stopping (or why it cannot stop one), used/total memory, how many
+  builds wait, and the biggest memory users — "Open Activity Monitor" is one click away.
 - **A build's processes are named `wp-<repo>` in Activity Monitor** (the main repo's directory name, so
   every worktree of one repo shares it), through a hard link of node under `~/.webpieces/bin/<repo>/`.
   When that link cannot be made the build runs as plain `node` and says so in one line.
@@ -200,7 +205,9 @@ cat ~/.webpieces/logs/buildd.log            # the daemon's own log: every admit,
 ```
 
 The view shows every running build with its wait and build time as two figures and its live memory, the
-waiting line in order with `[HOTFIX]` / `[PRIORITY]`, the band and current used memory, pre-emption counts,
+waiting line in order with `[HOTFIX]` / `[PRIORITY]`, the three marks, the band in plain words ("used 57.1 GB
+≥ 56 GB refuse mark — not admitting until it cools to 45 GB", "cooling: 50.2 GB, admitting again at 45 GB")
+and current used memory, pre-emption counts,
 and the real reason the next build is not admitted. `--release` writes nothing for a build that is still
 running, for an id with no START row, or for one that already has its DONE row — each says which. The
 daemon itself needs no release: a dead client's connection closes, that frees its slot, and the daemon
@@ -209,8 +216,8 @@ writes the build's `DONE-FAIL reason=client-gone` row when the client did not wr
 **Settings** — all optional, top-level in `~/.webpieces/config.json`, read live on every decision:
 
 ```json
-{ "maxConcurrentBuilds": 20, "buildMemoryHighMarkGb": 56, "buildMemoryLowMarkGb": 45, "priorityRepos": ["monorepo-nx1"],
-  "maxWaitingBuilds": 1, "kindPriority": ["deploy", "terraform", "build"] }
+{ "maxConcurrentBuilds": 20, "buildMemoryRefuseMarkGb": 56, "buildMemoryResumeMarkGb": 45, "buildMemoryKillMarkGb": 62,
+  "priorityRepos": ["monorepo-nx1"], "maxWaitingBuilds": 1, "kindPriority": ["deploy", "terraform", "build"] }
 ```
 
 `maxConcurrentBuilds` defaults to 20 slots; a deploy occupies 2. `maxWaitingBuilds` defaults to 1: while
@@ -218,7 +225,9 @@ that many builds wait, a NEW build is refused at once instead of queued — it d
 first, or run the same command again later. Deploy and terraform work is never refused and never pre-empted.
 `kindPriority` orders the waiting line by kind (default: deploy, terraform, then builds). One waiting entry can
 be reordered by hand: `pnpm wp-build-queue --first <id>`, or `--priority <id>:<n>` (lower starts sooner); the
-status view shows each entry's `priority=`. The marks default to 56/64 and 45/64 of this machine's RAM.
+status view shows each entry's `priority=`. The marks default to 56/64 (refuse), 45/64 (resume) and
+62/64 (kill) of this machine's RAM, and must be in order resume < refuse < kill < RAM — a file out of order is
+rejected naming the three values. A waiting build (the memory marks) is not a refused one (`maxWaitingBuilds`).
 `priorityRepos` lists repo directory names or absolute paths, matched against the MAIN repo root, so every
 worktree of a priority repo is priority too. Older @webpieces releases sharing this file ignore keys they do
 not know, with a notice.

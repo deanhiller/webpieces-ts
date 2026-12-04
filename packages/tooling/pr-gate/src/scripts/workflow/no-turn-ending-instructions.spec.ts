@@ -5,7 +5,7 @@ import { MEMORY_PRESSURE_WARN, MemorySampleDto } from '@webpieces/tooling-common
 import { DaemonBuildRequest, DaemonLease } from '../buildd/build-daemon-client';
 import { DaemonConnection } from '../buildd/build-daemon-host-api';
 import { AcquireMessage, PreemptMessage, WaitMessage } from '../buildd/build-daemon-protocol';
-import { BAND_HOLD, DaemonEntry, DaemonLimits } from '../buildd/build-daemon-policy';
+import { BAND_REFUSING, DaemonEntry, DaemonLimits } from '../buildd/build-daemon-policy';
 import { BuildDaemonView, DaemonSnapshot } from '../buildd/build-daemon-view';
 import { ChecklistNotice } from './checklist-notice';
 import { ReviewReport, ReviewReportInput } from './review-report';
@@ -129,22 +129,23 @@ const emitted = (): Map<string, string> => {
         (text: string): void => {
             said += text;
         });
-    lease.onWait(new WaitMessage('w1', 2, 3, 'used memory 50.0 GB is between the 45.0 GB low mark and the 56.0 GB high mark — holding'));
+    lease.onWait(new WaitMessage('w1', 2, 3, 'used 57.1 GB ≥ 56 GB refuse mark — not admitting until it cools to 45 GB'));
     rendered.set('build-daemon: first wait', said);
     said = '';
     lease.onAdmit(1_000);
-    lease.onPreemptMessage(new PreemptMessage('w1', 'used memory 60.0 GB is above the 56.0 GB high mark'), 2_000);
+    lease.onPreemptMessage(new PreemptMessage('w1', 'used memory 62.5 GB reached the 62 GB kill mark'), 2_000);
     rendered.set('build-daemon: pre-empted', said);
     const view = new BuildDaemonView();
     const entry = (id: string, running: boolean): DaemonEntry => new DaemonEntry(new AcquireMessage(
         id, '/repo', 'gh 1495', 1, 'build', 'primary', 'dean/a', false, 0, running, running ? 1_000 : 0, 0, 'build', 1, true),
     null as unknown as DaemonConnection);
     const snapshot = new DaemonSnapshot(60_000, '0.4.1030', 42,
-        new MemorySampleDto(65_536, 14_336, 0, 0, MEMORY_PRESSURE_WARN), BAND_HOLD,
-        new DaemonLimits(20, 57_344, 46_080, 1), [entry('r1', true)], [entry('w1', false)],
-        'used memory 50.0 GB is between the 45.0 GB low mark and the 56.0 GB high mark — holding', ['Google Chrome 9.1 GB']);
+        new MemorySampleDto(65_536, 6_144, 0, 0, MEMORY_PRESSURE_WARN), BAND_REFUSING,
+        'used 58.0 GB ≥ 56 GB refuse mark — not admitting until it cools to 45 GB',
+        new DaemonLimits(20, 57_344, 46_080, 63_488, 1, ''), [entry('r1', true)], [entry('w1', false)],
+        'used 58.0 GB ≥ 56 GB refuse mark — not admitting until it cools to 45 GB', ['Google Chrome 9.1 GB']);
     rendered.set('build-daemon: full view', view.render(snapshot));
-    rendered.set('build-daemon: desktop alert', view.alertText(snapshot, 'Builds are waiting for memory'));
+    rendered.set('build-daemon: desktop alert', view.alertText(snapshot, 'Memory reached 62.5 GB, past the 62 GB kill mark, so we are stopping builds'));
     return rendered;
 };
 

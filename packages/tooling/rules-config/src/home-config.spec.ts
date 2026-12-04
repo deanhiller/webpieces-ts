@@ -8,7 +8,8 @@ import {
     DEFAULT_MAX_CONCURRENT_BUILDS, HomeConfig, HomeConfigService, RETIRED_HOME_CONFIG_KEYS, ENDED_EXPERIMENTS,
     HOME_EXPERIMENTAL_SECTION,
     HOME_KEY_MAX_CONCURRENT_BUILDS,
-    HOME_KEY_BUILD_MEMORY_HIGH_MARK_GB, HOME_KEY_BUILD_MEMORY_LOW_MARK_GB, HOME_KEY_PRIORITY_REPOS,
+    HOME_KEY_BUILD_MEMORY_REFUSE_MARK_GB, HOME_KEY_BUILD_MEMORY_RESUME_MARK_GB, HOME_KEY_BUILD_MEMORY_KILL_MARK_GB,
+    HOME_KEY_PRIORITY_REPOS,
     ALLOWED_EXPERIMENTAL, ALLOWED_TOP_LEVEL, ALLOWED_TOP_LEVEL_NUMBERS, ALLOWED_TOP_LEVEL_STRING_LISTS,
     HOME_KEY_DOC, HOME_KEY_AI_DOC, DOCUMENTATION_KEYS,
 } from './home-config';
@@ -45,7 +46,11 @@ function nonDefaultValueFor(key: string): boolean {
 function topLevelSample(omit = ''): Record<string, unknown> {
     // webpieces-disable no-any-unknown -- ditto
     const doc: Record<string, unknown> = {};
-    for (const key of ALLOWED_TOP_LEVEL_NUMBERS) if (key !== omit) doc[key] = 7;
+    // The three memory marks must stay in order (resume < refuse < kill, #1511), so they get ordered samples.
+    const ordered: Record<string, number> = {
+        [HOME_KEY_BUILD_MEMORY_RESUME_MARK_GB]: 6, [HOME_KEY_BUILD_MEMORY_REFUSE_MARK_GB]: 7, [HOME_KEY_BUILD_MEMORY_KILL_MARK_GB]: 8,
+    };
+    for (const key of ALLOWED_TOP_LEVEL_NUMBERS) if (key !== omit) doc[key] = ordered[key] ?? 7;
     for (const key of ALLOWED_TOP_LEVEL_STRING_LISTS) if (key !== omit) doc[key] = ['some-repo'];
     return doc;
 }
@@ -370,8 +375,9 @@ describe('a config with retired, ended, current and future keys all at once stil
         const home = fakeHome();
         writeConfig(home, JSON.stringify({
             maxConcurrentBuilds: 6,
+            buildMemoryRefuseMarkGb: 50,
+            buildMemoryResumeMarkGb: 40,
             buildMemoryHighMarkGb: 50,
-            buildMemoryLowMarkGb: 40,
             priorityRepos: ['monorepo-nx1', '/abs/repo'],
             buildMemoryPercentHigh: 80,
             experimental: {
@@ -386,14 +392,18 @@ describe('a config with retired, ended, current and future keys all at once stil
         const warnings = captureWarnings((): void => { loaded = new HomeConfigService().load(home); });
         const config = loaded as unknown as HomeConfig;
         expect(config.maxConcurrentBuilds).toBe(6);
-        expect(config.buildMemoryHighMarkGb).toBe(50);
-        expect(config.buildMemoryLowMarkGb).toBe(40);
+        expect(config.buildMemoryRefuseMarkGb).toBe(50);
+        expect(config.buildMemoryResumeMarkGb).toBe(40);
+        expect(config.buildMemoryKillMarkGb).toBeNull();
         expect(config.priorityRepos).toEqual(['monorepo-nx1', '/abs/repo']);
         expect(warnings).toContain('That key is RETIRED');
         expect(warnings).toContain('"experimental.maxConcurrentBuilds"');
         expect(warnings).toContain('"experimental.buildQueueMemoryGuard"');
         expect(warnings).toContain('ENDED');
         expect(warnings).toContain('"buildMemoryPercentHigh"');
+        // #1511 replaced the two-mark band: the old key is retired with a notice naming its successor, never an alias.
+        expect(warnings).toContain('That key is RETIRED: it moved to "buildMemoryRefuseMarkGb".');
+        expect(warnings).toContain('"buildMemoryKillMarkGb" (the newest build is stopped from here');
         expect(warnings).toContain('"experimental.a-flag-from-2027"');
     });
 
@@ -435,7 +445,7 @@ describe('an UNKNOWN key is ignored, not rejected — because older releases sha
         writeConfig(home, JSON.stringify({ ...topLevelSample(), experimental, aSectionFromTheFuture: { nested: 1 } }));
         const loaded = new HomeConfigService().load(home);
         expect(loaded.maxConcurrentBuilds).toBe(7);
-        expect(loaded.buildMemoryHighMarkGb).toBe(7);
+        expect(loaded.buildMemoryRefuseMarkGb).toBe(7);
         expect(loaded.priorityRepos).toEqual(['some-repo']);
         // …and the section that IS known is still the only one read, so a future sibling section cannot
         // change what this release does.
@@ -596,28 +606,48 @@ describe('maxConcurrentBuilds — a top-level setting, default 20', () => {
         });
 });
 
-/** The build daemon's memory band marks (#1495): GB numbers; absent derives them from this machine's RAM. */
-describe('buildMemoryHighMarkGb / buildMemoryLowMarkGb', () => {
+/** The build daemon's three memory marks (#1511): GB numbers; absent derives them from this machine's RAM. */
+describe('buildMemoryRefuseMarkGb / buildMemoryResumeMarkGb / buildMemoryKillMarkGb', () => {
     it('are null (derived from RAM) when absent', () => {
         const loaded = new HomeConfigService().load(fakeHome());
-        expect(loaded.buildMemoryHighMarkGb).toBeNull();
-        expect(loaded.buildMemoryLowMarkGb).toBeNull();
+        expect([loaded.buildMemoryRefuseMarkGb, loaded.buildMemoryResumeMarkGb, loaded.buildMemoryKillMarkGb])
+            .toEqual([null, null, null]);
     });
 
     it('read a positive number of GB through, fractions included', () => {
         const home = fakeHome();
-        writeConfig(home, JSON.stringify({ [HOME_KEY_BUILD_MEMORY_HIGH_MARK_GB]: 56, [HOME_KEY_BUILD_MEMORY_LOW_MARK_GB]: 44.5 }));
+        writeConfig(home, JSON.stringify({
+            [HOME_KEY_BUILD_MEMORY_REFUSE_MARK_GB]: 56, [HOME_KEY_BUILD_MEMORY_RESUME_MARK_GB]: 44.5,
+            [HOME_KEY_BUILD_MEMORY_KILL_MARK_GB]: 62,
+        }));
         const loaded = new HomeConfigService().load(home);
-        expect(loaded.buildMemoryHighMarkGb).toBe(56);
-        expect(loaded.buildMemoryLowMarkGb).toBe(44.5);
+        expect([loaded.buildMemoryRefuseMarkGb, loaded.buildMemoryResumeMarkGb, loaded.buildMemoryKillMarkGb])
+            .toEqual([56, 44.5, 62]);
     });
 
     it.each([['"56"'], ['true'], ['0'], ['-1'], ['null']])('REJECTS %s', (bad: string): void => {
         const home = fakeHome();
-        writeConfig(home, `{"${HOME_KEY_BUILD_MEMORY_HIGH_MARK_GB}":${bad}}`);
+        writeConfig(home, `{"${HOME_KEY_BUILD_MEMORY_KILL_MARK_GB}":${bad}}`);
         const message = loadError(home).message;
-        expect(message).toContain(HOME_KEY_BUILD_MEMORY_HIGH_MARK_GB);
+        expect(message).toContain(HOME_KEY_BUILD_MEMORY_KILL_MARK_GB);
         expect(message).toContain('POSITIVE NUMBER of GB');
+    });
+
+    it('REJECTS resume >= refuse, naming all three values', () => {
+        const home = fakeHome();
+        writeConfig(home, JSON.stringify({
+            [HOME_KEY_BUILD_MEMORY_REFUSE_MARK_GB]: 45, [HOME_KEY_BUILD_MEMORY_RESUME_MARK_GB]: 50,
+            [HOME_KEY_BUILD_MEMORY_KILL_MARK_GB]: 62,
+        }));
+        expect(loadError(home).message).toContain('the build memory marks must be in order resume < refuse < kill, but ' +
+            '"buildMemoryResumeMarkGb" is 50 GB, "buildMemoryRefuseMarkGb" is 45 GB and "buildMemoryKillMarkGb" is 62 GB');
+    });
+
+    it('REJECTS refuse >= kill even with resume absent, which it names as derived from RAM', () => {
+        const home = fakeHome();
+        writeConfig(home, JSON.stringify({ [HOME_KEY_BUILD_MEMORY_REFUSE_MARK_GB]: 60, [HOME_KEY_BUILD_MEMORY_KILL_MARK_GB]: 60 }));
+        expect(loadError(home).message).toContain('"buildMemoryResumeMarkGb" is absent (derived from RAM), ' +
+            '"buildMemoryRefuseMarkGb" is 60 GB and "buildMemoryKillMarkGb" is 60 GB');
     });
 });
 

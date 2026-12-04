@@ -205,7 +205,7 @@ describe('a deploy joins the line through the public client and costs TWO slots'
 });
 
 describe('a deploy is NEVER pre-empted', () => {
-    it('above the high mark the daemon stops a BUILD, even an older one, and never the newer deploy', async () => {
+    it('at the kill mark the daemon stops a BUILD, even an older one, and never the newer deploy', async () => {
         memory(8);
         homeConfig({ maxConcurrentBuilds: 4 });
         feature.machine.setPid(9400);
@@ -217,7 +217,7 @@ describe('a deploy is NEVER pre-empted', () => {
         const deploy = new HeldWork(WORK_KIND_DEPLOY, 'deploy');
         await deploy.done;
 
-        memory(60);
+        memory(63);
         await tick();
         expect(output.stdout).toContain('this build was PRE-EMPTED');
         expect(deploy.said).not.toContain('pre-empt');
@@ -243,7 +243,7 @@ describe('a deploy is NEVER pre-empted', () => {
         await deploy.done;
         const terraform = new HeldWork(WORK_KIND_TERRAFORM, 'tf');
         await terraform.done;
-        memory(60);
+        memory(63);
         await tick();
         const build = new HeldBuild('a');
         await settle();

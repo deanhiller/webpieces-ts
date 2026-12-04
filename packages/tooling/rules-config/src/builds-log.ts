@@ -162,29 +162,31 @@ export class BuildMemoryDto {
 
 /**
  * One build-daemon tick (#1495) — what a MEM row records. Data-only. `sample` is null when the OS gave no
- * usable answer; the row then says `probe=unavailable`. `band` is the decision zone: `LOW`, `HOLD`, `HIGH`,
- * or `UNKNOWN` without a reading.
+ * usable answer; the row then says `probe=unavailable`. `band` is the decision zone (#1511): `OPEN`, `COOLING`,
+ * `REFUSING`, `KILLING`, or `UNKNOWN` without a reading; `refuseMb` / `resumeMb` / `killMb` are the three marks.
  */
 export class MemoryReading {
     nowMs: number;
     sample: MemorySampleDto | null;
     band: string;
-    highMb: number;
-    lowMb: number;
+    refuseMb: number;
+    resumeMb: number;
+    killMb: number;
     builds: readonly BuildMemoryDto[];
     queued: number;
     max: number;
 
     // eslint-disable-next-line @typescript-eslint/max-params
     constructor(
-        nowMs: number, sample: MemorySampleDto | null, band: string, highMb: number, lowMb: number,
-        builds: readonly BuildMemoryDto[], queued: number, max: number,
+        nowMs: number, sample: MemorySampleDto | null, band: string, refuseMb: number, resumeMb: number,
+        killMb: number, builds: readonly BuildMemoryDto[], queued: number, max: number,
     ) {
         this.nowMs = nowMs;
         this.sample = sample;
         this.band = band;
-        this.highMb = highMb;
-        this.lowMb = lowMb;
+        this.refuseMb = refuseMb;
+        this.resumeMb = resumeMb;
+        this.killMb = killMb;
         this.builds = builds;
         this.queued = queued;
         this.max = max;
@@ -707,8 +709,9 @@ export class BuildsLog {
             `queued=${String(reading.queued)}`,
             `max=${String(reading.max)}`,
             `band=${reading.band}`,
-            `highMb=${String(reading.highMb)}`,
-            `lowMb=${String(reading.lowMb)}`,
+            `refuseMb=${String(reading.refuseMb)}`,
+            `resumeMb=${String(reading.resumeMb)}`,
+            `killMb=${String(reading.killMb)}`,
             ...(sample === null ? ['probe=unavailable'] : [
                 `totalMb=${String(sample.totalMb)}`,
                 `usedMb=${String(sample.totalMb - sample.availableMb)}`,

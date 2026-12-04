@@ -2,8 +2,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { injectable } from 'inversify';
 import {
-    AbandonedBuild, BuildMemoryDto, BuildsLog, DEFAULT_HIGH_MARK_FRACTION, DEFAULT_MAX_CONCURRENT_BUILDS, DEFAULT_LOW_MARK_FRACTION,
-    DEFAULT_MAX_WAITING_BUILDS, DEFAULT_KIND_PRIORITY, HOME_CONFIG_DIR, HOME_KEY_MAX_WAITING_BUILDS, HomeConfig, HomeConfigService, MemoryReading,
+    AbandonedBuild, BuildMemoryDto, BuildMemoryMarkOrder, BuildsLog, DEFAULT_KILL_MARK_FRACTION, DEFAULT_MAX_CONCURRENT_BUILDS,
+    DEFAULT_REFUSE_MARK_FRACTION, DEFAULT_RESUME_MARK_FRACTION, DEFAULT_MAX_WAITING_BUILDS, DEFAULT_KIND_PRIORITY, HOME_CONFIG_DIR, HOME_KEY_MAX_WAITING_BUILDS, HomeConfig, HomeConfigService, MemoryReading,
 } from '@webpieces/rules-config';
 import {
     AtomicFile, MachineApi, MemoryProbeApi, MemorySampleDto, ProcessRowDto, ScheduledTaskDto, TaskDto, TimerApi,
@@ -13,7 +13,7 @@ import { toError } from '@webpieces/tooling-common/to-error';
 import { BuildDaemonHostApi, DaemonConnection, DaemonServer } from './build-daemon-host-api';
 import { BuildDaemonLock } from './build-daemon-lock';
 import {
-    BAND_LOW, BAND_UNKNOWN, BuildDaemonPolicy, DaemonEntry, DaemonLimits,
+    BAND_KILLING, BuildDaemonPolicy, DaemonEntry, DaemonLimits,
 } from './build-daemon-policy';
 import {
     AcquireMessage, AdmitMessage, BUILD_QUEUE_STATUS_FILE, BUILDD_LOG_FILE, BUILDD_PROTOCOL, BUILDD_SOCKET_FILE,
@@ -47,8 +47,10 @@ const MB_PER_GB = 1024;
  *   • SLOTS AND KINDS (#1504): `max` counts slots — a deploy occupies 2. Only a BUILD is ever pre-empted, and
  *     only a build is ever refused: past `maxWaitingBuilds` waiting, a new build gets `reject` instead of a
  *     place in line. Deploy and terraform work (the public `BuildDaemonQueue`) only ever queues.
- *   • THE POLICY is `BuildDaemonPolicy`'s used-memory band. The status view and the desktop alert render
- *     through `BuildDaemonView`.
+ *   • THE POLICY is `BuildDaemonPolicy`'s three used-memory marks (#1511): refuse (builds wait), resume (after a
+ *     refusal, admit again once memory cools to it) and kill (pre-empt the newest build and raise the desktop
+ *     alert). The daemon holds the one piece of state the policy needs — whether it is COOLING since a refusal.
+ *     The status view and the desktop alert render through `BuildDaemonView`.
  *   • A CLIENT GONE MID-BUILD (#1506): when an admitted client's connection closes while its build still runs,
  *     the daemon frees the slot AND writes the build's `DONE-FAIL reason=client-gone` row — a killed process
  *     group never writes its own — unless a DONE row already pairs it.
@@ -68,6 +70,11 @@ export class BuildDaemon {
     private sample: MemorySampleDto | null = null;
     private processes: ProcessRowDto[] | null = null;
     private holdReason = '';
+    /** (#1511) True from the moment used memory reached the refuse mark until it cooled to the resume mark. */
+    private cooling = false;
+    /** (#1511) The build pre-empted on the CURRENT tick, for the alert; null when none was. */
+    private stoppedThisTick: DaemonEntry | null = null;
+    private lastMarksProblem = '';
     private ticks = 0;
     private lastPreemptTick = Number.NEGATIVE_INFINITY;
     private lastAlertMs = Number.NEGATIVE_INFINITY;
@@ -286,7 +293,7 @@ export class BuildDaemon {
     private reconcile(): void {
         if (this.stopping) return;
         const limits = this.limits();
-        const decision = this.policy.admit(this.usedMb(), limits, this.runningSlots(), this.waiting());
+        const decision = this.policy.admit(this.usedMb(), limits, this.cooling, this.runningSlots(), this.waiting());
         for (const entry of decision.admit) {
             entry.admitted = true;
             entry.startedMs = this.timer.now();
@@ -308,6 +315,7 @@ export class BuildDaemon {
     private tick(): void {
         void this.sampleNow().then((): void => {
             this.ticks += 1;
+            this.stoppedThisTick = null;
             this.measureBuilds();
             this.considerPreempting();
             this.reconcile();
@@ -338,23 +346,39 @@ export class BuildDaemon {
         victim.observedMb = Math.max(victim.peakMb, victim.lastMb);
         victim.preemptions += 1;
         victim.admitted = false;
-        const reason = `used memory ${this.policy.gb(this.usedMb() ?? 0)} is above the ` +
-            `${this.policy.gb(this.limits().highMb)} high mark; this was the most recently started build`;
+        this.stoppedThisTick = victim;
+        const reason = `used memory ${this.policy.gb(this.usedMb() ?? 0)} reached the ` +
+            `${this.policy.mark(this.limits().killMb)} kill mark; this was the most recently started build`;
         victim.connection.send(new PreemptMessage(victim.id, reason));
         this.log(`preempt ${victim.id} (${String(victim.observedMb)} MB, preemption ${String(victim.preemptions)})`);
     }
 
-    // The desktop alert: only while builds wait for memory (a pre-empted build waits too), at most once per
-    // DAEMON_ALERT_EVERY_MS, naming why — including that memory is held by something no pre-emption can free.
+    // (#1511) The desktop alert: ONLY at the kill mark — a build merely waiting below it is no reason to interrupt
+    // a person — at most once per DAEMON_ALERT_EVERY_MS. It says which build it stopped, or why it could not stop
+    // one (the memory is held by something no pre-emption can free).
     private considerAlert(): void {
-        const band = this.policy.band(this.usedMb(), this.limits());
-        if (this.waiting().length === 0 || band === BAND_LOW || band === BAND_UNKNOWN) return;
-        const blocked = this.policy.preempt(this.usedMb(), this.limits(), this.running()).blockedReason;
-        const why = blocked !== '' ? blocked : `Builds are waiting for memory: used memory is in the ${band} band`;
+        const limits = this.limits();
+        const used = this.usedMb();
+        if (this.policy.band(used, limits, this.cooling) !== BAND_KILLING) return;
         if (this.timer.now() - this.lastAlertMs < DAEMON_ALERT_EVERY_MS) return;
+        const action = this.alertAction(used ?? 0, limits);
         this.lastAlertMs = this.timer.now();
-        this.host.alert('webpieces build daemon', this.view.alertText(this.snapshot(), why));
-        this.log(`alert: ${why}`);
+        this.host.alert('webpieces build daemon', this.view.alertText(this.snapshot(), action));
+        this.log(`alert: ${action}`);
+    }
+
+    private alertAction(usedMb: number, limits: DaemonLimits): string {
+        const reached = `Memory reached ${this.policy.gb(usedMb)}, past the ${this.policy.mark(limits.killMb)} kill mark`;
+        const stopped = this.stoppedThisTick;
+        if (stopped !== null) {
+            const a = stopped.announced;
+            return `${reached}, so we are stopping builds: stopped the newest build, ${path.basename(a.repo)} ` +
+                `branch=${a.branch || '?'} stage=${a.stage} (id ${stopped.id}). It re-runs by itself, first in line`;
+        }
+        const blocked = this.policy.preempt(usedMb, limits, this.running()).blockedReason;
+        if (blocked !== '') return `${reached}, but no build can be stopped: ${blocked}`;
+        return `${reached}, so we are stopping builds, the newest first, one every ` +
+            `${String((PREEMPT_EVERY_TICKS * DAEMON_TICK_MS) / 1000)} seconds`;
     }
 
     // ─── MEMORY ───────────────────────────────────────────────────────────────────────────────────────
@@ -362,6 +386,7 @@ export class BuildDaemon {
     private async sampleNow(): Promise<void> {
         this.sample = await this.memory.sample();
         this.processes = await this.memory.processes();
+        this.cooling = this.policy.nextCooling(this.usedMb(), this.limits(), this.cooling);
     }
 
     // Every running build's process tree, summed from the ONE process table this tick read.
@@ -397,8 +422,8 @@ export class BuildDaemon {
         const limits = this.limits();
         const builds = this.running().map((e: DaemonEntry): BuildMemoryDto => new BuildMemoryDto(e.id, e.lastMb));
         this.buildsLog.memory(new MemoryReading(
-            this.timer.now(), this.sample, this.policy.band(this.usedMb(), limits), limits.highMb, limits.lowMb,
-            builds, this.waiting().length, limits.max), this.home);
+            this.timer.now(), this.sample, this.policy.band(this.usedMb(), limits, this.cooling), limits.refuseMb,
+            limits.resumeMb, limits.killMb, builds, this.waiting().length, limits.max), this.home);
     }
 
     // ─── STATE ────────────────────────────────────────────────────────────────────────────────────────
@@ -415,12 +440,27 @@ export class BuildDaemon {
         }
         const config = this.lastConfig;
         const totalMb = this.sample === null ? 64 * MB_PER_GB : this.sample.totalMb;
-        const high = config?.buildMemoryHighMarkGb ?? null;
-        const low = config?.buildMemoryLowMarkGb ?? null;
-        const highMb = high === null ? Math.round(totalMb * DEFAULT_HIGH_MARK_FRACTION) : Math.round(high * MB_PER_GB);
-        const lowMb = low === null ? Math.round(totalMb * DEFAULT_LOW_MARK_FRACTION) : Math.round(low * MB_PER_GB);
-        return new DaemonLimits(config?.maxConcurrentBuilds ?? DEFAULT_MAX_CONCURRENT_BUILDS, highMb, Math.min(lowMb, highMb),
-            config?.maxWaitingBuilds ?? DEFAULT_MAX_WAITING_BUILDS);
+        const marks = [
+            this.markMb(config?.buildMemoryRefuseMarkGb ?? null, totalMb, DEFAULT_REFUSE_MARK_FRACTION),
+            this.markMb(config?.buildMemoryResumeMarkGb ?? null, totalMb, DEFAULT_RESUME_MARK_FRACTION),
+            this.markMb(config?.buildMemoryKillMarkGb ?? null, totalMb, DEFAULT_KILL_MARK_FRACTION),
+        ];
+        // (#1511) The file's marks are checked against each other on load; only here are they checked against RAM
+        // (and against a RAM-derived default for a mark the file omits). Out of order → the RAM defaults, said so.
+        const problem = new BuildMemoryMarkOrder().problem(marks[1] / MB_PER_GB, marks[0] / MB_PER_GB, marks[2] / MB_PER_GB,
+            totalMb / MB_PER_GB);
+        if (problem !== this.lastMarksProblem && problem !== '') this.log(`config marks ignored, using the RAM defaults: ${problem}`);
+        this.lastMarksProblem = problem;
+        const used = problem === '' ? marks : [
+            this.markMb(null, totalMb, DEFAULT_REFUSE_MARK_FRACTION), this.markMb(null, totalMb, DEFAULT_RESUME_MARK_FRACTION),
+            this.markMb(null, totalMb, DEFAULT_KILL_MARK_FRACTION)];
+        return new DaemonLimits(config?.maxConcurrentBuilds ?? DEFAULT_MAX_CONCURRENT_BUILDS, used[0], used[1], used[2],
+            config?.maxWaitingBuilds ?? DEFAULT_MAX_WAITING_BUILDS, problem);
+    }
+
+    // A mark in MB: the configured GB, or `fraction` of this machine's RAM when the file does not name it.
+    private markMb(gb: number | null, totalMb: number, fraction: number): number {
+        return gb === null ? Math.round(totalMb * fraction) : Math.round(gb * MB_PER_GB);
     }
 
     // The slots everything running occupies (#1504) — a deploy counts 2.
@@ -434,7 +474,7 @@ export class BuildDaemon {
 
     // The waiting line, lowest `effectivePriority` first, FIFO among equals (#1495, #1504). Precedence, highest
     // first: a priority set by hand, pre-empted builds (requeued at the FRONT), hotfixes, `kindPriority`, then
-    // `priorityRepos` within a kind. Priority only ORDERS the line; the band still decides admission.
+    // `priorityRepos` within a kind. Priority only ORDERS the line; the memory marks still decide admission.
     private waiting(): DaemonEntry[] {
         const priority = this.lastConfig?.priorityRepos ?? [];
         const kinds = this.lastConfig?.kindPriority ?? DEFAULT_KIND_PRIORITY;
@@ -466,8 +506,8 @@ export class BuildDaemon {
     private snapshot(): DaemonSnapshot {
         const limits = this.limits();
         return new DaemonSnapshot(
-            this.timer.now(), this.version, this.machine.pid(), this.sample, this.policy.band(this.usedMb(), limits),
-            limits, this.running(), this.waiting(), this.holdReason, this.view.topProcesses(this.processes));
+            this.timer.now(), this.version, this.machine.pid(), this.sample, this.policy.band(this.usedMb(), limits, this.cooling),
+            this.policy.bandSentence(this.usedMb(), limits, this.cooling), limits, this.running(), this.waiting(), this.holdReason, this.view.topProcesses(this.processes));
     }
 
     private writeStatus(): void {
