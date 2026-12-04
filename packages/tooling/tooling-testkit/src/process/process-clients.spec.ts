@@ -166,4 +166,44 @@ describe('MachineClient — the machine edge speaks ps and link(2) correctly (#1
         const dir = scratch();
         expect(new MachineClient().ensureHardLink(path.join(dir, 'missing'), path.join(dir, 'l'))).toContain('ENOENT');
     });
+
+    it('makes, reads and atomically repoints a symlink; resolves it; lists and probes paths without throwing (#1513)', () => {
+        const dir = fs.realpathSync(scratch());
+        const libA = path.join(dir, 'a', 'lib');
+        const libB = path.join(dir, 'b', 'lib');
+        fs.mkdirSync(libA, { recursive: true });
+        fs.mkdirSync(libB, { recursive: true });
+        fs.writeFileSync(path.join(libA, 'libnode.127.dylib'), '');
+        const shared = path.join(dir, 'bin', 'lib');
+        const machine = new MachineClient();
+
+        expect(machine.readSymlink(shared)).toBeNull();
+        expect(machine.pathExists(shared)).toBe(false);
+        expect(machine.replaceSymlink(libA, shared)).toBe('');
+        expect(machine.readSymlink(shared)).toBe(libA);
+        expect(machine.realPath(shared)).toBe(libA);
+        expect(machine.listDir(shared)).toEqual(['libnode.127.dylib']);
+        expect(machine.replaceSymlink(libB, shared)).toBe('');
+        expect(machine.readSymlink(shared)).toBe(libB);
+        expect(fs.readdirSync(path.join(dir, 'bin'))).toEqual(['lib']);
+
+        // A dangling symlink still EXISTS — it is a path somebody made.
+        fs.rmSync(libB, { recursive: true });
+        expect(machine.pathExists(shared)).toBe(true);
+        expect(machine.listDir(shared)).toEqual([]);
+        expect(machine.realPath(path.join(dir, 'missing'))).toBe(path.join(dir, 'missing'));
+        expect(machine.readSymlink(libA)).toBeNull();
+    });
+
+    it('returns why a symlink could not be made instead of throwing', () => {
+        const dir = scratch();
+        fs.writeFileSync(path.join(dir, 'bin'), 'a file, so nothing can be made under it');
+        expect(new MachineClient().replaceSymlink('/somewhere/lib', path.join(dir, 'bin', 'lib'))).not.toBe('');
+    });
+
+    it('says whether a node binary starts: this node does, a missing one says why (#1513)', () => {
+        const machine = new MachineClient();
+        expect(machine.nodeStarts(process.execPath)).toBe('');
+        expect(machine.nodeStarts(path.join(scratch(), 'no-such-node'))).toContain('ENOENT');
+    });
 });

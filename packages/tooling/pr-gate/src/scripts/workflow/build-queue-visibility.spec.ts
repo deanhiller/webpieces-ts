@@ -438,3 +438,93 @@ describe('build processes are named after the TICKET they build for (#1491)', ()
         expect(a.error).toBeNull();
     });
 });
+
+describe('a Homebrew (split) node still runs as wp-<leaf> from ~/.webpieces/bin (#1513)', () => {
+    // Homebrew's `bin/node` is a symlink into Cellar; the real binary loads `@loader_path/../lib/libnode.*.dylib`.
+    const CELLAR = '/opt/homebrew/Cellar/node@22/22.11.0';
+    const OTHER_CELLAR = '/opt/homebrew/Cellar/node@20/20.18.0';
+
+    function homebrewNode(): void {
+        feature.machine.nodeAt('/opt/homebrew/bin/node')
+            .resolves('/opt/homebrew/bin/node', `${CELLAR}/bin/node`)
+            .dirHolds(`${CELLAR}/lib`, ['libnode.127.dylib', 'node_modules']);
+    }
+
+    function notices(): number {
+        return output.stdout.split('Build processes will show as `node`').length - 1;
+    }
+
+    it('a self-contained node: no lib symlink is made, and the build runs as wp-<leaf>', async () => {
+        feature.machine.dirHolds('/opt/mock-node/lib', ['node_modules']);
+        const a = new HeldBuild('a', repo('a', 'monorepo6'), new WorkTicket('gh', '1513'));
+        await settle();
+        expect([...feature.machine.symlinks.keys()]).toEqual([]);
+        expect((a.env()['PATH'] ?? '').split(path.delimiter)[0]).toBe(dotWebpieces('bin', 'gh-1513'));
+        await a.end();
+        expect(notices()).toBe(0);
+    });
+
+    it('links the REAL Cellar binary and points ~/.webpieces/bin/lib at its lib, then runs as wp-<leaf>', async () => {
+        homebrewNode();
+        const a = new HeldBuild('a', repo('a', 'monorepo6'), new WorkTicket('gh', '1513'));
+        await settle();
+        const bin = dotWebpieces('bin', 'gh-1513');
+        expect(feature.machine.hardLinks.map((l): string => `${l.existing} -> ${l.linkPath}`))
+            .toEqual([`${CELLAR}/bin/node -> ${path.join(bin, 'wp-gh-1513')}`]);
+        expect(Object.fromEntries(feature.machine.symlinks)).toEqual({ [dotWebpieces('bin', 'lib')]: `${CELLAR}/lib` });
+        expect(feature.machine.startChecks).toEqual([path.join(bin, 'wp-gh-1513')]);
+        expect((a.env()['PATH'] ?? '').split(path.delimiter)[0]).toBe(bin);
+        await a.end();
+        expect(a.error).toBeNull();
+        expect(notices()).toBe(0);
+    });
+
+    it('repoints a lib symlink whose old node is gone (a brew upgrade removed it)', async () => {
+        homebrewNode();
+        feature.machine.symlinkAt(dotWebpieces('bin', 'lib'), '/opt/homebrew/Cellar/node@22/22.9.0/lib');
+        const a = new HeldBuild('a', repo('a', 'monorepo6'), new WorkTicket('gh', '1513'));
+        await settle();
+        expect(feature.machine.symlinks.get(dotWebpieces('bin', 'lib'))).toBe(`${CELLAR}/lib`);
+        expect((a.env()['PATH'] ?? '').split(path.delimiter)[0]).toBe(dotWebpieces('bin', 'gh-1513'));
+        await a.end();
+        expect(notices()).toBe(0);
+    });
+
+    it('lib already points at a DIFFERENT live node\'s lib: plain node, one notice, the symlink untouched', async () => {
+        homebrewNode();
+        feature.machine.dirHolds(`${OTHER_CELLAR}/lib`, ['libnode.115.dylib']);
+        feature.machine.symlinkAt(dotWebpieces('bin', 'lib'), `${OTHER_CELLAR}/lib`);
+        const a = new HeldBuild('a', repo('a', 'monorepo6'), new WorkTicket('gh', '1513'));
+        await settle();
+        expect(a.env()['PATH']).toBe(process.env['PATH']);
+        expect(feature.machine.symlinks.get(dotWebpieces('bin', 'lib'))).toBe(`${OTHER_CELLAR}/lib`);
+        await a.end();
+        expect(a.error).toBeNull();
+        expect(notices()).toBe(1);
+        expect(output.stdout).toContain(`already points at ${OTHER_CELLAR}/lib`);
+    });
+
+    it('the lib symlink cannot be made: plain node, one notice, the build still runs', async () => {
+        homebrewNode();
+        feature.machine.failSymlinks('EACCES: permission denied');
+        const a = new HeldBuild('a', repo('a', 'monorepo6'), new WorkTicket('gh', '1513'));
+        await settle();
+        expect(a.env()['PATH']).toBe(process.env['PATH']);
+        await a.end();
+        expect(a.error).toBeNull();
+        expect(notices()).toBe(1);
+        expect(output.stdout).toContain('EACCES');
+    });
+
+    it('the linked node does not start: plain node, one notice, the build still runs', async () => {
+        homebrewNode();
+        feature.machine.failNodeStarts('dyld[123]: Library not loaded: @rpath/libnode.127.dylib');
+        const a = new HeldBuild('a', repo('a', 'monorepo6'), new WorkTicket('gh', '1513'));
+        await settle();
+        expect(a.env()['PATH']).toBe(process.env['PATH']);
+        await a.end();
+        expect(a.error).toBeNull();
+        expect(notices()).toBe(1);
+        expect(output.stdout).toContain('does not start (dyld[123]: Library not loaded');
+    });
+});
