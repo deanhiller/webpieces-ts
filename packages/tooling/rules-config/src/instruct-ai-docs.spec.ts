@@ -8,6 +8,10 @@ import { InstructAiDocSet } from './instruct-ai-docs';
 import { loadTemplate, writeTemplate, writeTemplateIfMissing } from './load-template';
 import { MERGE_PROCESS_DOC } from './merge-process-doc';
 import { BUILD_LOG_DOC } from './build-log-doc';
+import {
+    REASON_CLIENT_GONE, REASON_EXIT_CODE, REASON_NOT_STARTED, REASON_PREEMPTED, REASON_RELEASED, REASON_SIGNAL,
+    REASON_TASKS_FAILED,
+} from './builds-log';
 
 
 const GIT_WORKFLOW_DOC = 'webpieces.git-workflow.md';
@@ -121,5 +125,17 @@ describe('instruct-ai docs — written as a SET', () => {
         // `wp-finish-upsert-pr` runs while a conflicted merge is still open; clobbering the handback
         // would delete the conflicted-file list the agent is resolving from.
         expect(fs.readFileSync(target, 'utf8')).toBe('LIVE HANDBACK for branch fooSquash');
+    });
+});
+
+describe('instruct-ai docs — the build-log doc\'s reason= table', () => {
+    it('lists every reason= a DONE-FAIL row can carry, client-gone (#1506) included', () => {
+        const root = tempRoot();
+        writeTemplate(root, GIT_WORKFLOW_DOC);
+        const delivered = fs.readFileSync(path.join(deliveredDir(root), BUILD_LOG_DOC), 'utf8');
+        const reasons = [REASON_TASKS_FAILED, REASON_SIGNAL, REASON_PREEMPTED, REASON_NOT_STARTED, REASON_EXIT_CODE,
+            REASON_RELEASED, REASON_CLIENT_GONE];
+        const missing = reasons.filter((reason: string): boolean => !delivered.includes(`| \`${reason}\` |`));
+        expect(missing).toEqual([]);
     });
 });

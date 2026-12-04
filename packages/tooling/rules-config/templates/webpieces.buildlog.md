@@ -127,6 +127,7 @@ that 130 through unchanged. So `exit=130` alone means nothing was necessarily ki
 | `not-started` | the build command never ran — it could not be spawned, the daemon could not be reached, or the gate failed before launching it. |
 | `exit-code` | non-zero exit with no signal and no `Failed tasks:` block; only the code is known. Read the build's own log. |
 | `released` | not written by the build: `pnpm wp-build-queue --release <id>` closed a build that died without its DONE row. |
+| `client-gone` | not written by the build: the build daemon saw the build's `wp-*` process disconnect mid-build with no DONE row (a killed process group) and wrote it — `exit=137` is nominal, `took=` runs from admission, `peakMb=` is the daemon's own sample. |
 
 `signal=` appears only when a signal ended the process; `reason=` appears on every `DONE-FAIL`.
 
@@ -137,6 +138,7 @@ grep START      ~/.webpieces/builds.log     # every build this machine has start
 grep DONE-FAIL  ~/.webpieces/builds.log     # every RED build, with its exit code and reason=
 grep 'reason=signal' ~/.webpieces/builds.log # only the builds that were actually killed or interrupted
 grep 'reason=preempted' ~/.webpieces/builds.log # builds the daemon stopped for memory (each re-ran)
+grep 'reason=client-gone' ~/.webpieces/builds.log # builds whose wp-* process was killed mid-build
 grep <uuid>     ~/.webpieces/builds.log     # one build's whole life: QUEUED, START and DONE together
 grep 'by=build' ~/.webpieces/builds.log     # ad-hoc wp-build runs, vs by=review / by=finish
 grep QUEUED     ~/.webpieces/builds.log     # every build the daemon made wait, with its position
@@ -145,7 +147,9 @@ grep '^MEM' ~/.webpieces/builds.log | grep -w 'running=4'   # memory whenever ex
 grep -o 'peakMb=[0-9]*' ~/.webpieces/builds.log   # every build's own peak memory
 ```
 
-A `START` with no matching `DONE-` is a build that is **still running, or that died**. Rotation is 1 MB
+A `START` with no matching `DONE-` is a build that is **still running** — or one that died before the
+build daemon existed, or while it was down (`pnpm wp-build-queue --release <id>` closes those). A build
+whose process is killed while the daemon runs gets its `reason=client-gone` row from the daemon. Rotation is 1 MB
 across five generations (`builds.log.1` … `.5`), so an older window is `grep … ~/.webpieces/builds.log.*`.
 
 ---
@@ -199,7 +203,8 @@ The view shows every running build with its wait and build time as two figures a
 waiting line in order with `[HOTFIX]` / `[PRIORITY]`, the band and current used memory, pre-emption counts,
 and the real reason the next build is not admitted. `--release` writes nothing for a build that is still
 running, for an id with no START row, or for one that already has its DONE row — each says which. The
-daemon itself needs no release: a dead client's connection closes, and that frees its slot.
+daemon itself needs no release: a dead client's connection closes, that frees its slot, and the daemon
+writes the build's `DONE-FAIL reason=client-gone` row when the client did not write one.
 
 **Settings** — all optional, top-level in `~/.webpieces/config.json`, read live on every decision:
 

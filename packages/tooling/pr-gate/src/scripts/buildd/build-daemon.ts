@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { injectable } from 'inversify';
 import {
-    BuildMemoryDto, BuildsLog, DEFAULT_HIGH_MARK_FRACTION, DEFAULT_MAX_CONCURRENT_BUILDS, DEFAULT_LOW_MARK_FRACTION,
+    AbandonedBuild, BuildMemoryDto, BuildsLog, DEFAULT_HIGH_MARK_FRACTION, DEFAULT_MAX_CONCURRENT_BUILDS, DEFAULT_LOW_MARK_FRACTION,
     DEFAULT_MAX_WAITING_BUILDS, DEFAULT_KIND_PRIORITY, HOME_CONFIG_DIR, HOME_KEY_MAX_WAITING_BUILDS, HomeConfig, HomeConfigService, MemoryReading,
 } from '@webpieces/rules-config';
 import {
@@ -49,6 +49,9 @@ const MB_PER_GB = 1024;
  *     place in line. Deploy and terraform work (the public `BuildDaemonQueue`) only ever queues.
  *   • THE POLICY is `BuildDaemonPolicy`'s used-memory band. The status view and the desktop alert render
  *     through `BuildDaemonView`.
+ *   • A CLIENT GONE MID-BUILD (#1506): when an admitted client's connection closes while its build still runs,
+ *     the daemon frees the slot AND writes the build's `DONE-FAIL reason=client-gone` row — a killed process
+ *     group never writes its own — unless a DONE row already pairs it.
  *   • IDLE EXIT after `DAEMON_IDLE_EXIT_MS` with nothing running or waiting.
  */
 @injectable()
@@ -262,8 +265,19 @@ export class BuildDaemon {
             if (entry.connection !== connection) continue;
             this.entries.delete(entry.id);
             this.log(`drop ${entry.id}: its client went away`);
+            // A daemon that is stopping closed this connection itself; that client lives on and reconnects.
+            if (entry.running() && !this.stopping) this.writeClientGone(entry);
         }
         this.reconcile();
+    }
+
+    // (#1506) The client died mid-build without its DONE row — the ledger gets one from the daemon instead.
+    private writeClientGone(entry: DaemonEntry): void {
+        const now = this.timer.now();
+        const closed = this.buildsLog.clientGone(new AbandonedBuild(
+            entry.id, entry.announced.pid, entry.announced.enqueuedMs, entry.preemptions > 0, [...this.entries.keys()],
+            now, Math.max(0, now - entry.startedMs), entry.peakMb > 0 ? entry.peakMb : null), this.home);
+        for (const id of closed) this.log(`client-gone ${id}: wrote its DONE-FAIL reason=client-gone row`);
     }
 
     // ─── DECISIONS ────────────────────────────────────────────────────────────────────────────────────
