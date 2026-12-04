@@ -196,7 +196,7 @@ const MARK_FROM_RAM_WHEN_ABSENT = null;
  * An `experimental.*` flag for no file and for a file without the key: OFF. Every experiment ships OFF and
  * stays OFF until a machine writes an explicit `true`, so absent and `false` are the same state.
  */
-const EXPERIMENT_OFF_WHEN_ABSENT = false;
+const GUARD_OFF_WHEN_ABSENT = false;
 /** `priorityRepos` for no file and for a file without the key: no priority lane. */
 const NO_PRIORITY_REPOS: readonly string[] = [];
 /** The value a rejection of a GB mark shows as an EXAMPLE — never applied as a default. */
@@ -319,7 +319,7 @@ export class HomeConfigService {
             return new HomeConfig(
                 DEFAULT_MAX_CONCURRENT_BUILDS, MARK_FROM_RAM_WHEN_ABSENT, MARK_FROM_RAM_WHEN_ABSENT, MARK_FROM_RAM_WHEN_ABSENT,
                 NO_PRIORITY_REPOS,
-                MARK_FROM_RAM_WHEN_ABSENT, DEFAULT_KIND_PRIORITY, EXPERIMENT_OFF_WHEN_ABSENT);
+                MARK_FROM_RAM_WHEN_ABSENT, DEFAULT_KIND_PRIORITY, GUARD_OFF_WHEN_ABSENT);
         }
         return this.validate(this.parse(raw, this.configPath(homeDir)), this.configPath(homeDir));
     }
@@ -432,13 +432,13 @@ export class HomeConfigService {
             this.stringListOrAbsent(raw, HOME_KEY_KIND_PRIORITY, file, 'kinds of work, first listed waits first',
                 JSON.stringify(DEFAULT_KIND_PRIORITY), 'wait builds first, then terraform, then deploys') ??
                 DEFAULT_KIND_PRIORITY,
-            this.readOptionalBoolean(experimental, HOME_KEY_ALLOW_AGENT_BRANCH_PUSH, file, EXPERIMENT_OFF_WHEN_ABSENT),
+            this.readOptionalBoolean(experimental, HOME_KEY_ALLOW_AGENT_BRANCH_PUSH, file, GUARD_OFF_WHEN_ABSENT),
         );
     }
 
     /**
      * The `experimental.*` boolean reader. An absent key falls back to `whenAbsent`, which the caller states
-     * OUT LOUD (`EXPERIMENT_OFF_WHEN_ABSENT`) rather than an "absent means false" buried here. A PRESENT key
+     * OUT LOUD (`GUARD_OFF_WHEN_ABSENT`) rather than an "absent means false" buried here. A PRESENT key
      * of the wrong type is an ERROR: `"allowAgentBranchPush": "yes"` is a file somebody wrote wrongly, not a
      * file written for a different release, and guessing would turn it into a silent fallback to OFF.
      */
@@ -452,7 +452,7 @@ export class HomeConfigService {
         if (typeof value !== 'boolean') {
             throw new InformAiError(this.error(file,
                 `"${HOME_EXPERIMENTAL_SECTION}.${key}" must be the boolean true or false, not ` +
-                `${JSON.stringify(value)}. Remove the quotes, or delete the key.`));
+                `${JSON.stringify(value)}. Write true or false without quotes, or delete the key.`));
         }
         return value;
     }

@@ -208,7 +208,7 @@ export class PrCreationOrPushGuardRule extends BashRuleBase<PrLifecycleGuardConf
         return this.pushScan.judge(ctx.command, this.devBranch(ctx), this.devNamespace(ctx));
     }
 
-    /** The home config, or the Error explaining why it is unusable. Same chokepoint as whole-repo-build-guard. */
+    /** The home config, or the Error explaining why it is unusable. */
     private loadHome(): HomeConfig | Error {
         // webpieces-disable no-unmanaged-exceptions -- chokepoint: a rejected home config is converted
         // into a note on this guard's own block, which carries the loader's fix instruction verbatim
