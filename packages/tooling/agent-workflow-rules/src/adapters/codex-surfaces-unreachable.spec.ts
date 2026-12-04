@@ -7,6 +7,8 @@ import { AgentAdapters } from '@webpieces/hook-runtime';
 import { ClaudeCodeAdapter } from '@webpieces/hook-runtime';
 import { CodexAdapter } from '@webpieces/hook-runtime';
 import { CodexSubagentSharedTreeGuard } from './codex-subagent-guard';
+import { WorktreeLocator } from './worktree-locator';
+import { GitCheckout } from '@webpieces/tooling-common';
 import { AgentHookEvent, FileOperation } from '@webpieces/hook-runtime';
 import { NormalizedToolInput } from '@webpieces/hook-runtime';
 
@@ -63,7 +65,7 @@ describe('read parity is unreachable from Claude Code', () => {
 });
 
 describe('codex-subagent-no-write-in-shared-tree is unreachable from Claude Code', () => {
-    const guard = new CodexSubagentSharedTreeGuard();
+    const guard = new CodexSubagentSharedTreeGuard(new WorktreeLocator(new GitCheckout()));
 
     function event(aiType: 'claude-code' | 'codex', agentId: string, filePath: string): AgentHookEvent {
         return new AgentHookEvent(
@@ -87,7 +89,7 @@ describe('codex-subagent-no-write-in-shared-tree is unreachable from Claude Code
         const blocked = guard.check(event('codex', 'agent-1', file), root);
         expect(blocked).not.toBeNull();
         expect(blocked!.report).toContain('git worktree add');
-        expect(blocked!.report).toContain('ABSOLUTE');
+        expect(blocked!.report).toContain('codex exec --cd');
         expect(blocked!.report).toContain('a.ts');
     });
 
