@@ -164,7 +164,7 @@ class ConsumerRepo {
     guard(rel: string, tool: ToolKind, edits: readonly NormalizedEdit[]): string[] {
         const loaded = this.load();
         const blocked: BlockedResult | null = new HookFileEvaluation().evaluate(
-            tool, new NormalizedToolInput(path.join(this.root, rel), edits), loaded, new SourceHookRules().load(loaded));
+            tool, new NormalizedToolInput(path.join(this.root, rel), edits), loaded, new SourceHookRules().load(loaded, null));
         if (blocked === null) return [];
         return blocked.report.split('\n').filter((line: string) => /^\s*L\d+:/.test(line))
             .map((line: string) => `${rel}:${/L(\d+):/.exec(line)![1]}`);

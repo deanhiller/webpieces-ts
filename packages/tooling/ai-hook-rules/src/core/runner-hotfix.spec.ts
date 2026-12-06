@@ -22,7 +22,7 @@ describe('run — the edit-time code rules on a /hotfix/ branch', () => {
 
     function write(repo: string): BlockedResult | null {
         const input = new NormalizedToolInput(nodePath.join(repo, 'src', 'x.ts'), [new NormalizedEdit('', offending, false)]);
-        return run('Write', input, repo, 'rules');
+        return run('Write', input, repo, 'rules', 'claude-code');
     }
 
     it('runs no code rule on a branch carrying the exact /hotfix/ segment', () => {

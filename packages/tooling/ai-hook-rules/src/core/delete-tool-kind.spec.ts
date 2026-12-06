@@ -55,20 +55,20 @@ describe('ToolKind Delete', () => {
         const input = new NormalizedToolInput(nodePath.join(root, 'src', 'x.ts'), [
             new NormalizedEdit('', offending, false),
         ]);
-        expect(run('Write', input, root, 'rules')).toBeInstanceOf(BlockedResult);
+        expect(run('Write', input, root, 'rules', 'claude-code')).toBeInstanceOf(BlockedResult);
     });
 
     it('no rule fires on a Delete of that same path', () => {
         const input = new NormalizedToolInput(nodePath.join(root, 'src', 'x.ts'), [
             new NormalizedEdit('', offending, false),
         ]);
-        expect(run('Delete', input, root, 'rules')).toBeNull();
+        expect(run('Delete', input, root, 'rules', 'claude-code')).toBeNull();
     });
 
     it('no rule fires on a Delete carrying no edits at all — the shape the patch parser produces', () => {
         const input = new NormalizedToolInput(nodePath.join(root, 'src', 'x.ts'), []);
-        expect(run('Delete', input, root, 'rules')).toBeNull();
-        expect(run('Delete', input, root, 'guards')).toBeNull();
-        expect(run('Delete', input, root, 'all')).toBeNull();
+        expect(run('Delete', input, root, 'rules', 'claude-code')).toBeNull();
+        expect(run('Delete', input, root, 'guards', 'claude-code')).toBeNull();
+        expect(run('Delete', input, root, 'all', 'claude-code')).toBeNull();
     });
 });
