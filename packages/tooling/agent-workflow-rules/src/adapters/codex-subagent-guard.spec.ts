@@ -6,7 +6,7 @@ import * as path from 'path';
 import { GitCheckout } from '@webpieces/tooling-common';
 import { AgentHookEvent, FileOperation, NormalizedToolInput } from '@webpieces/hook-runtime';
 import { CodexSubagentSharedTreeGuard, OWNER_NORMALIZATION_ISSUE } from './codex-subagent-guard';
-import { WorktreeLocator } from './worktree-locator';
+import { WorktreeLocator } from '@webpieces/hook-runtime';
 
 /**
  * codex-subagent-no-write-in-shared-tree DIAGNOSES the target's real checkout (issue #1521).

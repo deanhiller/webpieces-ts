@@ -17,7 +17,7 @@ export function runPipeline(raw: string, mode: HookMode): HookOutcome {
         event = adapters.toEvent(payload, cwd);
         if (mode === 'guards' || event.kind === 'Bash' || event.kind === 'Read') return new HookOutcome('', 0);
         for (const file of event.files) {
-            const result = run(file.toolKind, file.input, cwd, 'rules');
+            const result = run(file.toolKind, file.input, cwd, 'rules', event.aiType);
             if (result) return new HookOutcome(denyJson(event, result.report) + '\n', 0);
         }
         return new HookOutcome('', 0);

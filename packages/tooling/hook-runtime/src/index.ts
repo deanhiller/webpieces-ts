@@ -40,6 +40,7 @@ export * from './core/report';
 export * from './core/effective-tree';
 export * from './core/command-scan';
 export * from './core/target-tree';
+export * from './core/worktree-locator';
 export * from './core/excluded-paths';
 export * from './core/delete-scoped-rules';
 export * from './core/apply-patch-parse';

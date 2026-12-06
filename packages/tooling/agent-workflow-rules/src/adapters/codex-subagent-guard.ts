@@ -6,7 +6,7 @@ import { WRITE_REVIEW_BIN } from '@webpieces/repo-workflow-core';
 
 import { AgentHookEvent, FileOperation } from '@webpieces/hook-runtime';
 import { BlockedResult } from '@webpieces/hook-runtime';
-import { TargetCheckout, WorktreeLocator } from './worktree-locator';
+import { TargetCheckout, WorktreeLocator } from '@webpieces/hook-runtime';
 
 export const CODEX_SUBAGENT_RULE = 'codex-subagent-no-write-in-shared-tree';
 

@@ -18,7 +18,7 @@ import { AgentPayload, AgentPayloadParser } from '@webpieces/hook-runtime';
 import { AgentAdapters } from '@webpieces/hook-runtime';
 import { detectAiType } from '@webpieces/hook-runtime';
 import { CodexSubagentSharedTreeGuard, CODEX_SUBAGENT_RULE } from './codex-subagent-guard';
-import { WorktreeLocator } from './worktree-locator';
+import { WorktreeLocator } from '@webpieces/hook-runtime';
 import { ReviewIdentityStamper } from './review-identity-stamper';
 import { governingShimRoot, isAllowed, installedShimRulesVersion } from '../bin/shim';
 import { managedSurfaceDrift } from '../bin/hook-registration';

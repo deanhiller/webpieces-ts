@@ -7,7 +7,7 @@ import { AgentAdapters } from '@webpieces/hook-runtime';
 import { ClaudeCodeAdapter } from '@webpieces/hook-runtime';
 import { CodexAdapter } from '@webpieces/hook-runtime';
 import { CodexSubagentSharedTreeGuard } from './codex-subagent-guard';
-import { WorktreeLocator } from './worktree-locator';
+import { WorktreeLocator } from '@webpieces/hook-runtime';
 import { GitCheckout } from '@webpieces/tooling-common';
 import { AgentHookEvent, FileOperation } from '@webpieces/hook-runtime';
 import { NormalizedToolInput } from '@webpieces/hook-runtime';
