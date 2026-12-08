@@ -198,7 +198,9 @@ export class ApiJsonSchema {
         if (Array.isArray(value)) {
             const items = schema.items;
             if (items === undefined) return value;
-            return value.map((element: DtoValue) => ApiJsonSchema.omitOptionalNulls(items, element));
+            return value.map((element: DtoValue) =>
+                ApiJsonSchema.omitOptionalNulls(items, element),
+            );
         }
         if (schema.oneOf !== undefined) {
             const branch = ApiJsonSchema.discriminatedBranchOf(schema, value);
@@ -239,6 +241,125 @@ export class ApiJsonSchema {
         return copy;
     }
 
+    /**
+     * A copy of `value` with every key `schema` does not declare REMOVED, at every depth — the form a
+     * REMOTE MCP binding's result is validated and sent in (#1525). Strict in, tolerant out, extended
+     * to what a remote service sends back:
+     *
+     * - A remote binding's result is another service's HTTP response, and that service deploys on its
+     *   own schedule. When it is one release ahead it carries a field this build's compiled schema
+     *   does not declare yet; refusing it turned the remote's ADDITIVE change into an outage of the
+     *   tool until this server redeployed. Dropping it hands the client exactly the shape this server
+     *   published, and the strict {@link ApiJsonSchemaValidator} then runs on the projected value.
+     * - A typed map (`additionalProperties: <schema>`) keeps every key — each value is projected onto
+     *   the map's value schema — and an explicitly open object (`additionalProperties: true`,
+     *   `JsonValueDto` #1447) keeps every key untouched.
+     * - Objects inside arrays are projected through `items`; a union through the branch its
+     *   discriminator selects, and without a discriminator through the first branch the projected
+     *   value satisfies (left as it is when none does, so the validator reports it).
+     * - Nothing ELSE is loosened: a missing required field, a wrong type, a null where none is allowed
+     *   and an unknown enum value are left in place for the validator to refuse.
+     *
+     * A LOCAL binding's result is never projected: there an undeclared key is this server's own bug.
+     * Each dropped key is reported by its JSON path with array indexes collapsed to `[]`
+     * (`$.orders[].internalShard`) and typed-map keys collapsed to `*`, so one path names the field
+     * however many elements carried it.
+     * The input is not modified.
+     */
+    // webpieces-disable no-function-outside-class -- static transform of this class (see baseTypeOf)
+    static dropUndeclaredKeys(schema: ApiJsonSchema, value: DtoValue): UndeclaredKeyProjection {
+        const dropped = new Set<string>();
+        const projected = ApiJsonSchema.dropUndeclaredAt(schema, value, '$', dropped);
+        return new UndeclaredKeyProjection(projected, [...dropped]);
+    }
+
+    // webpieces-disable no-function-outside-class -- private static helper of dropUndeclaredKeys
+    private static dropUndeclaredAt(
+        schema: ApiJsonSchema,
+        value: DtoValue,
+        path: string,
+        dropped: Set<string>,
+    ): DtoValue {
+        if (value === null || typeof value !== 'object') return value;
+        if (Array.isArray(value)) {
+            const items = schema.items;
+            if (items === undefined) return value;
+            return value.map((element: DtoValue) =>
+                ApiJsonSchema.dropUndeclaredAt(items, element, `${path}[]`, dropped),
+            );
+        }
+        if (schema.oneOf !== undefined) {
+            return ApiJsonSchema.dropUndeclaredOfUnion(schema, value, path, dropped);
+        }
+        const declaresObject =
+            schema.properties !== undefined ||
+            schema.type === 'object' ||
+            (Array.isArray(schema.type) && schema.type.includes('object'));
+        if (!declaresObject) return value;
+        return ApiJsonSchema.dropUndeclaredOfObject(schema, value, path, dropped);
+    }
+
+    // webpieces-disable no-function-outside-class -- private static helper of dropUndeclaredKeys
+    private static dropUndeclaredOfUnion(
+        schema: ApiJsonSchema,
+        value: object,
+        path: string,
+        dropped: Set<string>,
+    ): DtoValue {
+        if (schema.discriminator !== undefined) {
+            const branch = ApiJsonSchema.discriminatedBranchOf(schema, value);
+            return branch === undefined
+                ? value
+                : ApiJsonSchema.dropUndeclaredAt(branch, value, path, dropped);
+        }
+        const validator = new ApiJsonSchemaValidator();
+        for (const branch of schema.oneOf ?? []) {
+            const tried = new Set<string>();
+            const projected = ApiJsonSchema.dropUndeclaredAt(branch, value, path, tried);
+            // Judged as the caller will judge it: after `omitOptionalNulls`, so a branch whose
+            // OPTIONAL field holds null is not rejected here and then accepted by the real check.
+            const judged = ApiJsonSchema.omitOptionalNulls(branch, projected);
+            if (validator.validate(branch, judged) === undefined) {
+                tried.forEach((one: string) => dropped.add(one));
+                return projected;
+            }
+        }
+        return value;
+    }
+
+    // webpieces-disable no-function-outside-class -- private static helper of dropUndeclaredKeys
+    private static dropUndeclaredOfObject(
+        schema: ApiJsonSchema,
+        value: object,
+        path: string,
+        dropped: Set<string>,
+    ): Record<string, DtoValue> {
+        const properties = schema.properties ?? {};
+        const extra = schema.additionalProperties;
+        const copy: Record<string, DtoValue> = {};
+        for (const key of Object.keys(value)) {
+            const entry: DtoValue = Object.getOwnPropertyDescriptor(value, key)?.value;
+            const declared = Object.getOwnPropertyDescriptor(properties, key)?.value as
+                | ApiJsonSchema
+                | undefined;
+            if (declared !== undefined) {
+                copy[key] = ApiJsonSchema.dropUndeclaredAt(
+                    declared,
+                    entry,
+                    `${path}.${key}`,
+                    dropped,
+                );
+            } else if (extra === true) {
+                copy[key] = entry;
+            } else if (typeof extra === 'object' && extra !== null) {
+                copy[key] = ApiJsonSchema.dropUndeclaredAt(extra, entry, `${path}.*`, dropped);
+            } else if ((entry as DtoValue | undefined) !== undefined) {
+                dropped.add(`${path}.${key}`);
+            }
+        }
+        return copy;
+    }
+
     /** The `oneOf` branch whose discriminator `enum` carries the value's tag, if the union has one. */
     // webpieces-disable no-function-outside-class -- private static helper of omitOptionalNulls
     private static discriminatedBranchOf(
@@ -254,6 +375,16 @@ export class ApiJsonSchema {
             return (declared?.enum ?? []).includes(held as string);
         });
     }
+}
+
+/** What {@link ApiJsonSchema.dropUndeclaredKeys} returns: the projected value, and what it removed. */
+export class UndeclaredKeyProjection {
+    constructor(
+        /** The value with every undeclared key removed; the input is never modified. */
+        public readonly value: DtoValue,
+        /** The JSON path of every removed key, array indexes as `[]` and map keys as `*`, each once. */
+        public readonly droppedPaths: readonly string[],
+    ) {}
 }
 
 /**
@@ -368,7 +499,8 @@ export class ApiJsonSchemaValidator {
     // webpieces-disable no-function-outside-class -- private static predicate of this validator
     private static isOfType(type: ApiJsonSchemaType, value: DtoValue): boolean {
         if (type === 'array') return Array.isArray(value);
-        if (type === 'object') return typeof value === 'object' && value !== null && !Array.isArray(value);
+        if (type === 'object')
+            return typeof value === 'object' && value !== null && !Array.isArray(value);
         if (type === 'integer') return typeof value === 'number' && Number.isInteger(value);
         if (type === 'number') return typeof value === 'number' && Number.isFinite(value);
         if (type === 'null') return value === null;
@@ -480,7 +612,9 @@ export class ApiJsonSchemaValidator {
     private static branchValuesOf(branch: ApiJsonSchema, property: string): readonly string[] {
         const declared = Object.getOwnPropertyDescriptor(branch.properties ?? {}, property)
             ?.value as ApiJsonSchema | undefined;
-        return (declared?.enum ?? []).filter((value: string | null): value is string => value !== null);
+        return (declared?.enum ?? []).filter(
+            (value: string | null): value is string => value !== null,
+        );
     }
 
     private validateObject(
@@ -512,7 +646,9 @@ export class ApiJsonSchemaValidator {
                 // An undeclared key is refused unless the schema is a TYPED MAP — also when the
                 // schema is OPEN (no `additionalProperties`). That is deliberate (#1441): a tool's
                 // published outputSchema is opened for clients by `ApiJsonSchema.openForClients`,
-                // and the server still checks its OWN result exactly against what it declared.
+                // and the server still checks its OWN result exactly against what it declared. A
+                // REMOTE MCP binding's result reaches here already projected by
+                // `ApiJsonSchema.dropUndeclaredKeys` (#1525), so this refusal never fires for it.
                 if (typeof extra !== 'object' || extra === null) {
                     return new DtoValidationFailure(
                         `${path}.${key}`,
