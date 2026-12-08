@@ -39,6 +39,7 @@ normal endpoint filter chain, DTO validation, and safe error boundary.
   Preserve request correlation across response callbacks; never inspect/serialize tool argument or
   result bodies for these records. HTTP lifetime remains separate from API execution timing.
 - Publish every tool's `outputSchema` OPEN at every depth (`RegisteredMcpTool.publishedOutputSchema`, #1441) on tools/list and `projectCallToolResult`, while `inputSchema` stays closed and the server still validates its own result strictly — adding a response field is additive and safe for a client that cached the old schema.
+- Read a REMOTE binding's result tolerantly (#1525): drop every key the compiled `outputSchema` does not declare (`ApiJsonSchema.dropUndeclaredKeys`), log each dropped path once per process per `Api.method`, then validate strictly — a newer remote service's added field is not an outage; a local binding's undeclared key still fails.
 - Validate input/output DTO shapes and map every failure through the one `WpMcpErrorTranslator`,
   which has one method per boundary — `toBearerBoundaryResponse`, `toListError`, `toToolCallResult`
   (shared `ApiErrorBoundary.encode` classification and published text, requestId on every reply).
