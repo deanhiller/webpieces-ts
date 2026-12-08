@@ -145,7 +145,15 @@ export class BuildDaemonView {
         if (s.sample === null) return 'unknown — this OS gave no usable reading, so only the build count decides.';
         const used = s.sample.totalMb - s.sample.availableMb;
         return `used ${this.policy.gb(used)} of ${this.policy.gb(s.sample.totalMb)} (${this.policy.gb(s.sample.availableMb)} ` +
-            `reclaimable), swap ${this.policy.gb(s.sample.swapUsedMb)}, pressure ${s.sample.pressure}.`;
+            `reclaimable), swap ${this.policy.gb(s.sample.swapUsedMb)}, ${this.swapLine(s.sample)}, ` +
+            `pressure ${s.sample.pressure}.`;
+    }
+
+    // (#1527) `swapping out 35 MB/s, in 4 MB/s, compressed 14.8 GB` — `unknown` where the probe could not say.
+    private swapLine(sample: MemorySampleDto): string {
+        const rate = (mbps: number | null): string => (mbps === null ? 'unknown' : `${String(mbps)} MB/s`);
+        const compressed = sample.compressorMb === null ? 'unknown' : this.policy.gb(sample.compressorMb);
+        return `swapping out ${rate(sample.swapOutMbps)}, in ${rate(sample.swapInMbps)}, compressed ${compressed}`;
     }
 
     private who(e: DaemonEntry): string {

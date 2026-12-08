@@ -221,7 +221,7 @@ async function tick(): Promise<void> {
 }
 
 function memory(usedGb: number, totalGb = 64): void {
-    feature.memory.set(new MemorySampleDto(totalGb * GB, (totalGb - usedGb) * GB, 0, 0, MEMORY_PRESSURE_WARN));
+    feature.memory.set(new MemorySampleDto(totalGb * GB, (totalGb - usedGb) * GB, 0, 0, MEMORY_PRESSURE_WARN, null, null, null));
 }
 
 /** `pnpm wp-build-queue`, or with `id` given `pnpm wp-build-queue --priority <id> <level>`. */
