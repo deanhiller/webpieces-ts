@@ -141,7 +141,7 @@ const emitted = (): Map<string, string> => {
         id, '/repo', 'gh 1495', 1, 'build', 'primary', 'dean/a', false, 0, running, running ? 1_000 : 0, 0, 'build', 1, true, ''),
     null as unknown as DaemonConnection);
     const snapshot = new DaemonSnapshot(60_000, '0.4.1030', 42,
-        new MemorySampleDto(65_536, 6_144, 0, 0, MEMORY_PRESSURE_WARN), BAND_REFUSING,
+        new MemorySampleDto(65_536, 6_144, 0, 0, MEMORY_PRESSURE_WARN, null, null, null), BAND_REFUSING,
         'used 58.0 GB ≥ 56 GB refuse mark — not admitting until it cools to 45 GB',
         new DaemonLimits(20, 57_344, 46_080, 63_488, 1, ''), [entry('r1', true)], [entry('w1', false)],
         'used 58.0 GB ≥ 56 GB refuse mark — not admitting until it cools to 45 GB', ['Google Chrome 9.1 GB']);

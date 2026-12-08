@@ -14,7 +14,15 @@ export type MemoryPressure =
     | typeof MEMORY_PRESSURE_CRITICAL
     | typeof MEMORY_PRESSURE_UNKNOWN;
 
-/** One whole-machine memory reading, in MB. Data only. */
+/**
+ * One whole-machine memory reading, in MB. Data only.
+ *
+ * (#1527) `swapOutMbps` / `swapInMbps` say how fast the machine is writing pages to swap and reading them
+ * back RIGHT NOW, in MB per second since the previous reading — the signal a used-RAM level is blind to.
+ * Null means UNKNOWN, never 0: the first reading after the probe started has no previous one, a counter
+ * that went backwards (a wrap or a reboot) has no honest delta, and an OS without the counters has none.
+ * `compressorMb` is the memory the macOS compressor occupies; null where the OS does not report it.
+ */
 export class MemorySampleDto {
     // eslint-disable-next-line @typescript-eslint/max-params
     constructor(
@@ -23,6 +31,9 @@ export class MemorySampleDto {
         readonly swapUsedMb: number,
         readonly swapTotalMb: number,
         readonly pressure: MemoryPressure,
+        readonly swapOutMbps: number | null,
+        readonly swapInMbps: number | null,
+        readonly compressorMb: number | null,
     ) {}
 }
 

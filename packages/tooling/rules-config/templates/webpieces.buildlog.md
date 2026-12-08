@@ -99,7 +99,7 @@ QUEUED        id=<uuid>  t=<iso>  ms=<epoch>  by=…  kind=…  weight=<n>  prio
 START         id=<uuid>  t=<iso>  ms=<epoch>  by=<build|review|finish|…>  kind=…  weight=<n>  priority=<NORMAL|HIGH|EMERGENCY>  [attested=human]  repo=…  tree=…  cwd=…  branch=…  ticket=<tracker-number|none>  pid=…  wp=<version>  waited=<ms>
 DONE-SUCCESS  id=<uuid>  …  took=<ms>  pid=…  total=<ms>  peakMb=<n>
 DONE-FAIL     id=<uuid>  …  took=<ms>  exit=<n>  signal=<name>  reason=<why>  pid=…  total=<ms>  peakMb=<n>
-MEM           t=<iso>  ms=<epoch>  running=<n>  queued=<n>  max=<n>  band=<OPEN|COOLING|REFUSING|KILLING|UNKNOWN>  refuseMb=<n>  resumeMb=<n>  killMb=<n>  totalMb=…  usedMb=…  availMb=…  swapUsedMb=…  pressure=<NORMAL|WARN|CRITICAL|UNKNOWN>  pid=…  builds=<id8:mb,…>
+MEM           t=<iso>  ms=<epoch>  running=<n>  queued=<n>  max=<n>  band=<OPEN|COOLING|REFUSING|KILLING|UNKNOWN>  refuseMb=<n>  resumeMb=<n>  killMb=<n>  totalMb=…  usedMb=…  availMb=…  swapUsedMb=…  swapOutMbps=<n|unknown>  swapInMbps=<n|unknown>  compressorMb=<n|unknown>  pressure=<NORMAL|WARN|CRITICAL|UNKNOWN>  pid=…  builds=<id8:mb,…>
 ```
 
 Tab-separated, one line each, deliberately short. `id` is what pairs the rows of one build; `pid` is what
@@ -110,6 +110,15 @@ work joined with, and an `EMERGENCY` row adds `attested=human` — a person type
 `peakMb=` appear on every build that went through the daemon; `took=` is always the BUILD's time alone,
 never the wait. `MEM` is written by the daemon alone, ONE row per 10-second tick while any build runs or
 waits. A `MEM` row whose probe gave no answer carries `probe=unavailable` instead of the memory fields.
+
+`swapOutMbps=` / `swapInMbps=` are how fast the machine is writing pages to swap and reading them back, in
+MB per second since the previous tick — macOS `vm_stat`'s `Swapouts:` / `Swapins:` page counters, Linux
+`/proc/vmstat`'s `pswpout` / `pswpin`. `compressorMb=` is the memory the macOS compressor occupies ("Pages
+occupied by compressor"). A value that cannot be measured is `unknown`, never `0`: the first tick after the
+daemon starts has no previous reading, a counter that went backwards (a wrap or a reboot) has no honest
+delta, and Linux has no compressor figure. They are MEASURED ONLY: the band, the marks and admission are
+still decided by used memory alone. A sustained swap-out rate while `usedMb=` sits below the refuse mark is
+the machine thrashing in a way the used-memory marks cannot see.
 
 `peakMb=` is the build's OWN peak memory: the resident memory of the build process and every process under
 it (nx, its workers, vitest/tsc/eslint), as the daemon's one sampler saw it every ~10 seconds; only the
@@ -146,6 +155,8 @@ grep 'by=build' ~/.webpieces/builds.log     # ad-hoc wp-build runs, vs by=review
 grep QUEUED     ~/.webpieces/builds.log     # every build the daemon made wait, with its position
 grep '^MEM'     ~/.webpieces/builds.log     # used memory, the band and every build's memory, every 10 s while busy
 grep '^MEM' ~/.webpieces/builds.log | grep -w 'running=4'   # memory whenever exactly 4 builds ran
+grep '^MEM' ~/.webpieces/builds.log | grep -E 'swapOutMbps=([0-9]{2,}|[5-9])(\.|\s)'   # swap storms: ticks writing 5+ MB/s to swap
+grep '^MEM' ~/.webpieces/builds.log | grep -o '^MEM.t=[^[:space:]]*\|swapOutMbps=[^[:space:]]*\|swapInMbps=[^[:space:]]*\|compressorMb=[^[:space:]]*' | paste - - - -   # swap rate and compressor over time
 grep -o 'peakMb=[0-9]*' ~/.webpieces/builds.log   # every build's own peak memory
 ```
 

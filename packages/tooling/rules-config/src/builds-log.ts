@@ -714,11 +714,19 @@ export class BuildsLog {
                 `usedMb=${String(sample.totalMb - sample.availableMb)}`,
                 `availMb=${String(sample.availableMb)}`,
                 `swapUsedMb=${String(sample.swapUsedMb)}`,
+                `swapOutMbps=${this.orUnknown(sample.swapOutMbps)}`,
+                `swapInMbps=${this.orUnknown(sample.swapInMbps)}`,
+                `compressorMb=${this.orUnknown(sample.compressorMb)}`,
                 `pressure=${sample.pressure}`,
             ]),
             `pid=${String(this.machine.pid())}`,
             `builds=${builds.join(',')}`,
         ].join('\t');
+    }
+
+    // (#1527) A measurement the probe could not take is written `unknown`, never 0.
+    private orUnknown(value: number | null): string {
+        return value === null ? 'unknown' : String(value);
     }
 
     /**

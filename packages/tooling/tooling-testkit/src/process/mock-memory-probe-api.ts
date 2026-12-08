@@ -6,7 +6,7 @@ import { MEMORY_PRESSURE_NORMAL, MemoryProbeApi, MemorySampleDto, ProcessRowDto 
  * sees a machine nothing would hold a build for.
  */
 export class MockMemoryProbeApi extends MemoryProbeApi {
-    private current: MemorySampleDto | null = new MemorySampleDto(16_384, 8_192, 0, 2_048, MEMORY_PRESSURE_NORMAL);
+    private current: MemorySampleDto | null = new MemorySampleDto(16_384, 8_192, 0, 2_048, MEMORY_PRESSURE_NORMAL, null, null, null);
     private asked = 0;
     private table: ProcessRowDto[] | null = [];
 
