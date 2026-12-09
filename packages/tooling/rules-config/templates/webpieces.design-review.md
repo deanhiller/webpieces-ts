@@ -13,7 +13,7 @@ there is no design phase, and nothing below runs.
 
 `work-phase-guard` holds the lock. It reads the phase from the work record in the repository's shared
 `.git/config`, so a joined helper in another worktree is held by the same phase. The design directory
-(`.webpieces/design-review/<branch>/`, including its `spike/` directory for throwaway experiments) stays
+(the one `wp-start-work` prints, including its `spike/` directory for throwaway experiments) stays
 writable in every phase. A hand-written `git config` of the record (`wpwork.*`, `branch.<b>.wpTicket`) is
 refused by `work-phase-bash-guard`; reading it (`git config --get-regexp wpwork`) is fine.
 
@@ -52,6 +52,6 @@ ticket in your ticketing system with the design in `design.md`. That is how the 
 
 ## The audit trail
 
-Every transition is one line in `<tree>/.webpieces/logs/work-phases.log`, stamped `cfg=` with the
+Every transition is one line in this tree's `work-phases.log` (beside its build logs), stamped `cfg=` with the
 `commands.start-work` settings it was decided under: START / JOIN (`wp-start-work`), DESIGN_SKIPPED,
 DESIGN_REVIEW (per round briefed), DESIGN_VERDICTS (per round judged), and IMPLEMENT.
