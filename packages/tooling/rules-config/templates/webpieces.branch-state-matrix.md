@@ -88,6 +88,8 @@ the interval, so neither can launch a refresh on every call.
 
 **Tools:** `B` Bash · `R` Read · `E` Write/Edit
 
+When `commands.start-work.maxDesignRounds ≥ 1`, every `git checkout -b <new> origin/main` cure below is `pnpm wp-start-work <tracker> <number> --branch <new> --kind bug|feature` instead.
+
 | # | tools | state | act | cure |
 |---|---|---|---|---|
 | 1 | `B R E` | on the **global allowlist** (inert command, or a universal cure such as reading/editing `webpieces.config.json`) | 1 allow | — |

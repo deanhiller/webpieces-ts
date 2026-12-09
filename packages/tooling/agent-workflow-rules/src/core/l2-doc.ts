@@ -194,6 +194,9 @@ function renderTable(): string[] {
         '',
         '**Tools:** `B` Bash · `R` Read · `E` Write/Edit',
         '',
+        'When `commands.start-work.maxDesignRounds ≥ 1`, every `git checkout -b <new> origin/main` cure below is ' +
+            '`pnpm wp-start-work <tracker> <number> --branch <new> --kind bug|feature` instead.',
+        '',
         '| # | tools | state | act | cure |',
         '|---|---|---|---|---|',
         ...L2_ROWS.map(tableRow),

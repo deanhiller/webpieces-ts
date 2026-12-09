@@ -6,7 +6,7 @@ import * as path from 'path';
 import { AgentAdapters } from '@webpieces/hook-runtime';
 import { ClaudeCodeAdapter } from '@webpieces/hook-runtime';
 import { CodexAdapter } from '@webpieces/hook-runtime';
-import { CodexSubagentSharedTreeGuard } from './codex-subagent-guard';
+import { CodexSubagentSharedTreeGuard, StartWorkConfigSource } from './codex-subagent-guard';
 import { WorktreeLocator } from '@webpieces/hook-runtime';
 import { GitCheckout } from '@webpieces/tooling-common';
 import { AgentHookEvent, FileOperation } from '@webpieces/hook-runtime';
@@ -65,7 +65,7 @@ describe('read parity is unreachable from Claude Code', () => {
 });
 
 describe('codex-subagent-no-write-in-shared-tree is unreachable from Claude Code', () => {
-    const guard = new CodexSubagentSharedTreeGuard(new WorktreeLocator(new GitCheckout()));
+    const guard = new CodexSubagentSharedTreeGuard(new WorktreeLocator(new GitCheckout()), new StartWorkConfigSource());
 
     function event(aiType: 'claude-code' | 'codex', agentId: string, filePath: string): AgentHookEvent {
         return new AgentHookEvent(

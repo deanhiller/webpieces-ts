@@ -117,7 +117,7 @@ Give the subagent: the task, **the ticket number from the section above** (Linea
 
 > You own this task end to end. You will not be able to ask questions — the human is not watching. Everything below is standing authorization; do not stop to confirm any of it.
 >
-> **1. Work in your worktree.** You have an isolated git worktree. Branch from the repo's default branch (`main` for monorepo-nx; for a repo under `repositories/*`, whatever `repos.json` names — usually `dev`). Branch name: `dean/one-NNNN-short-description`.
+> **1. Work in your worktree.** You have an isolated git worktree. Branch from the repo's default branch (`main` for monorepo-nx; for a repo under `repositories/*`, whatever `repos.json` names — usually `dev`). Branch name: `dean/one-NNNN-short-description`. If the repo's `webpieces.config.json` sets `commands.start-work.maxDesignRounds ≥ 1`, your FIRST command is `pnpm install && pnpm wp-start-work <tracker> <number> --branch dean/one-NNNN-short-description --kind bug|feature` — it renames your harness `worktree-agent-*` branch in place and records the ticket; `git checkout -b` is refused there.
 >
 > Never `git merge`/`rebase`/`pull` from main into your branch — that is hook-blocked. Use `pnpm wp-start-update` if you need to catch up.
 >

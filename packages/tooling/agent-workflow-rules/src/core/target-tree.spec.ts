@@ -20,6 +20,8 @@ vi.mock('./main-sync-refresh', () => ({ triggerMainSyncRefresh: (): void => unde
 import { FeatureBranchGuardRule } from './rules/feature-branch-guard';
 import { filterByExcludedPaths } from '@webpieces/hook-runtime';
 import { GovernedPath, TargetTreeResolver } from '@webpieces/hook-runtime';
+import { buildStartWorkConfig } from '@webpieces/rules-config';
+const START_WORK_OFF = buildStartWorkConfig({ maxDesignRounds: 0 }, 'webpieces-reviewer');
 
 const PRIMARY_BRANCH = 'codex/primary-work';
 const WORKTREE_BRANCH = 'dean/849-clean-branch';
@@ -110,7 +112,7 @@ function editIn(tree: string, relative: string = 'src/a.ts'): FileContext {
 function rule(): FeatureBranchGuardRule {
     const cfg = new BranchStateGuardConfig();
     cfg.mode = 'ON';
-    return new FeatureBranchGuardRule(cfg);
+    return new FeatureBranchGuardRule(cfg, START_WORK_OFF);
 }
 
 describe('TargetTreeResolver — git decides which tree owns a FILE', () => {

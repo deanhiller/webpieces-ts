@@ -1,6 +1,7 @@
 import * as path from 'path';
 
-import { Option, RuleFailError, renderRuleFailForAi } from '@webpieces/rules-config';
+import { Option, RuleFailError, StartWorkConfig, loadAndValidate, renderRuleFailForAi } from '@webpieces/rules-config';
+import { BranchStartCure } from '../core/rules/branch-start-cure';
 import { PR_REVIEW_DIR, WEBPIECES_TMP_DIR } from '@webpieces/tooling-common';
 import { WRITE_REVIEW_BIN } from '@webpieces/repo-workflow-core';
 
@@ -59,8 +60,25 @@ const NO_SHELL_WRITES =
  * call in the repo. So the guard ships here, gated on `aiType === 'codex'`, and becomes a config-keyed
  * rule in the follow-up PR that lands after the publish.
  */
+/**
+ * Where the Codex guard gets `commands.start-work` from — LAZILY, and only on its deny path (#1529).
+ *
+ * The guard runs in hook-core BEFORE `run()` loads the config, and on every allow it must not load it at
+ * all: that would be a second config load per hook call. On a deny, `emitDeny` ends the invocation and
+ * `run()` never executes, so loading here costs the one load that call would otherwise have made — still
+ * exactly one per hook call. A spec swaps in a fixed answer.
+ */
+export class StartWorkConfigSource {
+    forRoot(root: string): StartWorkConfig {
+        return loadAndValidate(root).commands.startWork;
+    }
+}
+
 export class CodexSubagentSharedTreeGuard {
-    constructor(private readonly locator: WorktreeLocator) {}
+    constructor(
+        private readonly locator: WorktreeLocator,
+        private readonly startWork: StartWorkConfigSource,
+    ) {}
 
     /**
      * Returns a block when a Codex SUBAGENT's patch targets a file inside `root`, else null.
@@ -81,15 +99,20 @@ export class CodexSubagentSharedTreeGuard {
         const located = inside.map((file: string): TargetCheckout => this.locator.locate(file, root));
         const shared = located.filter((t: TargetCheckout): boolean => !t.registeredWorktree);
         const error = shared.length > 0
-            ? this.sharedCheckoutError(targets, coordinator, shared, this.locator.primaryRoot(root))
+            ? this.sharedCheckoutError(targets, coordinator, shared, this.locator.primaryRoot(root), root)
             : this.registeredWorktreeError(targets, coordinator, located);
         return new BlockedResult(renderRuleFailForAi(error));
     }
 
     /** The target IS the coordinator's checkout (or a lookalike directory git never registered). */
-    private sharedCheckoutError(targets: string, coordinator: string, shared: TargetCheckout[], primary: string): RuleFailError {
+    // eslint-disable-next-line @typescript-eslint/max-params
+    private sharedCheckoutError(targets: string, coordinator: string, shared: TargetCheckout[], primary: string, root: string): RuleFailError {
         const roots = this.distinctRoots(shared, '(none — not a git checkout)');
         const worktree = path.join(primary, '.claude', 'worktrees', '<name>');
+        // commands.start-work ON: branch-creation-guard refuses the raw `worktree add -b`, so the cure is
+        // wp-start-work's --worktree form, which also records the work against its ticket.
+        const create = new BranchStartCure(this.startWork.forRoot(root))
+            .worktree(`git worktree add ${worktree} -b <branch>`, worktree, '<branch>');
         return new RuleFailError(
             CODEX_SUBAGENT_RULE,
             `A Codex subagent is patching the checkout its coordinator's session is rooted at: ${targets}\n` +
@@ -102,7 +125,7 @@ export class CodexSubagentSharedTreeGuard {
             [
                 new Option(
                     `Reuse this task's worktree if \`git worktree list\` already shows one; otherwise create it: ` +
-                    `git worktree add ${worktree} -b <branch>. Then ${this.launch(worktree)}`,
+                    `${create}. Then ${this.launch(worktree)}`,
                     true,
                 ),
                 this.handBackOption(),

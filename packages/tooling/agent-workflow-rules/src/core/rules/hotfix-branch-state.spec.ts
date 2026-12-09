@@ -69,6 +69,8 @@ vi.mock('../decision-log', () => ({
 import { FeatureBranchGuardRule } from './feature-branch-guard';
 import { ReadStaleGuardRule } from './read-stale-guard';
 import { MergedBranchBashGuardRule } from './merged-branch-bash-guard';
+import { buildStartWorkConfig } from '@webpieces/rules-config';
+const START_WORK_OFF = buildStartWorkConfig({ maxDesignRounds: 0 }, 'webpieces-reviewer');
 
 function config(): BranchStateGuardConfig {
     const cfg = new BranchStateGuardConfig();
@@ -107,7 +109,7 @@ describe('feature-branch-guard (Write/Edit) on a /hotfix/ branch — L2 row 14',
         it(`never demands main on a hotfix branch: ${name}`, () => {
             state.branch = HOTFIX;
             state.status = status(over);
-            expect(new FeatureBranchGuardRule(config()).check(fileCtx('Edit'))).toEqual([]);
+            expect(new FeatureBranchGuardRule(config(), START_WORK_OFF).check(fileCtx('Edit'))).toEqual([]);
             expect(lastVerdict()).toEqual(['ALLOW_EXEMPT', HOTFIX_REASON]);
         });
 
@@ -115,7 +117,7 @@ describe('feature-branch-guard (Write/Edit) on a /hotfix/ branch — L2 row 14',
             it(`CONTROL — still blocks '${branch}': ${name}`, () => {
                 state.branch = branch;
                 state.status = status(over);
-                expect(new FeatureBranchGuardRule(config()).check(fileCtx('Edit'))).toHaveLength(1);
+                expect(new FeatureBranchGuardRule(config(), START_WORK_OFF).check(fileCtx('Edit'))).toHaveLength(1);
             });
         }
     }
@@ -123,13 +125,13 @@ describe('feature-branch-guard (Write/Edit) on a /hotfix/ branch — L2 row 14',
     it('names the colliding files on a feature branch, exactly as before', () => {
         state.branch = 'feature/hotfix-thing';
         state.status = status(MAIN_MOVED);
-        const violations = new FeatureBranchGuardRule(config()).check(fileCtx('Edit'));
+        const violations = new FeatureBranchGuardRule(config(), START_WORK_OFF).check(fileCtx('Edit'));
         expect(violations[0].message).toContain('You must merge main in before editing further');
     });
 
     it('is exempt even before the first refresh has written a cache', () => {
         state.branch = HOTFIX;
-        expect(new FeatureBranchGuardRule(config()).check(fileCtx('Write'))).toEqual([]);
+        expect(new FeatureBranchGuardRule(config(), START_WORK_OFF).check(fileCtx('Write'))).toEqual([]);
         expect(lastVerdict()).toEqual(['ALLOW_EXEMPT', HOTFIX_REASON]);
     });
 });
@@ -138,7 +140,7 @@ describe('read-stale-guard (Read) on a /hotfix/ branch — L2 row 14', () => {
     it('never blocks a read on a merged hotfix branch', () => {
         state.branch = HOTFIX;
         state.status = status(MERGED);
-        expect(new ReadStaleGuardRule(config()).check(fileCtx('Read'))).toEqual([]);
+        expect(new ReadStaleGuardRule(config(), START_WORK_OFF).check(fileCtx('Read'))).toEqual([]);
         expect(lastVerdict()).toEqual(['ALLOW_EXEMPT', HOTFIX_REASON]);
     });
 
@@ -146,7 +148,7 @@ describe('read-stale-guard (Read) on a /hotfix/ branch — L2 row 14', () => {
         it(`CONTROL — still blocks a read on merged '${branch}'`, () => {
             state.branch = branch;
             state.status = status(MERGED);
-            expect(new ReadStaleGuardRule(config()).check(fileCtx('Read'))).toHaveLength(1);
+            expect(new ReadStaleGuardRule(config(), START_WORK_OFF).check(fileCtx('Read'))).toHaveLength(1);
         });
     }
 });
@@ -155,7 +157,7 @@ describe('merged-branch-bash-guard (Bash) on a /hotfix/ branch — L2 row 14', (
     it('never blocks a command on a merged hotfix branch', () => {
         state.branch = HOTFIX;
         state.status = status(MERGED);
-        expect(new MergedBranchBashGuardRule(config()).check(new BashContext('pnpm build', '/tmp/x'))).toEqual([]);
+        expect(new MergedBranchBashGuardRule(config(), START_WORK_OFF).check(new BashContext('pnpm build', '/tmp/x'))).toEqual([]);
         expect(lastVerdict()).toEqual(['ALLOW_EXEMPT', HOTFIX_REASON]);
     });
 
@@ -163,7 +165,7 @@ describe('merged-branch-bash-guard (Bash) on a /hotfix/ branch — L2 row 14', (
         it(`CONTROL — still blocks a command on merged '${branch}'`, () => {
             state.branch = branch;
             state.status = status(MERGED);
-            expect(new MergedBranchBashGuardRule(config()).check(new BashContext('pnpm build', '/tmp/x'))).toHaveLength(1);
+            expect(new MergedBranchBashGuardRule(config(), START_WORK_OFF).check(new BashContext('pnpm build', '/tmp/x'))).toHaveLength(1);
         });
     }
 });

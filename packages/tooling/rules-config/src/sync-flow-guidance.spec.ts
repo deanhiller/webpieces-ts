@@ -85,10 +85,11 @@ describe('no doc or message names a wp-* command that does not exist', () => {
         const bins = declaredBins(pkg)
             .filter((b: string): boolean => b.startsWith('wp-start-') || b.startsWith('wp-finish-'));
         // If this ever drops below the flow bins, the scan below has stopped protecting anything.
-        // `wp-start-push-dev` / `wp-finish-push-dev` are the dev-deploy flow's stages ① and ③ (#1403).
+        // `wp-start-push-dev` / `wp-finish-push-dev` are the dev-deploy flow's stages ① and ③ (#1403);
+        // `wp-start-work` is how a piece of work starts (#1529).
         expect(bins.sort()).toEqual([
             'wp-finish-push-dev', 'wp-finish-update', 'wp-finish-upsert-pr',
-            'wp-start-push-dev', 'wp-start-update', 'wp-start-upsert-pr',
+            'wp-start-push-dev', 'wp-start-update', 'wp-start-upsert-pr', 'wp-start-work',
         ]);
         return new Set(bins);
     }

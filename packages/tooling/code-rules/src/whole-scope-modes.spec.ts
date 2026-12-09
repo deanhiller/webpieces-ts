@@ -73,7 +73,7 @@ class Repo {
         policyFixture.writeOwnerConfig(this.root, {
             rules,
             hookGuards,
-            commands: { 'pr-gate': { mode: 'ON', buildCommand: 'echo ci', mergeMode: 'AUTO', reviewerAgents: 1, maxReviewerRounds: 2 } },
+            commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': { mode: 'ON', buildCommand: 'echo ci', mergeMode: 'AUTO', reviewerAgents: 1, maxReviewerRounds: 2 } },
             excludePaths: [],
             'match-rules': [],
         });

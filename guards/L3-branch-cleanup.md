@@ -18,6 +18,21 @@ described ONE decision; nothing here needs collapsing.
 > alongside L0–L2; the table and use cases still need the treatment L0, L1 and L2 have had — a row
 > array in code, the doc rendered from it, and a spec locking the two byte-identical.
 
+## The start-work lock (#1529)
+
+When `commands.start-work.maxDesignRounds ≥ 1`, `branch-creation-guard` refuses every branch-creating form
+an agent types — `git checkout -b/-B`, `git switch -c/-C/--create`, `git branch <name>`,
+`git branch -c/-C/--copy`, `git checkout --orphan`, `git worktree add … -b` — and prints
+`pnpm wp-start-work <tracker> <number> --branch <name> --kind bug|feature` (`--worktree <abs dir>` for the
+worktree form). It reads that switch from the `commands.start-work` block through the `'startWork'`
+commandHint, not from a field of its own policy entry, so `rule-ownership-baseline.json` is unchanged and
+`maxDesignRounds: 0` leaves every path below exactly as it was (the three extra forms are not even matched).
+
+Order inside `check()`: the `git branch <name> <sha>` restore, the reserved suffix and the two caps run
+first, as before; then a `worktree add` with no `-b`; then a `/hotfix/` name (exempt — cut by hand from the
+production sha); then the lock; and only then the `origin/main` allow, so `checkout -b x origin/main` cannot
+slip past it.
+
 ## What is already understood
 
 The branch classification is **already close to the shape L0 and L2 are moving toward** — an ordered

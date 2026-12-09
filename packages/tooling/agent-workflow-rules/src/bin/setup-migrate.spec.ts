@@ -27,7 +27,7 @@ describe('migrate', () => {
     // mechanism anyway: the migrator never rewrites a list a consumer already has.
     it('seeds excludePaths EMPTY when the key is absent — the state-dir skip is code, not a glob', () => {
         const result = prepareLegacyUpgrade(
-            { rules: {}, hookGuards: {}, commands: { 'pr-gate': { mode: 'OFF' } } },
+            { rules: {}, hookGuards: {}, commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': { mode: 'OFF' } } },
             fixtureRuleRegistry,
         );
         expect(result.config.excludePaths).toEqual([]);
@@ -39,7 +39,7 @@ describe('migrate', () => {
             {
                 rules: {},
                 hookGuards: {},
-                commands: { 'pr-gate': { mode: 'OFF' } },
+                commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': { mode: 'OFF' } },
                 excludePaths: ['repositories/**'],
             },
             fixtureRuleRegistry,
@@ -52,7 +52,7 @@ describe('migrate', () => {
             {
                 rules: {},
                 hookGuards: {},
-                commands: { 'pr-gate': { mode: 'OFF' } },
+                commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': { mode: 'OFF' } },
                 excludePaths: [],
             },
             fixtureRuleRegistry,
@@ -94,6 +94,7 @@ describe('migrate', () => {
                 rules: {},
                 hookGuards: {},
                 commands: {
+                    'start-work': { maxDesignRounds: 0 },
                     'pr-gate': { mode: 'OFF' },
                     upsertPr: 'pnpm my-upsert',
                     mergeComplete: 'pnpm my-finish',
@@ -117,7 +118,7 @@ describe('migrate', () => {
             {
                 rules: {},
                 hookGuards: { 'main-stale-guard': { mode: 'ON', turnOffRuleUntilEpoch: 0 } },
-                commands: { 'pr-gate': { mode: 'OFF' } },
+                commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': { mode: 'OFF' } },
             },
             fixtureRuleRegistry,
         );
@@ -145,7 +146,7 @@ describe('migrate', () => {
                     'main-stale-guard': { mode: 'OFF', turnOffRuleUntilEpoch: 0 },
                     'branch-state-guard': { mode: 'ON', turnOffRuleUntilEpoch: 0 },
                 },
-                commands: { 'pr-gate': { mode: 'OFF' } },
+                commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': { mode: 'OFF' } },
             },
             fixtureRuleRegistry,
         );
@@ -194,7 +195,7 @@ describe('migrate', () => {
                         turnOffRuleWhileOnBranch: null,
                     },
                 },
-                commands: { 'pr-gate': { mode: 'OFF' } },
+                commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': { mode: 'OFF' } },
             },
             fixtureRuleRegistry,
         );
@@ -232,7 +233,7 @@ describe('migrate', () => {
                         turnOffRuleWhileOnBranch: null,
                     },
                 },
-                commands: { 'pr-gate': { mode: 'OFF' } },
+                commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': { mode: 'OFF' } },
             },
             fixtureRuleRegistry,
         );
@@ -252,7 +253,7 @@ describe('migrate', () => {
             {
                 rules: {},
                 hookGuards: { 'stale-main-bash-guard': { mode: 'ON' } },
-                commands: { 'pr-gate': { mode: 'OFF' } },
+                commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': { mode: 'OFF' } },
             },
             fixtureRuleRegistry,
         );
@@ -284,7 +285,7 @@ describe('migrate', () => {
             {
                 rules: {},
                 hookGuards: { 'whole-repo-build-guard': { mode: 'ON', turnOffRuleUntilEpoch: 0 } },
-                commands: { 'pr-gate': { mode: 'OFF' } },
+                commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': { mode: 'OFF' } },
             },
             fixtureRuleRegistry,
         );
@@ -301,7 +302,7 @@ describe('migrate', () => {
 
     it('adds every missing built-in into its correct section, ENFORCING at its recommended mode', () => {
         const result = prepareLegacyUpgrade(
-            { rules: {}, hookGuards: {}, commands: { 'pr-gate': { mode: 'OFF' } } },
+            { rules: {}, hookGuards: {}, commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': { mode: 'OFF' } } },
             fixtureRuleRegistry,
         );
         // A code rule and a guard both get seeded into the right section, with BOTH escape hatches shown.
@@ -329,7 +330,7 @@ describe('migrate', () => {
 
     it('seeds NO built-in as OFF — every rule arrives enforcing (gradual where the rule supports it)', () => {
         const result = prepareLegacyUpgrade(
-            { rules: {}, hookGuards: {}, commands: { 'pr-gate': { mode: 'OFF' } } },
+            { rules: {}, hookGuards: {}, commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': { mode: 'OFF' } } },
             fixtureRuleRegistry,
         );
         const seeded = { ...result.config.rules, ...result.config.hookGuards };
@@ -349,7 +350,7 @@ describe('migrate', () => {
     // missing-required-field check does not care what mode says.
     it('seeds/migrates a config that validates with ZERO errors', () => {
         const result = prepareLegacyUpgrade(
-            { rules: {}, hookGuards: {}, commands: { 'pr-gate': { mode: 'OFF' } } },
+            { rules: {}, hookGuards: {}, commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': { mode: 'OFF' } } },
             fixtureRuleRegistry,
         );
         const merged = { ...result.config.rules, ...result.config.hookGuards };

@@ -1,3 +1,4 @@
+import { PR_GATE_BLOCK } from './config-block';
 import { ConfigDocumentation } from './config-documentation';
 import { validateChecklistsSection, validateDevDeploySection, validateLandPrSection, validateNoGateSaltRationale, validateReviewerAgentKeys } from './pr-gate-section-validators';
 import * as fs from 'fs';
@@ -136,7 +137,7 @@ export function validatePrGateSection(section: unknown, repoRoot?: string): stri
 
     // Optional extension point: company review checklists, as an ARRAY right here in the config. Absent ⇒
     // none. The removed { doc } manifest shape is rejected with the exact migration edit.
-    if ('checklists' in s) errors.push(...validateChecklistsSection(s['checklists'], repoRoot));
+    if ('checklists' in s) errors.push(...validateChecklistsSection(s['checklists'], PR_GATE_BLOCK, repoRoot));
 
     // Optional server-token salt. Absent ⇒ no token minted, CI enforcement is a no-op. Present ⇒ must be
     // a non-empty string (an empty salt would mint a token anyone can forge from a known-empty secret).

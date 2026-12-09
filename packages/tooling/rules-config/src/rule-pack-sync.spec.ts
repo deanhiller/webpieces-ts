@@ -31,7 +31,7 @@ class SyncFixture {
         this.atomic.writeJsonAtomic(path.join(this.root, 'webpieces.config.json'), {
             webpiecesConfigJsonDocumentation: '.webpieces/instruct-ai/webpieces.config-policy.md',
             rulePacks: this.declarations,
-            commands: { 'pr-gate': { mode: 'OFF', buildCommand: 'pnpm test', gates: [] } },
+            commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': { mode: 'OFF', buildCommand: 'pnpm test', gates: [] } },
             excludePaths: [],
             'match-rules': [],
             ...extra,

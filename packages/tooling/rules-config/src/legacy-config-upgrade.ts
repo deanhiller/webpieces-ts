@@ -106,6 +106,22 @@ class GuardHintMove {
     }
 }
 
+/** Fill the REQUIRED command blocks a seeded config needs, each with its conservative (OFF) seed. */
+// webpieces-disable no-function-outside-class -- sibling of migrateGuardHints in this module-level seeder
+function seedCommands(commands: Json, changes: string[]): void {
+    if (commands['pr-gate'] === undefined) {
+        commands['pr-gate'] = { mode: 'OFF', buildCommand: DEFAULT_BUILD_COMMAND, gates: [] };
+        changes.push('added commands["pr-gate"] (OFF)');
+    }
+    // commands.start-work is required with no default (#1529); the seed is the OFF entry its missing-block
+    // error prints, written into the file where it is read like any other line.
+    if (commands['start-work'] === undefined) {
+        commands['start-work'] = { maxDesignRounds: 0 };
+        changes.push('added commands["start-work"] (maxDesignRounds 0 — OFF)');
+    }
+    migrateGuardHints(commands, changes);
+}
+
 /**
  * Bring `commands` forward to the `guardHints` shape, moving the RETIRED flat `upsertPr`/`mergeComplete`
  * strings and DELETING them. Deleting is the point: the validator now rejects them, so leaving them behind
@@ -303,12 +319,7 @@ export function prepareLegacyUpgrade(
             );
         }
     }
-    // Fill command defaults.
-    if (commands['pr-gate'] === undefined) {
-        commands['pr-gate'] = { mode: 'OFF', buildCommand: DEFAULT_BUILD_COMMAND, gates: [] };
-        changes.push('added commands["pr-gate"] (OFF)');
-    }
-    migrateGuardHints(commands, changes);
+    seedCommands(commands, changes);
 
     // Seed the now-required excludePaths list (empty = enforce everywhere) if the config predates it,
     // and MIGRATE the legacy `{ rules: [], guards: [] }` object to the single list by unioning them.

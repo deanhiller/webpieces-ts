@@ -11,6 +11,9 @@ vi.mock('@webpieces/repo-workflow-core', async (importActual) => ({
 }));
 
 import { TreeRecovery } from './tree-recovery';
+import { buildStartWorkConfig } from '@webpieces/rules-config';
+import { BranchStartCure } from './branch-start-cure';
+const OFF_CURE = new BranchStartCure(buildStartWorkConfig({ maxDesignRounds: 0 }, 'webpieces-reviewer'));
 
 beforeEach(() => {
     state.linked = false;
@@ -33,20 +36,20 @@ describe('TreeRecovery.kindOf', () => {
 
 describe('TreeRecovery.freshStartSteps', () => {
     it('gives a worktree ONLY the `git worktree add` form', () => {
-        const text = new TreeRecovery().freshStartSteps('worktree', 'dean/x').join('\n');
+        const text = new TreeRecovery().freshStartSteps('worktree', OFF_CURE, 'dean/x').join('\n');
         expect(text).toContain('git worktree add ../dean-x -b dean/x origin/main');
         expect(text).not.toContain('git checkout -b');
     });
 
     it('gives the primary clone ONLY the `git checkout -b` form', () => {
-        const text = new TreeRecovery().freshStartSteps('branch', 'dean/x').join('\n');
+        const text = new TreeRecovery().freshStartSteps('branch', OFF_CURE, 'dean/x').join('\n');
         expect(text).toContain('git checkout -b dean/x origin/main');
         expect(text).not.toContain('git worktree add');
     });
 
     // When detection failed we must not guess — a labelled menu is recoverable, a wrong command is not.
     it('gives BOTH forms, labelled, when the tree kind is unknown', () => {
-        const text = new TreeRecovery().freshStartSteps('unknown', 'dean/x').join('\n');
+        const text = new TreeRecovery().freshStartSteps('unknown', OFF_CURE, 'dean/x').join('\n');
         expect(text).toContain('git checkout -b dean/x origin/main');
         expect(text).toContain('git worktree add ../dean-x -b dean/x origin/main');
         expect(text).toContain('primary clone');
@@ -59,7 +62,7 @@ describe('TreeRecovery.freshStartSteps', () => {
         for (const kind of ['worktree', 'branch', 'unknown'] as const) {
             // A runnable step is an indented line that STARTS with the command (label lines that
             // merely mention it, like "- in a linked worktree (`git checkout main` fatals)", are prose).
-            const commandLines = new TreeRecovery().freshStartSteps(kind)
+            const commandLines = new TreeRecovery().freshStartSteps(kind, OFF_CURE)
                 .filter((line: string): boolean => /^\s+git\s/.test(line));
             expect(commandLines.some((line: string): boolean => line.includes(FATAL_IN_WORKTREE))).toBe(false);
         }
@@ -74,21 +77,21 @@ describe('TreeRecovery.freshStartSteps', () => {
      * the guard had told the agent never to run.
      */
     it('does NOT forbid `git checkout main` in the primary clone', () => {
-        const text = new TreeRecovery().freshStartSteps('branch', 'dean/x').join('\n');
+        const text = new TreeRecovery().freshStartSteps('branch', OFF_CURE, 'dean/x').join('\n');
         expect(text).not.toContain('never `git checkout main`');
         expect(text).not.toContain('git checkout main');
     });
 
     it('still warns a WORKTREE that `git checkout main` fatals there', () => {
-        const worktree = new TreeRecovery().freshStartSteps('worktree', 'dean/x').join('\n');
+        const worktree = new TreeRecovery().freshStartSteps('worktree', OFF_CURE, 'dean/x').join('\n');
         expect(worktree).toContain('`git checkout main` fatals here');
-        const unknown = new TreeRecovery().freshStartSteps('unknown', 'dean/x').join('\n');
+        const unknown = new TreeRecovery().freshStartSteps('unknown', OFF_CURE, 'dean/x').join('\n');
         expect(unknown).toContain('in a linked worktree (`git checkout main` fatals there)');
     });
 
     // The worktree DIRECTORY cannot contain the branch's slashes.
     it('flattens a slashed branch name into a sibling directory name', () => {
-        const text = new TreeRecovery().freshStartSteps('worktree', 'dean/some/deep/name').join('\n');
+        const text = new TreeRecovery().freshStartSteps('worktree', OFF_CURE, 'dean/some/deep/name').join('\n');
         expect(text).toContain('../dean-some-deep-name');
     });
 });
@@ -169,7 +172,7 @@ describe('TreeRecovery placeholder rendering', () => {
     // Regression: sanitizing the default `<new-feature-branch>` produced `../-new-feature-branch-`,
     // which reads like a real directory and is exactly what an agent pastes verbatim.
     it('keeps the worktree directory a readable placeholder when the branch name is one', () => {
-        const text = new TreeRecovery().freshStartSteps('worktree').join('\n');
+        const text = new TreeRecovery().freshStartSteps('worktree', OFF_CURE).join('\n');
         expect(text).toContain('git worktree add ../<feature-dir> -b <new-feature-branch> origin/main');
         expect(text).not.toContain('-new-feature-branch-');
     });

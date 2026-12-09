@@ -1,5 +1,6 @@
 import { WorktreeService } from '@webpieces/repo-workflow-core';
 import { atRoot } from '@webpieces/rules-config';
+import { BranchStartCure } from './branch-start-cure';
 
 /**
  * Renders the "get onto a healthy tree" commands, in the flavour of the tree the AI is standing in.
@@ -57,9 +58,12 @@ export class TreeRecovery {
 
     /**
      * Start fresh off current main. Both forms base explicitly on `origin/main` — the only base that
-     * works from ANY tree (branch-creation-guard allows it unconditionally for that reason).
+     * works from ANY tree (branch-creation-guard allows it unconditionally for that reason). Under
+     * `commands.start-work.maxDesignRounds ≥ 1` the creating command is `pnpm wp-start-work` instead
+     * (`cure` decides — see BranchStartCure); the fetch line stays, it is harmless and fetching is what
+     * makes the next read true.
      */
-    freshStartSteps(kind: TreeKind, newBranchName: string = '<new-feature-branch>'): string[] {
+    freshStartSteps(kind: TreeKind, cure: BranchStartCure, newBranchName: string = '<new-feature-branch>'): string[] {
         // The worktree DIRECTORY cannot carry the branch's slashes. When the branch name is itself a
         // placeholder the AI must fill in, keep the directory a readable placeholder too — sanitizing
         // `<new-feature-branch>` produced `../-new-feature-branch-`, which reads like a real path and
@@ -69,11 +73,11 @@ export class TreeRecovery {
             : newBranchName.replace(/\//g, '-');
         const branchForm = [
             `  ${this.at('git fetch origin main')}`,
-            `  ${this.at(`git checkout -b ${newBranchName} origin/main`)}`,
+            `  ${this.at(cure.branch(`git checkout -b ${newBranchName} origin/main`, newBranchName))}`,
         ];
         const worktreeForm = [
             `  ${this.at('git fetch origin main')}`,
-            `  ${this.at(`git worktree add ../${dir} -b ${newBranchName} origin/main`)}`,
+            `  ${this.at(cure.worktree(`git worktree add ../${dir} -b ${newBranchName} origin/main`, '<absolute-dir>', newBranchName))}`,
         ];
 
         if (kind === 'worktree') {

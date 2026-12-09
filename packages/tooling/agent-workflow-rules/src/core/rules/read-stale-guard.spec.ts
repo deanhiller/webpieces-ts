@@ -99,6 +99,8 @@ vi.mock('../decision-log', () => ({
 }));
 
 import { ReadStaleGuardRule } from './read-stale-guard';
+import { buildStartWorkConfig } from '@webpieces/rules-config';
+const START_WORK_OFF = buildStartWorkConfig({ maxDesignRounds: 0 }, 'webpieces-reviewer');
 
 // `filePath` is REQUIRED here now: this guard resolves WHICH TREE it judges from the target path
 // (issue #851), so a context without one cannot be classified. `/tmp/x` is neither a git repo nor an
@@ -119,7 +121,7 @@ function rule(): ReadStaleGuardRule {
     const cfg = new BranchStateGuardConfig();
     cfg.mode = 'ON';
     cfg.maxCommitsBehind = 5;
-    return new ReadStaleGuardRule(cfg);
+    return new ReadStaleGuardRule(cfg, START_WORK_OFF);
 }
 
 // A cache that says "on main, and origin/main is some commit". Behind-ness is decided by ancestorRc,
@@ -162,7 +164,7 @@ describe('read-stale-guard — cached commit threshold', () => {
         cfg.mode = 'ON';
         cfg.maxCommitsBehind = 0;
         state.status = status({ commitsBehind: 1 });
-        expect(new ReadStaleGuardRule(cfg).check(ctx()).length).toBe(1);
+        expect(new ReadStaleGuardRule(cfg, START_WORK_OFF).check(ctx()).length).toBe(1);
     });
 
     it('fails open when an older cache has no commit distance', () => {
@@ -473,6 +475,6 @@ describe('read-stale-guard — config', () => {
     it('does not run when mode is OFF', () => {
         const cfg = new BranchStateGuardConfig();
         cfg.mode = 'OFF';
-        expect(new ReadStaleGuardRule(cfg).shouldRun()).toBe(false);
+        expect(new ReadStaleGuardRule(cfg, START_WORK_OFF).shouldRun()).toBe(false);
     });
 });

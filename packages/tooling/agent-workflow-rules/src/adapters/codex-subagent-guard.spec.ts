@@ -5,8 +5,9 @@ import * as path from 'path';
 
 import { GitCheckout } from '@webpieces/tooling-common';
 import { AgentHookEvent, FileOperation, NormalizedToolInput } from '@webpieces/hook-runtime';
-import { CodexSubagentSharedTreeGuard, OWNER_NORMALIZATION_ISSUE } from './codex-subagent-guard';
+import { CodexSubagentSharedTreeGuard, OWNER_NORMALIZATION_ISSUE, StartWorkConfigSource } from './codex-subagent-guard';
 import { WorktreeLocator } from '@webpieces/hook-runtime';
+import { StartWorkConfig, buildStartWorkConfig } from '@webpieces/rules-config';
 
 /**
  * codex-subagent-no-write-in-shared-tree DIAGNOSES the target's real checkout (issue #1521).
@@ -25,7 +26,7 @@ let nested = '';
 let sibling = '';
 let link = '';
 
-const guard = new CodexSubagentSharedTreeGuard(new WorktreeLocator(new GitCheckout()));
+const guard = new CodexSubagentSharedTreeGuard(new WorktreeLocator(new GitCheckout()), new StartWorkConfigSource());
 
 function patch(aiType: 'claude-code' | 'codex', agentId: string, ...filePaths: string[]): AgentHookEvent {
     const files = filePaths.map((p: string): FileOperation => new FileOperation('Write', new NormalizedToolInput(p, [])));
@@ -116,6 +117,21 @@ describe('the cure it teaches', () => {
         expect(report).toContain(`git worktree add ${worktree} -b <branch>`);
         expect(report).toContain(`codex exec --cd ${worktree} --approve-for-me`);
         expect(report).toContain('git worktree list');
+    });
+
+    it('with commands.start-work ON, the worktree is created by wp-start-work --worktree (#1529)', () => {
+        class OnSource extends StartWorkConfigSource {
+            override forRoot(): StartWorkConfig {
+                return buildStartWorkConfig({
+                    maxDesignRounds: 1, designReviewMinFiles: 4, reviewerAgents: 1, prompts: { common: 'c', bug: 'b', feature: 'f' },
+                }, 'webpieces-reviewer');
+            }
+        }
+        const onGuard = new CodexSubagentSharedTreeGuard(new WorktreeLocator(new GitCheckout()), new OnSource());
+        const report = onGuard.check(patch('codex', 'agent-1', path.join(primary, 'src', 'a.ts')), primary)!.report;
+        const worktree = path.join(primary, '.claude', 'worktrees', '<name>');
+        expect(report).toContain(`pnpm wp-start-work <tracker> <number> --branch <branch> --kind bug|feature --worktree ${worktree}`);
+        expect(report).not.toContain('git worktree add');
     });
 
     it('states what has no cwd selector, names #1451 on the hand-back, and refuses shell rewrites', () => {

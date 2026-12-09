@@ -9,6 +9,8 @@ import { DeletableWorktree, MergedBranchesService, WorktreeService } from '@webp
 
 import { BashContext } from '@webpieces/hook-runtime';
 import { BranchCreationGuardRule } from './branch-creation-guard';
+import { buildStartWorkConfig } from '@webpieces/rules-config';
+const START_WORK_OFF = buildStartWorkConfig({ maxDesignRounds: 0 }, 'webpieces-reviewer');
 
 /**
  * The cap against REAL git — no mocked child_process.
@@ -119,7 +121,7 @@ describe('branch-creation-guard against real git', () => {
 
         const cfg = new BranchCreationGuardConfig();
         cfg.mode = 'ON_NO_SUBBRANCHES';
-        const rule = new BranchCreationGuardRule(cfg);
+        const rule = new BranchCreationGuardRule(cfg, START_WORK_OFF);
 
         const add = `git worktree add ${path.join(root, 'wt7')} -b dean/next origin/main`;
         const violations = rule.check(ctx(add));
@@ -163,7 +165,7 @@ describe('branch-creation-guard against real git — the merged half', () => {
 
         const cfg = new BranchCreationGuardConfig();
         cfg.mode = 'ON_NO_SUBBRANCHES';
-        const rule = new BranchCreationGuardRule(cfg);
+        const rule = new BranchCreationGuardRule(cfg, START_WORK_OFF);
         const violations = rule.check(ctx(`git worktree add ${path.join(root, 'wt7')} -b dean/next origin/main`));
 
         expect(violations.length).toBe(1);

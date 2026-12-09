@@ -173,6 +173,10 @@ Feature" below — do not stop at a green build.
 
 **RULE: Finishing a feature MEANS posting the PR. They are the same step, not two.**
 
+A task STARTS with `pnpm wp-start-work <tracker> <number> --branch <name> --kind bug|feature` whenever
+`commands.start-work.maxDesignRounds ≥ 1` in `webpieces.config.json` — it is then the only way to create a
+branch.
+
 Commit your work (the tooling never commits for you), then run the gated flow —
 `pnpm wp-start-upsert-pr`, `pnpm wp-review-upsert-pr <tracker> <number>`, `pnpm wp-finish-upsert-pr <tracker> <number>`, in that order —
 obeying what each command prints on THIS run. What each stage does, and what to spawn between ② and ③,

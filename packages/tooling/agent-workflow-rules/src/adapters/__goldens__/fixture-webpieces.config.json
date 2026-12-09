@@ -439,6 +439,7 @@
         }
     },
     "commands": {
+        "start-work": { "maxDesignRounds": 0 },
         "pr-gate": {
             "mode": "ON",
             "buildCommand": "pnpm nx affected --target=ci --base=$(git merge-base origin/main HEAD)",

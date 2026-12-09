@@ -59,6 +59,8 @@ vi.mock('../decision-log', () => ({
 }));
 
 import { MergedBranchBashGuardRule } from './merged-branch-bash-guard';
+import { buildStartWorkConfig } from '@webpieces/rules-config';
+const START_WORK_OFF = buildStartWorkConfig({ maxDesignRounds: 0 }, 'webpieces-reviewer');
 
 function ctx(command: string): BashContext {
     return new BashContext(command, '/tmp/x');
@@ -67,7 +69,7 @@ function ctx(command: string): BashContext {
 function rule(): MergedBranchBashGuardRule {
     const cfg = new BranchStateGuardConfig();
     cfg.mode = 'ON';
-    return new MergedBranchBashGuardRule(cfg);
+    return new MergedBranchBashGuardRule(cfg, START_WORK_OFF);
 }
 
 // A cache for the checked-out branch. `merged` toggles branchAlreadyMerged (+ a PR number).

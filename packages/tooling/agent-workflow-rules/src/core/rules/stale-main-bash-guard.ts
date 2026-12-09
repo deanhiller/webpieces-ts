@@ -1,6 +1,6 @@
 import { gitCheckout } from '@webpieces/tooling-common';
 
-import { Option } from '@webpieces/rules-config';
+import { Option, StartWorkConfig } from '@webpieces/rules-config';
 import { BRANCH_STATE_GUARD_KEY } from '../../policy-keys';
 import { BranchStateGuardConfig, DEFAULT_MAX_COMMITS_BEHIND } from "../../configs/main-sync-guard-configs";
 import { DEFAULT_HANG_TIMEOUT_MINUTES, readMainSyncStatus } from '@webpieces/repo-workflow-core';
@@ -16,6 +16,7 @@ import { writeBranchStateMatrixDoc, branchStateMatrixPointer } from '../l2-matri
 import { L0_FAULT_NONE } from '@webpieces/rules-config';
 import { CommandScanner } from '@webpieces/hook-runtime';
 import { TreeRecovery } from './tree-recovery';
+import { BranchStartCure } from './branch-start-cure';
 import { BranchSwitchScan } from './branch-switch-scan';
 import { RecoveryAllowlist } from './recovery-allowlist';
 import { MainFreshness } from './main-freshness';
@@ -122,7 +123,12 @@ import { CurePrefixScan, CurePrefix } from './cure-prefix-scan';
  * in any L2 state. (`git stash` covers the residual where origin/main touched the same files.)
  */
 export class StaleMainBashGuardRule extends BashRuleBase<BranchStateGuardConfig> {
-    constructor(config: BranchStateGuardConfig) { super(config, 'stale-main-bash-guard', BRANCH_STATE_GUARD_KEY); }
+    constructor(config: BranchStateGuardConfig, startWork: StartWorkConfig) {
+        super(config, 'stale-main-bash-guard', BRANCH_STATE_GUARD_KEY);
+        this.cure = new BranchStartCure(startWork);
+    }
+    // How a new branch is started — raw `checkout -b` when commands.start-work is OFF, wp-start-work when ON.
+    private readonly cure: BranchStartCure;
 
     private readonly scanner = new CommandScanner();
     private readonly recovery = new TreeRecovery();
@@ -307,7 +313,7 @@ export class StaleMainBashGuardRule extends BashRuleBase<BranchStateGuardConfig>
             + "command's stated purpose never says whether it also WRITES. The feature branch is the "
             + 'unit of work in any case: reviewable, revertable — and the cure fetches, so it makes '
             + 'your reads true as well as moving you off main.\n'
-            + `Start a branch (uncommitted work comes with you):\n  cd '${workspaceRoot}' && git fetch origin main && git checkout -b <new-branch> origin/main`;
+            + `Start a branch (uncommitted work comes with you):\n  cd '${workspaceRoot}' && ${this.cure.branch('git fetch origin main && git checkout -b <new-branch> origin/main')}`;
     }
 
     /**

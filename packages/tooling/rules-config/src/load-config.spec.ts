@@ -215,7 +215,7 @@ function writeConfig(sections: Record<string, unknown>, prGate: unknown = validP
     return mktmp({
         [CONFIG_FILENAME]: JSON.stringify({
             ...sections,
-            commands: { 'pr-gate': prGate },
+            commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': prGate },
             excludePaths: validExcludePaths(),
         }),
     });
@@ -294,7 +294,7 @@ describe('loadAndValidate', () => {
         const dir = mktmp({
             [CONFIG_FILENAME]: JSON.stringify({
                 rules: {},
-                commands: { 'pr-gate': validPrGate() },
+                commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': validPrGate() },
             }),
         });
         expect(() => loadAndValidate(dir)).toThrow('Not configured in webpieces.config.json');
@@ -309,7 +309,7 @@ describe('loadAndValidate', () => {
         const dir = mktmp({
             [CONFIG_FILENAME]: JSON.stringify({
                 ...allRulesOff(),
-                commands: { 'pr-gate': validPrGate() },
+                commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': validPrGate() },
             }),
         });
         expect(() => loadAndValidate(dir)).toThrow('[excludePaths] Not configured');
@@ -319,7 +319,7 @@ describe('loadAndValidate', () => {
         const dir = mktmp({
             [CONFIG_FILENAME]: JSON.stringify({
                 ...allRulesOff(),
-                commands: { 'pr-gate': validPrGate() },
+                commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': validPrGate() },
                 excludePaths: ['repositories/**', 'vendor/**'],
             }),
         });
@@ -332,7 +332,7 @@ describe('loadAndValidate', () => {
         const dir = mktmp({
             [CONFIG_FILENAME]: JSON.stringify({
                 ...allRulesOff(),
-                commands: { 'pr-gate': validPrGate() },
+                commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': validPrGate() },
                 excludePaths: { rules: ['repositories/**'], guards: ['vendor/**'] },
             }),
         });
@@ -398,7 +398,7 @@ describe('loadAndValidate — sections & commands', () => {
         const dir = mktmp({
             [CONFIG_FILENAME]: JSON.stringify({
                 ...sections,
-                commands: { 'pr-gate': validPrGate(), upsertPr: 'pnpm my-upsert' },
+                commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': validPrGate(), upsertPr: 'pnpm my-upsert' },
                 excludePaths: validExcludePaths(),
             }),
         });
@@ -412,6 +412,7 @@ describe('loadAndValidate — sections & commands', () => {
             [CONFIG_FILENAME]: JSON.stringify({
                 ...sections,
                 commands: {
+                    'start-work': { maxDesignRounds: 0 },
                     'pr-gate': validPrGate(),
                     guardHints: {
                         prCreationOrPush: 'pnpm gh-upsert',
@@ -443,6 +444,7 @@ describe('loadAndValidate — sections & commands', () => {
             [CONFIG_FILENAME]: JSON.stringify({
                 ...sections,
                 commands: {
+                    'start-work': { maxDesignRounds: 0 },
                     'pr-gate': validPrGate(),
                     guardHints: { prCreationOrPush: 'pnpm canonical' },
                     upsertPr: 'pnpm legacy',
@@ -459,6 +461,7 @@ describe('loadAndValidate — sections & commands', () => {
             [CONFIG_FILENAME]: JSON.stringify({
                 ...sections,
                 commands: {
+                    'start-work': { maxDesignRounds: 0 },
                     'pr-gate': validPrGate(),
                     guardHints: { prCreationOrPush: 'pnpm canonical' },
                 },
@@ -613,6 +616,7 @@ describe('loadAndValidate — every retired key fails the load', () => {
                 JSON.stringify({
                     ...sections,
                     commands: {
+                        'start-work': { maxDesignRounds: 0 },
                         'pr-gate': {
                             ...validPrGate(),
                             checklists: [
@@ -629,7 +633,7 @@ describe('loadAndValidate — every retired key fails the load', () => {
             return mktmp({
                 [CONFIG_FILENAME]: JSON.stringify({
                     ...sections,
-                    commands: { 'pr-gate': validPrGate() },
+                    commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': validPrGate() },
                     excludePaths: { rules: [], guards: [] },
                 }),
             });
@@ -637,7 +641,7 @@ describe('loadAndValidate — every retired key fails the load', () => {
         return mktmp({
             [CONFIG_FILENAME]: JSON.stringify({
                 ...sections,
-                commands: { 'pr-gate': validPrGate(), [entry.key]: 'pnpm something' },
+                commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': validPrGate(), [entry.key]: 'pnpm something' },
                 excludePaths: validExcludePaths(),
             }),
         });

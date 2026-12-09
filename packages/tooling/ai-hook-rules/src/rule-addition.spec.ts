@@ -67,7 +67,7 @@ describe('owner-only rule addition', () => {
         const document = {
             rules,
             hookGuards,
-            commands: { 'pr-gate': { mode: 'OFF' } },
+            commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': { mode: 'OFF' } },
             excludePaths: [],
             'match-rules': [],
         };

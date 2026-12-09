@@ -1,7 +1,7 @@
 import { execSync } from 'child_process';
 import { gitCheckout } from '@webpieces/tooling-common';
 
-import { Option, TurnOffRuleCure } from "@webpieces/rules-config";
+import { Option, StartWorkConfig, TurnOffRuleCure } from "@webpieces/rules-config";
 import { BranchCreationGuardConfig } from "../../configs/rule-configs";
 import { BranchIdentity, DeletableBranch, MergedBranchesCache, MergedBranchesService, WorktreeService, readMainSyncStatus } from '@webpieces/repo-workflow-core';
 
@@ -10,6 +10,7 @@ import { Violation as V } from '@webpieces/hook-runtime';
 import { BashRuleBase } from '@webpieces/hook-runtime';
 import { FixHint } from '@webpieces/hook-runtime';
 import { CapRemedies } from './cap-remedies';
+import { BranchStartCure } from './branch-start-cure';
 import { toError } from '@webpieces/tooling-common/to-error';
 
 /** Where this rule's hatches live, as a turn-off cure names it (#1318). */
@@ -92,9 +93,20 @@ const ORIGIN_MAIN_BASE = /git\s+(?:checkout\s+-[bB]|switch\s+-[cC])\s+\S+\s+orig
 // between the subcommand and the flags).
 const WORKTREE_ORIGIN_MAIN_BASE = /git\s+worktree\s+add\s+(?:\S+\s+)*origin\/main(?:\W|$)/;
 
+// The branch-creating forms the guard did not look at before #1529, checked ONLY while
+// commands.start-work is ON — with it OFF they stay exactly as unguarded as they always were, so turning the
+// feature off changes nothing. `git switch --create <x>`, `git checkout --orphan <x>`, and the copy forms
+// `git branch -c|-C|--copy [<old>] <new>` (the LAST name is the one created).
+const START_WORK_EXTRA_PATTERNS: RegExp[] = [
+    new RegExp(String.raw`git\s+switch\s+--create\s+(${REF_NAME})`),
+    new RegExp(String.raw`git\s+checkout\s+--orphan\s+(${REF_NAME})`),
+    new RegExp(String.raw`git\s+branch\s+(?:-c|-C|--copy)\s+(?:${REF_NAME}\s+)?(${REF_NAME})`),
+];
+
 // webpieces-disable no-function-outside-class -- existing stateless module helper moved intact with its callers; ownership extraction preserves its functional API
-function extractBranchName(command: string): string | null {
-    for (const pattern of BRANCH_PATTERNS) {
+function extractBranchName(command: string, startWorkOn: boolean): string | null {
+    const patterns = startWorkOn ? [...BRANCH_PATTERNS, ...START_WORK_EXTRA_PATTERNS] : BRANCH_PATTERNS;
+    for (const pattern of patterns) {
         const m = pattern.exec(command);
         if (m) return m[1];
     }
@@ -139,9 +151,21 @@ function checkMainIsUpToDate(ctx: BashContext, requestedName: string): readonly 
 }
 
 export class BranchCreationGuardRule extends BashRuleBase<BranchCreationGuardConfig> {
-    constructor(config: BranchCreationGuardConfig) {
+    /**
+     * `startWork` arrives through the `'startWork'` commandHint (workflow-policy-registry.ts) — the
+     * `commands.start-work` block, NOT a field of this rule's own policy entry, so the byte-locked rule
+     * schema is untouched (#1529). With `maxDesignRounds: 0` every path below is exactly what it was.
+     */
+    constructor(config: BranchCreationGuardConfig, startWork: StartWorkConfig) {
         super(config, 'branch-creation-guard', 'branch-creation-guard');
+        this.cure = new BranchStartCure(startWork);
     }
+
+    // How a new branch is started — raw `checkout -b` when commands.start-work is OFF, wp-start-work when ON.
+    private readonly cure: BranchStartCure;
+
+    // Set by check() when the start-work LOCK is what blocked, so fixHint names wp-start-work alone.
+    private startWorkLocked = false;
 
     readonly description = 'Block new-branch and new-worktree creation when main is stale, when branching off a non-main ' + 'branch, or when the branch/worktree count is at its cap (forces cleanup of dead ones).';
     override readonly defaultOptions = {
@@ -196,7 +220,9 @@ export class BranchCreationGuardRule extends BashRuleBase<BranchCreationGuardCon
     }
 
     private freshMainCommand(name: string): string {
-        return this.worktreeAdd ? `git fetch origin main && git worktree add ../${name.replace(/\//g, '-')} -b ${name} origin/main` : `git fetch origin main && git checkout -b ${name} origin/main`;
+        return this.worktreeAdd
+            ? this.cure.worktree(`git fetch origin main && git worktree add ../${name.replace(/\//g, '-')} -b ${name} origin/main`, '<absolute-dir>', name)
+            : this.cure.branch(`git fetch origin main && git checkout -b ${name} origin/main`, name);
     }
 
     // Mode-aware fix hints. Branches off main follow branchFormat — never the sub-branch
@@ -206,8 +232,11 @@ export class BranchCreationGuardRule extends BashRuleBase<BranchCreationGuardCon
         const remedies = new CapRemedies();
         if (this.worktreeCapCache) return remedies.worktreeCap();
         if (this.capCache) return remedies.branchCap();
+        if (this.startWorkLocked) return this.startWorkFixHint();
 
-        const create = this.worktreeAdd ? 'Create it off fresh main: git fetch origin main && git worktree add ../<dir> -b <name> origin/main' : 'Create it off fresh main from anywhere (incl. a worktree): git fetch origin main && git checkout -b <name> origin/main';
+        const create = this.worktreeAdd
+            ? `Create it off fresh main: ${this.cure.worktree('git fetch origin main && git worktree add ../<dir> -b <name> origin/main', '<absolute-dir>', '<name>')}`
+            : `Create it off fresh main from anywhere (incl. a worktree): ${this.cure.branch('git fetch origin main && git checkout -b <name> origin/main', '<name>')}`;
 
         const options = [new Option(create, true), new Option(`Name a branch off main per branch-creation-guard.branchFormat: ${this.branchFormat}`)];
         if (this.config.mode === 'ON_NO_SUBBRANCHES') {
@@ -238,10 +267,11 @@ export class BranchCreationGuardRule extends BashRuleBase<BranchCreationGuardCon
      */
     check(ctx: BashContext): readonly Violation[] {
         this.capCache = this.worktreeCapCache = null;
+        this.startWorkLocked = false;
         // Match against the command with heredoc bodies and prose-in-quotes removed (BashContext
         // computes it for every guard now — this rule's private copy was the original).
         const command = ctx.commandCode;
-        const requestedName = extractBranchName(command);
+        const requestedName = extractBranchName(command, this.cure.enabled);
         this.worktreeAdd = WORKTREE_ADD.test(command);
 
         // A worktree add with no -b creates no branch, but it DOES spend the worktree budget, so it must
@@ -262,14 +292,23 @@ export class BranchCreationGuardRule extends BashRuleBase<BranchCreationGuardCon
         // fresh-main rules below do not apply — but one thing still does: the branch may be DEAD.
         if (!requestedName) return this.checkWorktreeOntoDeadBranch(ctx, command);
 
+        // The exact `/hotfix/` convention explicitly authorizes a nested emergency branch. ABOVE the
+        // start-work lock: a hotfix is cut by hand from the production sha (#1371), never by wp-start-work.
+        if (this.branchIdentity.isHotfix(requestedName)) return [];
+
+        // commands.start-work ON (#1529): wp-start-work is the ONLY way an agent creates a branch — it
+        // records the ticket and opens the DESIGN phase, which a raw `checkout -b` would skip. BEFORE the
+        // origin/main allow, or the common `checkout -b x origin/main` would slip past it.
+        if (this.cure.enabled) {
+            this.startWorkLocked = true;
+            return [new V(1, truncate(ctx.command), this.startWorkMessage(requestedName))];
+        }
+
         // Explicitly basing off origin/main is always allowed — it creates the branch from fresh main
         // regardless of the current branch, and is the ONLY way that also works inside a linked worktree
         // (where `git checkout main` fatals). Reserved-name check above still applies.
         if (ORIGIN_MAIN_BASE.test(command)) return [];
         if (this.worktreeAdd && WORKTREE_ORIGIN_MAIN_BASE.test(command)) return [];
-
-        // The exact `/hotfix/` convention explicitly authorizes a nested emergency branch.
-        if (this.branchIdentity.isHotfix(requestedName)) return [];
 
         const currentBranch = gitCheckout.requireBranch(ctx.workspaceRoot);
 
@@ -292,6 +331,30 @@ export class BranchCreationGuardRule extends BashRuleBase<BranchCreationGuardCon
                     `branch-creation-guard.subBranchNaming ('${this.subBranchNaming}').`,
             ),
         ];
+    }
+
+    private startWorkMessage(requestedName: string): string {
+        const cure = this.worktreeAdd
+            ? this.cure.worktree('', '<absolute-dir>', requestedName)
+            : this.cure.branch('', requestedName);
+        return `This repo starts every piece of work with wp-start-work (commands.start-work.maxDesignRounds ≥ 1): ` +
+            `it creates the branch off origin/main — uncommitted work comes along, exactly as with checkout -b — ` +
+            `records it against its ticket, and opens the design phase. Run: ${cure}. ` +
+            `A harness worktree-agent-* branch is RENAMED in place by the same command. ${this.branchFormat}.`;
+    }
+
+    private startWorkFixHint(): FixHint {
+        return new FixHint(
+            'Branches are created only by pnpm wp-start-work in this repo (commands.start-work.maxDesignRounds ≥ 1).',
+            'Start the work with:',
+            [
+                new Option(this.worktreeAdd
+                    ? this.cure.worktree('', '<absolute-dir>', '<name>')
+                    : this.cure.branch('', '<name>'), true),
+                new Option('A branch that already has commits: add --adopt to record it straight into IMPLEMENT.'),
+                new Option('No ticket yet: create one in your ticketing system first — wp-start-work requires <tracker> <number>.'),
+            ],
+        );
     }
 
     /**
@@ -330,7 +393,7 @@ export class BranchCreationGuardRule extends BashRuleBase<BranchCreationGuardCon
                 `Branch '${branch}' is dead — ${dead.reason}. A worktree on it would be a directory full of ` +
                     `PRE-MERGE code: everything you read there is stale relative to origin/main (read-stale-guard ` +
                     `blocks those reads) and every edit is blocked by feature-branch-guard. Base the new worktree ` +
-                    `on fresh main instead: git fetch origin main && git worktree add ../${dir} -b <new-branch> origin/main`,
+                    `on fresh main instead: ${this.cure.worktree(`git fetch origin main && git worktree add ../${dir} -b <new-branch> origin/main`, '<absolute-dir>')}`,
             ),
         ];
     }

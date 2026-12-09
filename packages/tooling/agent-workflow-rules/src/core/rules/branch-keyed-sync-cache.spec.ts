@@ -81,6 +81,8 @@ vi.mock('../decision-log', () => ({
 
 import { MergedBranchBashGuardRule } from './merged-branch-bash-guard';
 import { FeatureBranchGuardRule } from './feature-branch-guard';
+import { buildStartWorkConfig } from '@webpieces/rules-config';
+const START_WORK_OFF = buildStartWorkConfig({ maxDesignRounds: 0 }, 'webpieces-reviewer');
 
 function status(branch: string, merged: boolean): MainSyncStatus {
     const built = new MainSyncStatus(
@@ -105,7 +107,7 @@ function twoWorktreeCache(): MainSyncStatusFile {
 
 function bashGuardBlocks(branch: string): boolean {
     state.branch = branch;
-    return new MergedBranchBashGuardRule(armedBashConfig()).check(new BashContext('pnpm test', '/tmp/x')).length > 0;
+    return new MergedBranchBashGuardRule(armedBashConfig(), START_WORK_OFF).check(new BashContext('pnpm test', '/tmp/x')).length > 0;
 }
 
 function editGuardBlocks(branch: string): boolean {
@@ -117,7 +119,7 @@ function editGuardBlocks(branch: string): boolean {
     // only for as long as nothing read those fields. The guard now resolves its tree from `filePath`
     // against `workspaceRoot` (issue #851), so the shorthand stopped being harmless.
     const ctx = new FileContext('Edit', '/tmp/x/src/a.ts', 'src/a.ts', '/tmp/x', null, 0, 0, 0, 0);
-    return new FeatureBranchGuardRule(cfg).check(ctx).length > 0;
+    return new FeatureBranchGuardRule(cfg, START_WORK_OFF).check(ctx).length > 0;
 }
 
 function armedBashConfig(): BranchStateGuardConfig {
