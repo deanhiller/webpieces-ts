@@ -8,8 +8,9 @@ This is not about your application's logs. For those see [`ai.logging.md`](../ai
 ## The one directory
 
 ```
-<primary-clone>/.webpieces/logs/                              ← the primary clone's own tree
-<primary-clone>/.webpieces/worktrees/<git-worktree-name>/logs/ ← each linked worktree
+<primary-clone>/.webpieces/logs/                                ← the primary clone's own tree
+<linked-worktree>/.webpieces/logs/                              ← each LIVE linked worktree
+<primary-clone>/.webpieces/worktrees/<git-worktree-name>/logs*/ ← a linked worktree's, once archived
 ```
 
 Inside it, **the stream is a DIRECTORY and the writer is a FILE**:
@@ -18,16 +19,21 @@ Inside it, **the stream is a DIRECTORY and the writer is a FILE**:
 logs/<stream>/<sessionId>-<agentId | "coordinator">-<hook>.log
 ```
 
-`.webpieces/` is gitignored. It is anchored at the **primary clone** even for a linked worktree, so a
-worktree's history survives `git worktree remove` and the whole repo's history is one glob:
+`.webpieces/` is gitignored. While a linked worktree lives, ALL of its state — logs included — is in
+its own `.webpieces/`, the one directory a worktree-isolated agent can always read. When its PR is
+posted (`wp-finish-upsert-pr`, `wp-human-post-pr`) its `logs/` is MOVED into the primary clone's
+`worktrees/<git-worktree-name>/` archive, and the reaper moves whatever is left just before
+`git worktree remove`, so a worktree's history survives the removal (issue #1530). A second batch of
+logs for the same worktree lands beside the first as `logs-<iso>/`. The whole repo's history is:
 
 ```bash
-ls  <primary>/.webpieces/logs/
-ls  <primary>/.webpieces/worktrees/*/logs/
+ls  <primary>/.webpieces/logs/                   # the primary clone
+git worktree list                                # each live tree: <tree>/.webpieces/logs/
+ls  -d <primary>/.webpieces/worktrees/*/logs*/   # every archived worktree
 ```
 
-Every writer resolves this directory through `dotWebpieces.logs()` / `logsFile()`
-(`packages/tooling/rules-config/src/state-dir.ts`) — never by spelling a path — so the layout cannot
+Every writer resolves this directory through `dotWebpieces.treeFile(root, LOGS_STATE_DIR, …)`
+(`packages/tooling/tooling-common/src/state-dir.ts`) — never by spelling a path — so the layout cannot
 drift apart per-writer again. **There is no second state directory.** An earlier layout split the
 tooling's state across `hooks/` (the binary's logs, mixed in with rejection detail files) and `logs/`
 (the sh shim's log), so "where are the logs?" had two answers and neither was complete. `hooks/` is

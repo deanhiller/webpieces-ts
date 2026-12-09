@@ -10,7 +10,9 @@ import {
     ReviewJsonService,
     GateTokenService,
 } from '@webpieces/rules-config';
+import { WorktreeStateArchiver } from '@webpieces/repo-workflow-core';
 import { FinishUpsertPrCommand } from './finish-upsert-pr-command';
+import { PostedPrArchive } from '../workflow/posted-pr-archive';
 import { ReviewUpsertPrCommand } from './review-upsert-pr-command';
 import { ChecklistScan } from '../workflow/checklist-scanner';
 import { ReviewStageReceipt, ReviewStageReceiptService } from '../workflow/review-stage-receipt';
@@ -92,7 +94,7 @@ class Fixture {
     };
     branch = { getFeatureName: async () => 'feature' };
     rootFinder = { resolveRepoRoot: () => this.root };
-    mergeState = { mergeDirFor: () => '', findActiveMergeRunDir: () => null };
+    mergeState = { mergeDirFor: () => '', stagedDirFor: () => '', findActiveMergeRunDir: () => null };
     buildGate = { runBuildGate: this.build, resolveBuildCommand: () => 'spec-build' };
     scanner = { scan: () => this.scan };
     // Stubbed by default; the ticket-reminder specs swap in the real banner to assert on what is printed.
@@ -180,6 +182,7 @@ class Fixture {
             this.rounds,
             this.git,
             this.gh,
+            new PostedPrArchive(new WorktreeStateArchiver(), seam(this.mergeState)),
         );
     }
 

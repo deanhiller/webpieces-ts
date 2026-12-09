@@ -115,26 +115,27 @@ export class MergeState {
     }
 
     /**
-     * `<local .webpieces>/merge-info/staged/<feature>/` — the in-flight home.
+     * `<tree .webpieces>/merge-info/staged/<feature>/` — the in-flight home.
      *
-     * LOCAL scope throughout this class: a 3-point merge belongs to the worktree performing it, and
+     * TREE scope throughout this class: a 3-point merge belongs to the worktree performing it, and
      * two worktrees are on two different branches, so these paths are disjoint by construction and need
-     * no locking. In a linked worktree they now resolve under
-     * `<primary>/.webpieces/worktrees/<name>/merge-info/…`, which also means an in-flight merge is not
-     * destroyed by removing the worktree directory.
+     * no locking. In a linked worktree they resolve under `<worktree>/.webpieces/merge-info/…`; once a PR
+     * is posted (and no merge is in flight) `merge-info/` is MOVED into
+     * `<primary>/.webpieces/worktrees/<name>/`, and the reaper moves whatever is left before removing the
+     * tree (issue #1530).
      */
     stagedDirFor(repoRoot: string, featureName: string): string {
-        return this.dotDir.localFile(repoRoot, MERGE_INFO_DIR, STAGED_DIR, featureName);
+        return this.dotDir.treeFile(repoRoot, MERGE_INFO_DIR, STAGED_DIR, featureName);
     }
 
-    /** `<local .webpieces>/merge-info/merged/<feature>/` — the landed home. */
+    /** `<tree .webpieces>/merge-info/merged/<feature>/` — the landed home. */
     mergedDirFor(repoRoot: string, featureName: string): string {
-        return this.dotDir.localFile(repoRoot, MERGE_INFO_DIR, MERGED_DIR, featureName);
+        return this.dotDir.treeFile(repoRoot, MERGE_INFO_DIR, MERGED_DIR, featureName);
     }
 
-    /** `<local .webpieces>/merge-info/` itself — holds `staged/`, `merged/` and `index.json`. */
+    /** `<tree .webpieces>/merge-info/` itself — holds `staged/`, `merged/` and `index.json`. */
     mergeInfoRoot(repoRoot: string): string {
-        return this.dotDir.localFile(repoRoot, MERGE_INFO_DIR);
+        return this.dotDir.treeFile(repoRoot, MERGE_INFO_DIR);
     }
 
     /**
@@ -154,7 +155,7 @@ export class MergeState {
      * ever part of a commit.
      */
     private migrateLegacyHome(repoRoot: string, featureName: string, staged: string): void {
-        const legacy = this.dotDir.localFile(repoRoot, MERGE_INFO_DIR, featureName);
+        const legacy = this.dotDir.treeFile(repoRoot, MERGE_INFO_DIR, featureName);
         if (featureName === STAGED_DIR || featureName === MERGED_DIR) return;
         if (!fs.existsSync(legacy) || fs.existsSync(staged)) return;
         fs.mkdirSync(path.dirname(staged), { recursive: true });

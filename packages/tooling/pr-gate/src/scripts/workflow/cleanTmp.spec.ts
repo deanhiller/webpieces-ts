@@ -1,4 +1,4 @@
-import { specTempDirs } from '@webpieces/tooling-testkit';
+import { checkoutLayout, specTempDirs } from '@webpieces/tooling-testkit';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -127,5 +127,65 @@ describe('CleanTmp.cleanTmp — 30-day whole-tree GC', () => {
     it('is a no-op when the repo has no .webpieces, with no second root to fall back to', async (): Promise<void> => {
         fs.rmSync(tmpBase, { recursive: true, force: true });
         await expect(run()).resolves.toBeUndefined();
+    });
+});
+
+// Create a file at an absolute path and force its mtime `ageDays` into the past.
+const ageAt = (full: string, ageDays: number): string => {
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, 'x');
+    const when = new Date(Date.now() - ageDays * DAY_MS);
+    fs.utimesSync(full, when, when);
+    return full;
+};
+
+/**
+ * A linked worktree's state lives in `<worktree>/.webpieces` and is ARCHIVED into
+ * `<primary>/.webpieces/worktrees/<name>/` (issue #1530). The sweep must cover that archive from any
+ * tree the flow runs in, and must never reach into a DIFFERENT live worktree's own state dir.
+ */
+describe('CleanTmp.cleanTmp — the worktree archive', () => {
+    it('from a linked worktree: reaps aged archived and own state, leaves a sibling live worktree alone', async (): Promise<void> => {
+        const base = specTempDirs.makeReal('wp-cleantmp-wt-');
+        const primary = path.join(base, 'primary');
+        const mine = path.join(base, 'wt-mine');
+        const sibling = path.join(base, 'wt-sibling');
+        checkoutLayout.primaryWithWorktree(primary, mine, 'dean/mine');
+        checkoutLayout.linkedWorktree(primary, sibling, 'dean/sibling');
+
+        const archived = ageAt(path.join(primary, WEBPIECES_TMP_DIR, 'worktrees', 'wt-dead', 'logs', 'build.log'), 45);
+        const freshArchived = ageAt(path.join(primary, WEBPIECES_TMP_DIR, 'worktrees', 'wt-dead', 'pr-review', 'x', 'summary.json'), 3);
+        const ownStale = ageAt(path.join(mine, WEBPIECES_TMP_DIR, 'logs', 'old.log'), 45);
+        const siblingStale = ageAt(path.join(sibling, WEBPIECES_TMP_DIR, 'logs', 'old.log'), 45);
+        const primaryOwn = ageAt(path.join(primary, WEBPIECES_TMP_DIR, 'logs', 'primary.log'), 45);
+
+        await new CleanTmp(new FixedRepoRootFinder(mine), new AgedTreeSweeper(), new TmpScratchSweeper()).cleanTmp();
+
+        expect(fs.existsSync(archived)).toBe(false);
+        expect(fs.existsSync(freshArchived)).toBe(true);
+        expect(fs.existsSync(ownStale)).toBe(false);
+        // Another live tree's state is its own until it is archived; the primary's own logs are swept
+        // by a flow run there, not by one run here.
+        expect(fs.existsSync(siblingStale)).toBe(true);
+        expect(fs.existsSync(primaryOwn)).toBe(true);
+        fs.rmSync(base, { recursive: true, force: true });
+    });
+
+    it('from the primary clone: sweeps the archive ONCE, as part of tree()', async (): Promise<void> => {
+        const base = specTempDirs.makeReal('wp-cleantmp-primary-');
+        const primary = path.join(base, 'primary');
+        checkoutLayout.primary(primary, 'main');
+        const archived = ageAt(path.join(primary, WEBPIECES_TMP_DIR, 'worktrees', 'wt-dead', 'logs', 'build.log'), 45);
+        const printed: string[] = [];
+        const original = process.stdout.write;
+        process.stdout.write = ((chunk: string): boolean => { printed.push(String(chunk)); return true; }) as typeof process.stdout.write;
+        try {
+            await new CleanTmp(new FixedRepoRootFinder(primary), new AgedTreeSweeper(), new TmpScratchSweeper()).cleanTmp();
+        } finally {
+            process.stdout.write = original;
+        }
+        expect(fs.existsSync(archived)).toBe(false);
+        expect(printed.filter((line: string): boolean => line.startsWith('Location: ')).length).toBe(1);
+        fs.rmSync(base, { recursive: true, force: true });
     });
 });

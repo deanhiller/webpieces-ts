@@ -16,7 +16,7 @@ import { injectable, bindingScopeValues } from 'inversify';
 // can `grep` it without first working out which subsystem wrote it.
 //
 // ─── WHERE the files land, and why that shape ──────────────────────────────────────────────────────────
-// Through `dotWebpieces.aiFacing()` — never `path.join(repoRoot, '.webpieces')` — into ONE directory,
+// Through `dotWebpieces.tree()` — never `path.join(repoRoot, '.webpieces')` — into ONE directory,
 // `<tree>/.webpieces/logs/`, where `<tree>` is the checkout the command ran in: the primary clone, or a
 // LINKED WORKTREE's own root (issue #1393). So:
 //   • N agents in N worktrees never write one another's log, by construction rather than by naming;
@@ -24,8 +24,9 @@ import { injectable, bindingScopeValues } from 'inversify';
 //     scoped to its worktree (auto mode's classifier, a sandbox, Codex's workspace-write) can always
 //     read it. These logs used to live under `<primary>/.webpieces/worktrees/<name>/`, outside the
 //     worktree, and three unattended runs died at a refused read of exactly that path;
-//   • it self-limits: the logs die with the worktree, and `cleanTmp` already prunes the AI-facing root.
-//     Nothing here needs a retention policy of its own.
+//   • it self-limits: `cleanTmp` prunes the tree root, and the logs are MOVED into
+//     `<primary>/.webpieces/worktrees/<name>/` when the worktree's PR is posted and before it is reaped
+//     (issue #1530), where the same sweep covers them. Nothing here needs a retention policy of its own.
 
 /** The suffix of the ONE previous generation kept beside a log. */
 const BACKUP_SUFFIX = '.bak';
@@ -44,7 +45,7 @@ export class GateLogFile {
      * lives in, inside the checkout the command ran in. Creates the directory.
      */
     logsPath(repoRoot: string, name: string): string {
-        return this.ensureDir(dotWebpieces.aiFacingFile(repoRoot, LOGS_STATE_DIR, name));
+        return this.ensureDir(dotWebpieces.treeFile(repoRoot, LOGS_STATE_DIR, name));
     }
 
     /** Where the PREVIOUS run of `logPath` is kept — always `<logPath>.bak`. */

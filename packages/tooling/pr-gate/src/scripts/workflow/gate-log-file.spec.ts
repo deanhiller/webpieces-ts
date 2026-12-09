@@ -14,7 +14,7 @@ let files: GateLogFile;
 
 /**
  * A primary clone with ONE linked worktree, because that is the case the placement rule exists for: the
- * point of routing through `dotWebpieces.aiFacing()` rather than `path.join(repoRoot, '.webpieces')` is
+ * point of routing through `dotWebpieces.tree()` rather than `path.join(repoRoot, '.webpieces')` is
  * that N agents in N worktrees never write one another's log, and that the path a command prints is one
  * the agent confined to that worktree can read (issue #1393).
  */

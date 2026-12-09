@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { dotWebpieces } from '@webpieces/tooling-common';
+import { dotWebpieces, LOGS_STATE_DIR } from '@webpieces/tooling-common';
 import { ASYNC_REFRESH_STREAM } from './log-streams';
 
 import { toError } from '@webpieces/tooling-common/to-error';
@@ -56,9 +56,9 @@ export function logSyncEvent(root: string, event: SyncLogEvent): void {
     // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
     try {
         const timestamp = new Date().toISOString();
-        // LOCAL scope: this is the refresher's own lifecycle trace for THIS worktree. One writer per
+        // TREE scope: this is the refresher's own lifecycle trace for THIS worktree. One writer per
         // log, so its appends cannot interleave with another agent's.
-        const logsDir = dotWebpieces.logsFile(root, ASYNC_REFRESH_STREAM);
+        const logsDir = dotWebpieces.treeFile(root, LOGS_STATE_DIR, ASYNC_REFRESH_STREAM);
         fs.mkdirSync(logsDir, { recursive: true });
 
         const logPath = path.join(logsDir, logStream.writerFile('.log'));
@@ -87,7 +87,7 @@ export function logSyncEvent(root: string, event: SyncLogEvent): void {
 // no longer has a name of its own.
 // webpieces-disable no-function-outside-class -- sibling of logSyncEvent in this module-scope writer; it must stay callable from a tree too broken to build a DI container
 export function refresherChildStdioPath(root: string): string {
-    return dotWebpieces.logsFile(root, ASYNC_REFRESH_STREAM, logStream.writerFile('.log'));
+    return dotWebpieces.treeFile(root, LOGS_STATE_DIR, ASYNC_REFRESH_STREAM, logStream.writerFile('.log'));
 }
 
 // Collapse newlines/tabs and cap length so one event is always one log line.

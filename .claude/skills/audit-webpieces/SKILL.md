@@ -179,12 +179,13 @@ subagent run is just a session that carries an `agent` block. Consequences to ho
 
 - **`sessions_scanned` now counts subagent runs too.** Anything that means "how many times did a
   human sit down" must filter `agent is None`.
-- **`meta.worktreePath` is the join to that agent's own guard rows** at
-  `<repo>/.webpieces/worktrees/<agent>/logs/<L0|L1|L2>/` — the directories `guard_log_dirs()`
-  already reads. That is how "this agent was blocked 9 times" becomes "…and here is the 3.2M
-  tokens it then spent". Note the agent's git worktree is `<repo>/.claude/worktrees/<agent>/`
-  while its guard logs are under `<repo>/.webpieces/worktrees/<agent>/` — two different trees,
-  same agent id, and only the second one has logs.
+- **`meta.worktreePath` is the join to that agent's own guard rows** — at
+  `<worktree>/.webpieces/logs/<L0|L1|L2>/` while the worktree lives, and at
+  `<repo>/.webpieces/worktrees/<agent>/logs*/<L0|L1|L2>/` once it is archived (its PR posted, or the
+  tree reaped — issue #1530). `guard_log_dirs()` reads all three: the primary, every live worktree
+  from `git worktree list`, and every archive. That is how "this agent was blocked 9 times" becomes
+  "…and here is the 3.2M tokens it then spent". A worktree the harness auto-deleted because it
+  changed nothing has no logs anywhere — by design, only work that reached a PR is kept.
 - A subagent whose `.meta.json` is missing is still reported, with `agent_type: null`. The tokens
   were spent either way; dropping the run would understate the total.
 

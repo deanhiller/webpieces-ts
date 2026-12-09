@@ -43,6 +43,10 @@ The logs land inside the checkout the command ran in, in its own gitignored stat
 | the primary clone | `logs/build.log` in the primary clone's state directory |
 | a linked worktree (the normal case for a subagent) | `logs/build.log` in that WORKTREE's own state directory — inside the worktree, so an agent confined to it can read it |
 
+When a linked worktree's PR is posted (`wp-finish-upsert-pr`, `wp-human-post-pr`), and again just before
+the worktree is removed, its logs are MOVED into the primary clone's archive for that worktree — the
+command prints where. A path printed before then no longer exists in the tree.
+
 A path remembered from another tree, or from an older release, points at somebody else's build or at
 nothing. Those two rows are an illustration of why you read the printed path — they are not a lookup
 table to memorise, and the layout is webpieces' to change.

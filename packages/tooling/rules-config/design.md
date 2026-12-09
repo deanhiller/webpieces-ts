@@ -31,7 +31,6 @@ graph TD
     ReviewJsonService["ReviewJsonService"]
     RulesConfigDesign["RulesConfigDesign"]:::apiImpl
     StaleBinSweeper["StaleBinSweeper"]:::many
-    StateDirMigrator["StateDirMigrator"]
     TemplateWriter["TemplateWriter"]
     TimerApi["TimerApi"]
     WorktreeService["WorktreeService"]
@@ -43,7 +42,6 @@ graph TD
     ConfigLoader --> PackPolicyFiles
     DiffScope --> GitProcessApi
     DotWebpieces --> GitCheckout
-    DotWebpieces --> StateDirMigrator
     InstructAiDocSet --> BranchMutationLog
     MainSyncFileStore --> AtomicFile
     MainSyncStatusService --> AtomicFile

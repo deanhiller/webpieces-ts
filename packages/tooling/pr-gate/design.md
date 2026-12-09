@@ -100,6 +100,7 @@ graph TD
     OrphanDirScanner["OrphanDirScanner"]
     OrphanDirSweeper["OrphanDirSweeper"]
     PackPolicyFiles["PackPolicyFiles"]
+    PostedPrArchive["PostedPrArchive"]
     PrCommentUpserter["PrCommentUpserter"]
     PrContextWriter["PrContextWriter"]
     PrGateApp["PrGateApp"]:::controller
@@ -134,7 +135,6 @@ graph TD
     StartPushDevCommand["StartPushDevCommand"]
     StartUpdateCommand["StartUpdateCommand"]
     StartUpsertPrCommand["StartUpsertPrCommand"]
-    StateDirMigrator["StateDirMigrator"]
     SubagentProvenanceService["SubagentProvenanceService"]
     SyncMainCommand["SyncMainCommand"]
     TicketReminder["TicketReminder"]
@@ -149,6 +149,7 @@ graph TD
     WorktreeLockVerdicts["WorktreeLockVerdicts"]
     WorktreeReaper["WorktreeReaper"]
     WorktreeService["WorktreeService"]
+    WorktreeStateArchiver["WorktreeStateArchiver"]
     WriteReviewCommand["WriteReviewCommand"]
     WriteReviewFixesCommand["WriteReviewFixesCommand"]
     ActiveHatchReport --> ConfigFile
@@ -261,7 +262,6 @@ graph TD
     DiffMaterializer --> ReviewJsonService
     DiffScope --> GitProcessApi
     DotWebpieces --> GitCheckout
-    DotWebpieces --> StateDirMigrator
     FinishBanner --> TicketReminder
     FinishPushDevCommand --> DevCopyOnMain
     FinishPushDevCommand --> DevDeployRefs
@@ -290,6 +290,7 @@ graph TD
     FinishUpsertPrCommand --> MergeBodyTempFile
     FinishUpsertPrCommand --> MergeState
     FinishUpsertPrCommand --> NativeProcessApi
+    FinishUpsertPrCommand --> PostedPrArchive
     FinishUpsertPrCommand --> PrCommentUpserter
     FinishUpsertPrCommand --> PrMerger
     FinishUpsertPrCommand --> ProvenanceEnforcer
@@ -333,6 +334,7 @@ graph TD
     HumanPostPrCommand --> MainSyncStatusService
     HumanPostPrCommand --> MergeState
     HumanPostPrCommand --> NativeProcessApi
+    HumanPostPrCommand --> PostedPrArchive
     HumanPostPrCommand --> RepoRootFinder
     HumanPostPrCommand --> ReviewJsonService
     HumanPostPrCommand --> SquashSettingsEnforcer
@@ -353,6 +355,7 @@ graph TD
     LandedCopyResolver --> DevDeployRefs
     LandedCopyResolver --> GitExec
     LandedTicketResolver --> ReviewJsonService
+    LandedTicketResolver --> WorktreeStateArchiver
     LandedTreeResolver --> GitProcessApi
     LandedTreeResolver --> WorktreeService
     LandedWorktreeReaper --> NativeProcessApi
@@ -395,6 +398,8 @@ graph TD
     OrphanDirScanner --> GitProcessApi
     OrphanDirSweeper --> OrphanDirArchiver
     OrphanDirSweeper --> OrphanDirScanner
+    PostedPrArchive --> MergeState
+    PostedPrArchive --> WorktreeStateArchiver
     PrCommentUpserter --> NativeProcessApi
     PrContextWriter --> DiffScope
     PrContextWriter --> ReviewJsonService
@@ -550,7 +555,10 @@ graph TD
     WorktreeReaper --> BranchMutationLog
     WorktreeReaper --> GitProcessApi
     WorktreeReaper --> WorktreeService
+    WorktreeReaper --> WorktreeStateArchiver
     WorktreeService --> CommandTimeouts
+    WorktreeStateArchiver --> BranchMutationLog
+    WorktreeStateArchiver --> DotWebpieces
     WriteReviewCommand --> AiBranchName
     WriteReviewCommand --> RepoRootFinder
     WriteReviewCommand --> ReviewJsonService

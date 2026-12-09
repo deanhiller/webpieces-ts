@@ -103,7 +103,7 @@ export class ReviewIdentityStampService {
     }
 
     stampPath(startDir: string, checklistId: string): string {
-        return this.dotDir.localFile(startDir, REVIEW_STAMP_DIR, `${checklistId.replace(/[^A-Za-z0-9._-]/g, '_')}.json`);
+        return this.dotDir.treeFile(startDir, REVIEW_STAMP_DIR, `${checklistId.replace(/[^A-Za-z0-9._-]/g, '_')}.json`);
     }
 
     /** Best-effort: a stamp that cannot be written makes the bin refuse, which is the safe direction. */

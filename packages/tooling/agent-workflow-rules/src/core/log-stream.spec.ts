@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import * as path from 'path';
 
 import { LogStream, StreamIdentity } from './log-stream';
-import { dotWebpieces } from '@webpieces/tooling-common';
+import { dotWebpieces, LOGS_STATE_DIR } from '@webpieces/tooling-common';
 import { L1_LOCATION_STREAM, CALLS_STREAM } from './log-streams';
 
 /**
@@ -22,7 +22,7 @@ const ROOT = path.join('/tmp', 'wp-log-stream-root');
 function pathOf(sessionId: string, agentId: string, hook: string): string {
     const s = new LogStream();
     s.identify(new StreamIdentity(sessionId, agentId, hook));
-    return path.join(dotWebpieces.logsFile(ROOT, CALLS_STREAM), s.writerFile('.log'));
+    return path.join(dotWebpieces.treeFile(ROOT, LOGS_STATE_DIR, CALLS_STREAM), s.writerFile('.log'));
 }
 
 describe('LogStream keeps every concurrent writer in its own file', () => {
@@ -92,15 +92,15 @@ describe('the stream directory carries the LAYER, so one glob selects one layer'
     it('puts two layers written by ONE writer in two different directories', () => {
         const s = new LogStream();
         s.identify(new StreamIdentity('s1', 'a1', 'guards'));
-        const l1 = path.join(dotWebpieces.logsFile(ROOT, L1_LOCATION_STREAM), s.writerFile('.log'));
-        const calls = path.join(dotWebpieces.logsFile(ROOT, CALLS_STREAM), s.writerFile('.log'));
+        const l1 = path.join(dotWebpieces.treeFile(ROOT, LOGS_STATE_DIR, L1_LOCATION_STREAM), s.writerFile('.log'));
+        const calls = path.join(dotWebpieces.treeFile(ROOT, LOGS_STATE_DIR, CALLS_STREAM), s.writerFile('.log'));
         expect(path.dirname(l1)).not.toBe(path.dirname(calls));
         expect(path.basename(l1)).toBe(path.basename(calls));
     });
 
     it('keeps every stream directory under the ONE logs directory', () => {
         for (const stream of [CALLS_STREAM, L1_LOCATION_STREAM]) {
-            expect(path.dirname(dotWebpieces.logsFile(ROOT, stream))).toBe(dotWebpieces.logs(ROOT));
+            expect(path.dirname(dotWebpieces.treeFile(ROOT, LOGS_STATE_DIR, stream))).toBe(dotWebpieces.treeFile(ROOT, LOGS_STATE_DIR));
         }
     });
 });
@@ -129,7 +129,7 @@ describe('LogStream treats payload ids as UNTRUSTED path input', () => {
     it('cannot be walked out of the stream directory', () => {
         const escaped = pathOf('../../../../etc', '../../root', 'guards');
         expect(escaped).not.toContain('..');
-        expect(path.dirname(escaped)).toBe(dotWebpieces.logsFile(ROOT, CALLS_STREAM));
+        expect(path.dirname(escaped)).toBe(dotWebpieces.treeFile(ROOT, LOGS_STATE_DIR, CALLS_STREAM));
     });
 
     it('neutralises a leading dot so nothing becomes a hidden file', () => {

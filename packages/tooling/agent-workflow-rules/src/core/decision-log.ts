@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { dotWebpieces, gitCheckout } from '@webpieces/tooling-common';
+import { dotWebpieces, gitCheckout, LOGS_STATE_DIR } from '@webpieces/tooling-common';
 import { readMainSyncStatus, MainSyncStatus } from '@webpieces/repo-workflow-core';
 import { RepoRootFinder, claudeEnv } from '@webpieces/rules-config';
 import { L1_LOCATION_STREAM, L2_DECISIONS_STREAM, CALLS_STREAM } from './log-streams';
@@ -197,9 +197,9 @@ function appendDecision(root: string, streamDir: string, decision: GuardDecision
     // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
     try {
         const timestamp = new Date().toISOString();
-        // LOCAL scope: a guard decision belongs to the tree it judged. WHO made the call is answered
+        // TREE scope: a guard decision belongs to the tree it judged. WHO made the call is answered
         // by the filename, which logStream names with session/agent/hook.
-        const logsDir = dotWebpieces.logsFile(root, streamDir);
+        const logsDir = dotWebpieces.treeFile(root, LOGS_STATE_DIR, streamDir);
         fs.mkdirSync(logsDir, { recursive: true });
 
         const logPath = path.join(logsDir, logStream.writerFile('.log'));
@@ -324,7 +324,7 @@ export class InvocationLog {
         if (invocation === null) return;
         // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
         try {
-            const logsDir = dotWebpieces.logsFile(invocation.root, CALLS_STREAM);
+            const logsDir = dotWebpieces.treeFile(invocation.root, LOGS_STATE_DIR, CALLS_STREAM);
             fs.mkdirSync(logsDir, { recursive: true });
             const logPath = path.join(logsDir, logStream.writerFile('.log'));
             rotateLogFile(logPath, path.join(logsDir, logStream.writerFile('.1.log')));

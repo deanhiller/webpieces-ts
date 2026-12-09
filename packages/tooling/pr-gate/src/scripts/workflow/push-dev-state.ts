@@ -68,7 +68,7 @@ const BLOCKED_DURING_RESOLVE: readonly string[] = [
  * Reads, writes and clears the resolve state file, and refuses the other `wp-*` commands while it
  * exists.
  *
- * LOCAL scope, deliberately: a resolve halts one worktree's checkout on a throwaway branch, and another
+ * TREE scope, deliberately: a resolve halts one worktree's checkout on a throwaway branch, and another
  * worktree has no reason to care. Sharing it would block a colleague's PR flow on state that says
  * nothing about their tree.
  */
@@ -77,7 +77,7 @@ export class PushDevStateStore {
     constructor(private readonly dotWebpieces: DotWebpieces) {}
 
     path(repoRoot: string): string {
-        return this.dotWebpieces.localFile(repoRoot, PUSH_DEV_STATE_FILE);
+        return this.dotWebpieces.treeFile(repoRoot, PUSH_DEV_STATE_FILE);
     }
 
     exists(repoRoot: string): boolean {
@@ -116,7 +116,7 @@ export class PushDevStateStore {
     }
 
     write(repoRoot: string, state: PushDevState): void {
-        fs.mkdirSync(this.dotWebpieces.local(repoRoot), { recursive: true });
+        fs.mkdirSync(this.dotWebpieces.tree(repoRoot), { recursive: true });
         fs.writeFileSync(this.path(repoRoot), JSON.stringify(state, null, 2) + '\n', 'utf8');
     }
 

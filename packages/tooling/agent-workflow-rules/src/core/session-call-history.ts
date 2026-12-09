@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 
-import { dotWebpieces } from '@webpieces/tooling-common';
+import { dotWebpieces, LOGS_STATE_DIR } from '@webpieces/tooling-common';
 
 import { CALLS_STREAM } from './log-streams';
 import { logStream } from './log-stream';
@@ -63,7 +63,7 @@ export class SessionCallHistory {
         // is the fail-open answer; a logging failure must never become a refusal
         // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
         try {
-            const file = dotWebpieces.logsFile(root, CALLS_STREAM, logStream.writerFile('.log'));
+            const file = dotWebpieces.treeFile(root, LOGS_STATE_DIR, CALLS_STREAM, logStream.writerFile('.log'));
             if (!fs.existsSync(file)) return [];
             return fs.readFileSync(file, 'utf8').split('\n');
         } catch (err: unknown) {

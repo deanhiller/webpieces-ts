@@ -294,8 +294,8 @@ def subagent_files_for(repo: Path, since):
 
     Yields `(parent_session_id, agent_id, meta, path)`. `meta` is the sidecar `.meta.json` — its
     `agentType` is what makes a reviewer distinguishable from a `/full-cycle` worker, and its
-    `worktreePath` is the join back to `.webpieces/worktrees/<agent>/logs/`, where that agent's
-    OWN guard rows live (see `guard_log_dirs`). A missing or unreadable sidecar is not a reason to
+    `worktreePath` is the join back to `<worktree>/.webpieces/logs/` (or, once archived,
+    `.webpieces/worktrees/<agent>/logs*/`), where that agent's OWN guard rows live (see `guard_log_dirs`). A missing or unreadable sidecar is not a reason to
     drop the transcript: the tokens were still spent, so it is reported with `agentType: null`.
     """
     for d in transcript_dirs_for(repo):
@@ -337,21 +337,42 @@ def row_ts(first):
     return parse_ts(m.group(1)) if m else parse_ts(first)
 
 
-def guard_log_dirs(repo: Path, subdir: str):
-    """Every directory this repo writes `subdir` rows into — the primary tree AND each worktree.
+_LIVE_TREES = {}
 
-    An agent working in a linked worktree that has its own `.webpieces` writes its guard rows to
-    `.webpieces/worktrees/<agent>/logs/<subdir>`, not to the primary tree's. Reading only the
-    primary makes every worktree session invisible, and worktrees are where agent work happens —
-    so the harness breakdown would have reported `unknown` forever while the `ai=` rows sat
-    unread one directory over. (`audit_isolation` already knows both locations exist; it reports
-    `worktrees_with_own_logs`.)
+
+def live_worktrees(repo: Path):
+    """The LINKED worktrees `git worktree list` reports for `repo` right now (cached per run)."""
+    key = str(repo)
+    if key not in _LIVE_TREES:
+        try:
+            out = subprocess.run(
+                ["git", "-C", str(repo), "worktree", "list", "--porcelain"],
+                capture_output=True, text=True, timeout=30,
+            ).stdout
+        except Exception:
+            out = ""
+        trees = [Path(l.split(" ", 1)[1]) for l in out.splitlines() if l.startswith("worktree ")]
+        _LIVE_TREES[key] = [t for t in trees if t != repo]
+    return _LIVE_TREES[key]
+
+
+def guard_log_dirs(repo: Path, subdir: str):
+    """Every directory this repo writes `subdir` rows into — the primary, each LIVE worktree, and
+    each ARCHIVED one.
+
+    Issue #1530: a linked worktree writes every log into its OWN `<worktree>/.webpieces/logs/` while it
+    lives. When its PR is posted (`wp-finish-upsert-pr`), and again just before it is reaped, that
+    state is MOVED into `<repo>/.webpieces/worktrees/<name>/` — `logs/`, or `logs-<iso>/` for a later
+    batch. Reading only the primary makes every worktree session invisible, and worktrees are where
+    agent work happens. Older releases wrote the tooling's half straight into
+    `<repo>/.webpieces/worktrees/<name>/logs/`, which the archive glob below also covers.
     """
     out = [repo / ".webpieces" / "logs" / subdir]
+    out.extend(t / ".webpieces" / "logs" / subdir for t in live_worktrees(repo))
     wt = repo / ".webpieces" / "worktrees"
     if wt.is_dir():
         try:
-            out.extend(sorted(d / "logs" / subdir for d in wt.iterdir() if d.is_dir()))
+            out.extend(sorted(d / subdir for d in wt.glob("*/logs*") if d.is_dir()))
         except OSError:
             pass
     return [d for d in out if d.is_dir()]
@@ -2893,11 +2914,15 @@ def audit_docdrift(repos):
         for t in trees:
             for cand in (t / ".webpieces").glob("build.log*"):
                 actual.append(str(cand))
-        # webpieces also writes PER-WORKTREE build logs under .webpieces/worktrees/<agent>/,
-        # which is NOT a git worktree path — so the git worktree list above never sees them.
-        # A doc naming only the top-level path is wrong for every build done in a worktree.
-        for cand in (repo / ".webpieces" / "worktrees").glob("*/build.log*"):
-            actual.append(str(cand))
+        # A worktree's logs are ARCHIVED under .webpieces/worktrees/<agent>/logs*/ once its PR is
+        # posted or it is reaped (#1530) — and older releases wrote build.log at
+        # .webpieces/worktrees/<agent>/ — neither is a git worktree path the list above sees.
+        for t in trees:
+            for cand in (t / ".webpieces" / "logs").glob("build.log*"):
+                actual.append(str(cand))
+        for pattern in ("*/build.log*", "*/logs*/build.log*"):
+            for cand in (repo / ".webpieces" / "worktrees").glob(pattern):
+                actual.append(str(cand))
 
         claimed = Counter()
         for doc in docs:

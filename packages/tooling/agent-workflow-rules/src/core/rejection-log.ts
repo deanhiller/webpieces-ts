@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { dotWebpieces } from '@webpieces/tooling-common';
+import { dotWebpieces, LOGS_STATE_DIR } from '@webpieces/tooling-common';
 import { RepoRootFinder } from '@webpieces/rules-config';
 import { REJECTIONS_STREAM } from './log-streams';
 
@@ -56,9 +56,9 @@ export function logRejection(
         const timestamp = now.toISOString();
         const epochMs = String(now.getTime());
 
-        // LOCAL scope — a rejection is this worktree's event. WHICH writer's event is answered by the
+        // TREE scope — a rejection is this worktree's event. WHICH writer's event is answered by the
         // stream prefix, on the index AND on its detail directory, so neither can collide.
-        const logsDir = dotWebpieces.logsFile(root, REJECTIONS_STREAM);
+        const logsDir = dotWebpieces.treeFile(root, LOGS_STATE_DIR, REJECTIONS_STREAM);
         // The detail directory is the writer key with NO extension, sitting beside the `.log` that
         // indexes it — so index and details share one owner, one level down inside the stream dir.
         const detailDirName = logStream.writerFile('');

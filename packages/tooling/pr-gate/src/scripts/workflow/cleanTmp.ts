@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { AgedTreeSweeper, RETENTION_DAYS, RepoRootFinder, SweepCount, TMP_SCRATCH_RETENTION_DAYS, TmpScratchSweeper } from '@webpieces/rules-config';
-import { DotWebpieces, dotWebpieces } from '@webpieces/tooling-common';
+import { DotWebpieces, dotWebpieces, WORKTREE_STATE_DIR } from '@webpieces/tooling-common';
 import { injectable, bindingScopeValues } from 'inversify';
 
 const SEP = '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n';
@@ -16,10 +16,16 @@ const SEP = '━━━━━━━━━━━━━━━━━━━━━━�
  * the active logs, the *-status.json state files), and every writer `mkdirSync(..., { recursive: true })`s
  * its target first — so pruning a stale home dir is harmless; the next write recreates it.
  *
- * The roots are the two PER-WORKTREE scopes — `DotWebpieces.local()` and `DotWebpieces.aiFacing()` —
- * which are one and the same directory in the primary clone and two in a linked worktree (see
- * `aiFacing()` for why `pr-review/` and the printed logs have to sit in the worktree). The repo-wide `shared()` dir is never
- * swept: its entries belong to every worktree at once.
+ * The roots are THIS tree's state dir — `DotWebpieces.tree()` — and the repo's worktree ARCHIVE,
+ * `<primary>/.webpieces/worktrees/` (WORKTREE_STATE_DIR), where `WorktreeStateArchiver` carries a linked
+ * worktree's state when its PR goes up and when it is reaped (issue #1530). The archive is swept from
+ * EVERY tree, not only from the primary clone, because the flows that run this are mostly run from
+ * agent worktrees; sweeping it only from the primary would let it grow for as long as nobody ran a flow
+ * there. In the primary clone the archive is already beneath `tree()` and is swept once.
+ *
+ * It never reaches into ANOTHER live worktree's own `<worktree>/.webpieces` — that tree's state is its
+ * own until it is archived. The rest of the repo-wide `shared()` dir is never swept either: its entries
+ * belong to every worktree at once.
  * This used to sweep a second, machine-global root (`~/.webpieces/prs/...`, which survived `rm -rf <clone>`
  * and so had no other owner). That store is gone — the gated merge body is the PR's own description now.
  * See `decisions/0005-the-pr-description-is-the-merge-body.md`.
@@ -46,11 +52,9 @@ export class CleanTmp {
 
     async cleanTmp(): Promise<void> {
         const repoRoot = this.repoRootFinder.resolveRepoRoot(process.cwd());
-        // The two per-worktree scopes, and only those. It must never sweep the repo-wide dir, whose
+        // This tree's own state, plus the worktree archive — never the rest of the repo-wide dir, whose
         // entries (merged-branches.json, the main-sync status and its lock) belong to every worktree at
-        // once. In the primary clone these collapse to the same path and it is swept once.
-        //   local()    — merge-info/, instruct-ai/, the tooling's own logs/ in <primary>/.webpieces/worktrees/<name>
-        //   aiFacing() — pr-review/ and the printed build/stage logs/ in <worktree>/.webpieces, where the agent can reach them
+        // once, and never another live worktree's `.webpieces`.
         const bases = this.sweepBases(repoRoot);
         if (bases.length === 0) return;
 
@@ -81,19 +85,16 @@ export class CleanTmp {
     }
 
     /**
-     * The per-worktree roots that exist, de-duplicated. `local()` and `aiFacing()` are the SAME path
-     * in the primary clone — sweeping it twice would double-count and print every removal twice — and
-     * two different paths in a linked worktree, where BOTH need reaping or `pr-review/` accumulates in
-     * the worktree forever.
+     * The roots that exist, with any root that sits INSIDE another dropped. In the primary clone the
+     * archive is `<tree()>/worktrees`, so sweeping it on its own as well would double-count and print
+     * every removal twice; in a linked worktree the two are disjoint and both are swept.
      */
     private sweepBases(repoRoot: string): string[] {
-        const candidates = [this.dotDir.local(repoRoot), this.dotDir.aiFacing(repoRoot)];
-        const seen = new Set<string>();
-        return candidates.filter((base: string): boolean => {
-            if (seen.has(base) || !fs.existsSync(base)) return false;
-            seen.add(base);
-            return true;
-        });
+        const candidates = [this.dotDir.tree(repoRoot), this.dotDir.sharedFile(repoRoot, WORKTREE_STATE_DIR)]
+            .filter((base: string): boolean => fs.existsSync(base));
+        return candidates.filter((base: string, index: number): boolean =>
+            !candidates.some((other: string, otherIndex: number): boolean =>
+                otherIndex !== index && (other === base ? otherIndex < index : base.startsWith(other + path.sep))));
     }
 
     // One line per removal, relative to the root it came from, so the two roots read as one report.
