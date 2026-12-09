@@ -113,7 +113,7 @@ const renderEveryDesignBlock = (): Map<string, string> => {
 };
 
 /** Every user-facing block these two stages can print, keyed by the situation that produces it. */
-const emitted = (): Map<string, string> => {
+const prFlowBlocks = (): Map<string, string> => {
     const rendered = new Map<string, string>();
     for (const [name, outcome] of OUTCOMES) {
         rendered.set(`finish-banner: ${name}`, banner.render(input(outcome)));
@@ -152,9 +152,6 @@ const emitted = (): Map<string, string> => {
     orange.roundAction = 'finish';
     orange.orangeChecklistIds = ['db-migration-reviewer'];
     rendered.set('review-report: final round came back orange', report.render(orange));
-    // Issue #1529: every block the design phase prints — wp-review-design, wp-finish-design, and the
-    // reviewer instructions file a design checklist is briefed with.
-    for (const [where, text] of renderEveryDesignBlock()) rendered.set(where, text);
     // Issue #1057: the refusal each of the three PR stages prints on a /hotfix/ branch.
     const redirect = new HotfixRedirect(new BranchIdentity());
     for (const stage of ['wp-start-upsert-pr', 'wp-review-upsert-pr', 'wp-finish-upsert-pr']) {
@@ -186,6 +183,9 @@ const emitted = (): Map<string, string> => {
     rendered.set('build-daemon: desktop alert', view.alertText(snapshot, 'Memory reached 62.5 GB, past the 62 GB kill mark, so we are stopping builds'));
     return rendered;
 };
+
+/** Everything either flow prints: the PR flow and build daemon, plus the design phase (#1529). */
+const emitted = (): Map<string, string> => new Map([...prFlowBlocks(), ...renderEveryDesignBlock()]);
 
 describe('no string the gate prints tells an AI to end its turn', () => {
     it('renders something for every case, so an empty map cannot pass this file', () => {

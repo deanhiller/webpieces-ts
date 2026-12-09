@@ -313,6 +313,46 @@
                     "level": 2
                 },
                 {
+                    "id": "DesignDocReader",
+                    "className": "DesignDocReader",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/pr-gate/src/scripts/workflow/design-doc.ts",
+                    "level": 2
+                },
+                {
+                    "id": "DesignLocator",
+                    "className": "DesignLocator",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/pr-gate/src/scripts/workflow/design-locator.ts",
+                    "level": 2
+                },
+                {
+                    "id": "DesignMarkdown",
+                    "className": "DesignMarkdown",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/pr-gate/src/scripts/workflow/design-review-report.ts",
+                    "level": 3
+                },
+                {
+                    "id": "DesignPhase",
+                    "className": "DesignPhase",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/pr-gate/src/scripts/workflow/design-phase.ts",
+                    "level": 2
+                },
+                {
+                    "id": "DesignReviewReport",
+                    "className": "DesignReviewReport",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/pr-gate/src/scripts/workflow/design-review-report.ts",
+                    "level": 2
+                },
+                {
                     "id": "DevBuild",
                     "className": "DevBuild",
                     "kind": "class",
@@ -391,6 +431,14 @@
                     "scope": "singleton",
                     "file": "packages/tooling/pr-gate/src/scripts/workflow/finish-banner.ts",
                     "level": 2
+                },
+                {
+                    "id": "FinishDesignCommand",
+                    "className": "FinishDesignCommand",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/pr-gate/src/scripts/commands/finish-design-command.ts",
+                    "level": 1
                 },
                 {
                     "id": "FinishPushDevCommand",
@@ -769,6 +817,14 @@
                     "level": 2
                 },
                 {
+                    "id": "ProjectPaths",
+                    "className": "ProjectPaths",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/pr-gate/src/scripts/workflow/project-paths.ts",
+                    "level": 2
+                },
+                {
                     "id": "ProvenanceEnforcer",
                     "className": "ProvenanceEnforcer",
                     "kind": "class",
@@ -823,6 +879,14 @@
                     "scope": "singleton",
                     "file": "packages/tooling/rules-config/src/repo-scratch-dirs.ts",
                     "level": 4
+                },
+                {
+                    "id": "ReviewDesignCommand",
+                    "className": "ReviewDesignCommand",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/pr-gate/src/scripts/commands/review-design-command.ts",
+                    "level": 1
                 },
                 {
                     "id": "ReviewIdentityStampService",
@@ -1070,7 +1134,15 @@
                     "kind": "class",
                     "scope": "singleton",
                     "file": "packages/tooling/pr-gate/src/scripts/workflow/work-phase-log.ts",
-                    "level": 2
+                    "level": 3
+                },
+                {
+                    "id": "WorkRecordReader",
+                    "className": "WorkRecordReader",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/repo-workflow-core/src/work-record.ts",
+                    "level": 3
                 },
                 {
                     "id": "WorkRecordService",
@@ -1078,7 +1150,7 @@
                     "kind": "class",
                     "scope": "singleton",
                     "file": "packages/tooling/repo-workflow-core/src/work-record.ts",
-                    "level": 2
+                    "level": 3
                 },
                 {
                     "id": "WorkTicketArgs",
@@ -1974,6 +2046,69 @@
                     "paramType": "TimerApi"
                 },
                 {
+                    "from": "DesignLocator",
+                    "to": "GitCheckout",
+                    "injection": "type",
+                    "token": "GitCheckout",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/git-checkout.ts#GitCheckout",
+                    "paramName": "checkout",
+                    "paramType": "GitCheckout"
+                },
+                {
+                    "from": "DesignLocator",
+                    "to": "WorkRecordReader",
+                    "injection": "type",
+                    "token": "WorkRecordReader",
+                    "tokenKey": "class:packages/tooling/repo-workflow-core/src/work-record.ts#WorkRecordReader",
+                    "paramName": "reader",
+                    "paramType": "WorkRecordReader"
+                },
+                {
+                    "from": "DesignPhase",
+                    "to": "DesignMarkdown",
+                    "injection": "type",
+                    "token": "DesignMarkdown",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/design-review-report.ts#DesignMarkdown",
+                    "paramName": "markdown",
+                    "paramType": "DesignMarkdown"
+                },
+                {
+                    "from": "DesignPhase",
+                    "to": "WorkPhaseLog",
+                    "injection": "type",
+                    "token": "WorkPhaseLog",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/work-phase-log.ts#WorkPhaseLog",
+                    "paramName": "phaseLog",
+                    "paramType": "WorkPhaseLog"
+                },
+                {
+                    "from": "DesignPhase",
+                    "to": "WorkRecordService",
+                    "injection": "type",
+                    "token": "WorkRecordService",
+                    "tokenKey": "class:packages/tooling/repo-workflow-core/src/work-record.ts#WorkRecordService",
+                    "paramName": "records",
+                    "paramType": "WorkRecordService"
+                },
+                {
+                    "from": "DesignReviewReport",
+                    "to": "ChecklistInstructionsService",
+                    "injection": "type",
+                    "token": "ChecklistInstructionsService",
+                    "tokenKey": "class:packages/tooling/rules-config/src/checklist-instructions.ts#ChecklistInstructionsService",
+                    "paramName": "checklistInstructions",
+                    "paramType": "ChecklistInstructionsService"
+                },
+                {
+                    "from": "DesignReviewReport",
+                    "to": "ReviewerInstructionsService",
+                    "injection": "type",
+                    "token": "ReviewerInstructionsService",
+                    "tokenKey": "class:packages/tooling/rules-config/src/reviewer-instructions.ts#ReviewerInstructionsService",
+                    "paramName": "reviewerInstructions",
+                    "paramType": "ReviewerInstructionsService"
+                },
+                {
                     "from": "DevBuild",
                     "to": "BuildAffected",
                     "injection": "type",
@@ -2152,6 +2287,78 @@
                     "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/ticket-reminder.ts#TicketReminder",
                     "paramName": "tickets",
                     "paramType": "TicketReminder"
+                },
+                {
+                    "from": "FinishDesignCommand",
+                    "to": "DesignDocReader",
+                    "injection": "type",
+                    "token": "DesignDocReader",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/design-doc.ts#DesignDocReader",
+                    "paramName": "docs",
+                    "paramType": "DesignDocReader"
+                },
+                {
+                    "from": "FinishDesignCommand",
+                    "to": "DesignLocator",
+                    "injection": "type",
+                    "token": "DesignLocator",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/design-locator.ts#DesignLocator",
+                    "paramName": "locator",
+                    "paramType": "DesignLocator"
+                },
+                {
+                    "from": "FinishDesignCommand",
+                    "to": "DesignPhase",
+                    "injection": "type",
+                    "token": "DesignPhase",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/design-phase.ts#DesignPhase",
+                    "paramName": "phase",
+                    "paramType": "DesignPhase"
+                },
+                {
+                    "from": "FinishDesignCommand",
+                    "to": "DesignReviewReport",
+                    "injection": "type",
+                    "token": "DesignReviewReport",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/design-review-report.ts#DesignReviewReport",
+                    "paramName": "report",
+                    "paramType": "DesignReviewReport"
+                },
+                {
+                    "from": "FinishDesignCommand",
+                    "to": "ReviewJsonService",
+                    "injection": "type",
+                    "token": "ReviewJsonService",
+                    "tokenKey": "class:packages/tooling/rules-config/src/review-json.ts#ReviewJsonService",
+                    "paramName": "reviewJson",
+                    "paramType": "ReviewJsonService"
+                },
+                {
+                    "from": "FinishDesignCommand",
+                    "to": "ReviewRoundStateService",
+                    "injection": "type",
+                    "token": "ReviewRoundStateService",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/review-round-state.ts#ReviewRoundStateService",
+                    "paramName": "rounds",
+                    "paramType": "ReviewRoundStateService"
+                },
+                {
+                    "from": "FinishDesignCommand",
+                    "to": "ReviewStageReceiptService",
+                    "injection": "type",
+                    "token": "ReviewStageReceiptService",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/review-stage-receipt.ts#ReviewStageReceiptService",
+                    "paramName": "receipts",
+                    "paramType": "ReviewStageReceiptService"
+                },
+                {
+                    "from": "FinishDesignCommand",
+                    "to": "VerdictProvenanceService",
+                    "injection": "type",
+                    "token": "VerdictProvenanceService",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/verdict-provenance.ts#VerdictProvenanceService",
+                    "paramName": "provenance",
+                    "paramType": "VerdictProvenanceService"
                 },
                 {
                     "from": "FinishPushDevCommand",
@@ -3478,6 +3685,15 @@
                 },
                 {
                     "from": "PrGateApp",
+                    "to": "FinishDesignCommand",
+                    "injection": "type",
+                    "token": "FinishDesignCommand",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/commands/finish-design-command.ts#FinishDesignCommand",
+                    "paramName": "finishDesignCommand",
+                    "paramType": "FinishDesignCommand"
+                },
+                {
+                    "from": "PrGateApp",
                     "to": "FinishPushDevCommand",
                     "injection": "type",
                     "token": "FinishPushDevCommand",
@@ -3556,6 +3772,15 @@
                     "tokenKey": "class:packages/tooling/rules-config/src/repo-root.ts#RepoRootFinder",
                     "paramName": "repoRootFinder",
                     "paramType": "RepoRootFinder"
+                },
+                {
+                    "from": "PrGateApp",
+                    "to": "ReviewDesignCommand",
+                    "injection": "type",
+                    "token": "ReviewDesignCommand",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/commands/review-design-command.ts#ReviewDesignCommand",
+                    "paramName": "reviewDesignCommand",
+                    "paramType": "ReviewDesignCommand"
                 },
                 {
                     "from": "PrGateApp",
@@ -3862,6 +4087,114 @@
                     "tokenKey": "class:packages/tooling/tooling-common/src/state-dir.ts#DotWebpieces",
                     "paramName": "dotDir",
                     "paramType": "DotWebpieces"
+                },
+                {
+                    "from": "ReviewDesignCommand",
+                    "to": "ChecklistDetector",
+                    "injection": "type",
+                    "token": "ChecklistDetector",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/checklist-detector.ts#ChecklistDetector",
+                    "paramName": "detector",
+                    "paramType": "ChecklistDetector"
+                },
+                {
+                    "from": "ReviewDesignCommand",
+                    "to": "DesignDocReader",
+                    "injection": "type",
+                    "token": "DesignDocReader",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/design-doc.ts#DesignDocReader",
+                    "paramName": "docs",
+                    "paramType": "DesignDocReader"
+                },
+                {
+                    "from": "ReviewDesignCommand",
+                    "to": "DesignLocator",
+                    "injection": "type",
+                    "token": "DesignLocator",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/design-locator.ts#DesignLocator",
+                    "paramName": "locator",
+                    "paramType": "DesignLocator"
+                },
+                {
+                    "from": "ReviewDesignCommand",
+                    "to": "DesignPhase",
+                    "injection": "type",
+                    "token": "DesignPhase",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/design-phase.ts#DesignPhase",
+                    "paramName": "phase",
+                    "paramType": "DesignPhase"
+                },
+                {
+                    "from": "ReviewDesignCommand",
+                    "to": "DesignReviewReport",
+                    "injection": "type",
+                    "token": "DesignReviewReport",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/design-review-report.ts#DesignReviewReport",
+                    "paramName": "report",
+                    "paramType": "DesignReviewReport"
+                },
+                {
+                    "from": "ReviewDesignCommand",
+                    "to": "ProjectPaths",
+                    "injection": "type",
+                    "token": "ProjectPaths",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/project-paths.ts#ProjectPaths",
+                    "paramName": "projectPaths",
+                    "paramType": "ProjectPaths"
+                },
+                {
+                    "from": "ReviewDesignCommand",
+                    "to": "ReviewJsonService",
+                    "injection": "type",
+                    "token": "ReviewJsonService",
+                    "tokenKey": "class:packages/tooling/rules-config/src/review-json.ts#ReviewJsonService",
+                    "paramName": "reviewJson",
+                    "paramType": "ReviewJsonService"
+                },
+                {
+                    "from": "ReviewDesignCommand",
+                    "to": "ReviewRoundStateService",
+                    "injection": "type",
+                    "token": "ReviewRoundStateService",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/review-round-state.ts#ReviewRoundStateService",
+                    "paramName": "rounds",
+                    "paramType": "ReviewRoundStateService"
+                },
+                {
+                    "from": "ReviewDesignCommand",
+                    "to": "ReviewStageReceiptService",
+                    "injection": "type",
+                    "token": "ReviewStageReceiptService",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/review-stage-receipt.ts#ReviewStageReceiptService",
+                    "paramName": "receipts",
+                    "paramType": "ReviewStageReceiptService"
+                },
+                {
+                    "from": "ReviewDesignCommand",
+                    "to": "ReviewerBriefingBuilder",
+                    "injection": "type",
+                    "token": "ReviewerBriefingBuilder",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/reviewer-briefing-builder.ts#ReviewerBriefingBuilder",
+                    "paramName": "briefingBuilder",
+                    "paramType": "ReviewerBriefingBuilder"
+                },
+                {
+                    "from": "ReviewDesignCommand",
+                    "to": "ReviewerInstructionsService",
+                    "injection": "type",
+                    "token": "ReviewerInstructionsService",
+                    "tokenKey": "class:packages/tooling/rules-config/src/reviewer-instructions.ts#ReviewerInstructionsService",
+                    "paramName": "reviewerInstructions",
+                    "paramType": "ReviewerInstructionsService"
+                },
+                {
+                    "from": "ReviewDesignCommand",
+                    "to": "WorkRecordService",
+                    "injection": "type",
+                    "token": "WorkRecordService",
+                    "tokenKey": "class:packages/tooling/repo-workflow-core/src/work-record.ts#WorkRecordService",
+                    "paramName": "records",
+                    "paramType": "WorkRecordService"
                 },
                 {
                     "from": "ReviewIdentityStampService",
@@ -4522,6 +4855,15 @@
                 },
                 {
                     "from": "StartWorkCommand",
+                    "to": "WorkRecordReader",
+                    "injection": "type",
+                    "token": "WorkRecordReader",
+                    "tokenKey": "class:packages/tooling/repo-workflow-core/src/work-record.ts#WorkRecordReader",
+                    "paramName": "reader",
+                    "paramType": "WorkRecordReader"
+                },
+                {
+                    "from": "StartWorkCommand",
                     "to": "WorkRecordService",
                     "injection": "type",
                     "token": "WorkRecordService",
@@ -4765,6 +5107,15 @@
                 },
                 {
                     "from": "WorkPhaseLog",
+                    "to": "GitCheckout",
+                    "injection": "type",
+                    "token": "GitCheckout",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/git-checkout.ts#GitCheckout",
+                    "paramName": "checkout",
+                    "paramType": "GitCheckout"
+                },
+                {
+                    "from": "WorkPhaseLog",
                     "to": "TimerApi",
                     "injection": "type",
                     "token": "TimerApi",
@@ -4773,7 +5124,7 @@
                     "paramType": "TimerApi"
                 },
                 {
-                    "from": "WorkRecordService",
+                    "from": "WorkRecordReader",
                     "to": "GitCheckout",
                     "injection": "type",
                     "token": "GitCheckout",
@@ -4954,6 +5305,15 @@
                 },
                 {
                     "from": "WriteReviewCommand",
+                    "to": "DesignLocator",
+                    "injection": "type",
+                    "token": "DesignLocator",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/design-locator.ts#DesignLocator",
+                    "paramName": "designs",
+                    "paramType": "DesignLocator"
+                },
+                {
+                    "from": "WriteReviewCommand",
                     "to": "RepoRootFinder",
                     "injection": "type",
                     "token": "RepoRootFinder",
@@ -5005,6 +5365,24 @@
                     "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/git-readAiBranchName.ts#AiBranchName",
                     "paramName": "aiBranchName",
                     "paramType": "AiBranchName"
+                },
+                {
+                    "from": "WriteReviewFixesCommand",
+                    "to": "DesignDocReader",
+                    "injection": "type",
+                    "token": "DesignDocReader",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/design-doc.ts#DesignDocReader",
+                    "paramName": "docs",
+                    "paramType": "DesignDocReader"
+                },
+                {
+                    "from": "WriteReviewFixesCommand",
+                    "to": "DesignLocator",
+                    "injection": "type",
+                    "token": "DesignLocator",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/design-locator.ts#DesignLocator",
+                    "paramName": "designs",
+                    "paramType": "DesignLocator"
                 },
                 {
                     "from": "WriteReviewFixesCommand",
