@@ -259,6 +259,12 @@ snapshots are never loaded as active summaries; a new PR requires its own author
 5. **`pnpm wp-finish-upsert-pr <tracker> <number>`** — STAGE ③: requires stage ②'s receipt, your `summary.json` (its `title`
    becomes the PR title) and every reviewer's verdict, then pushes and creates/updates the PR. It re-runs
    the build gate ONLY if HEAD moved since stage ②, so the three stages still cost one build.
+
+   In a linked worktree its LAST step, once the PR is up, archives the worktree's state into the primary
+   clone's archive for that worktree (the path is printed): it COPIES the review files — the worktree
+   keeps its own, so a same-PR update reuses its verdicts with nothing to restore — and MOVES the logs and
+   the finished merge history. A `FullLog :` path printed before that point now lives under the printed
+   archive path. Nothing is archived when no PR went up, and nothing in the primary clone.
 6. **`pnpm wp-land-pr`** — squash-merge an already-posted PR into main with the gated commit body, then
    archive the pre-squash tip and reap the landed worktree. It runs no build gate and re-renders nothing
    — the bytes that land are the bytes stage ③ produced. NOT gated on `pr-gate.mergeMode`: running it IS
@@ -293,7 +299,9 @@ snapshots are never loaded as active summaries; a new PR requires its own author
    branch cap blocks you. It recomputes the verdicts itself, deletes one branch per command, and logs
    every deletion with its pre-delete SHA plus a `recover=` command in
    `{{BRANCH_MUTATION_LOG}}` — the log for THIS tree, resolved when this doc was written (it is
-   per-worktree, so a relative spelling of it is wrong in half the trees that read this).
+   per-worktree, so a relative spelling of it is wrong in half the trees that read this). Just before it
+   removes a worktree, it moves whatever is left in that worktree's state directory into the primary
+   clone's archive for it, so the removal takes no logs with it.
    **Use this instead of `git branch -D`.**
 
    A husk is spared only when somebody is provably holding it: a worktree with uncommitted or

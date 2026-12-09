@@ -16,7 +16,7 @@ describe('RepoScratchDirs', () => {
         const dir = new RepoScratchDirs().make(repoRoot, 'wp-rsd-');
 
         expect(fs.existsSync(dir)).toBe(true);
-        expect(dir.startsWith(dotWebpieces.local(repoRoot))).toBe(true);
+        expect(dir.startsWith(dotWebpieces.tree(repoRoot))).toBe(true);
         expect(path.basename(path.dirname(dir))).toBe(SCRATCH_DIR_NAME);
     });
 

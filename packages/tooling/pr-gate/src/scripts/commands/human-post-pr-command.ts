@@ -15,6 +15,7 @@ import { QueuePriority } from '../buildd/build-daemon-protocol';
 import { BuildCommand, BuildOptions } from './build-command';
 import { WorkTicket } from '../workflow/work-ticket';
 import { IssueReferences } from '../../dashboard/issue-references';
+import { PostedBranch, PostedPrArchive } from '../workflow/posted-pr-archive';
 
 const RETRY_COMMAND = `pnpm wp-human-post-pr ${TICKET_ARGS}`;
 
@@ -52,6 +53,7 @@ export class HumanPostPrCommand {
         private readonly squashSettings: SquashSettingsEnforcer,
         private readonly buildCommand: BuildCommand,
         private readonly processes: NativeProcessApi,
+        private readonly postedArchive: PostedPrArchive,
     ) {}
 
     async run(ticket: WorkTicket): Promise<void> {
@@ -161,6 +163,10 @@ export class HumanPostPrCommand {
         process.stdout.write(
             `✅ Human-attested PR posted (${buildRan ? 'local wp-build passed; automated review skipped' : 'local build/review skipped'}): ${finalRef.url}\n`,
         );
+        // The LAST step, as in wp-finish-upsert-pr: carry a linked worktree's state into the primary clone
+        // now that a PR is up (issue #1530). A no-op in the primary clone.
+        const featureName = await this.aiBranchName.getFeatureName();
+        process.stdout.write(this.postedArchive.archive(repoRoot, new PostedBranch(finalRef.number, baseBranch, featureName), 'wp-human-post-pr'));
     }
 
     private async askToBuild(ticket: WorkTicket): Promise<boolean> {

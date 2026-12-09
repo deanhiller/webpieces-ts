@@ -647,6 +647,21 @@ describe('wp-land-pr — the "update your ticket" reminder after landing', () =>
         expect(out).toContain(GH_ISSUE);
     });
 
+    /**
+     * The tree that ran finish is gone — reaped, or a coordinator landing from a clone without it — but
+     * wp-finish-upsert-pr ARCHIVED its summary.json into `<primary>/.webpieces/worktrees/<name>/` (#1530).
+     */
+    it('finds the ARCHIVED summary.json when the tree that wrote it no longer has one', async (): Promise<void> => {
+        const archived = path.join(primary, '.webpieces', 'worktrees', 'agent-gone', 'pr-review', 'dean-feature', 'summary.json');
+        fs.mkdirSync(path.dirname(archived), { recursive: true });
+        fs.writeFileSync(archived, JSON.stringify({ title: 'Land the thing', summary: 'Fixes #7', addressesIssues: [{ url: GH_ISSUE, closesIssue: true }] }));
+
+        const out = await land(primary);
+
+        expect(out).toContain('Ticket(s) this PR addresses (summary.json addressesIssues):');
+        expect(out).toContain(`       ${GH_ISSUE}   (Fixes — this PR completes it)\n`);
+    });
+
     it('falls back to the PR body\'s Fixes / Part of lines when summary.json is not on disk', async (): Promise<void> => {
         ghPrSays(`${PR_URL}\n\nRisk: green\n\nSummary.\n\nFixes ${GH_ISSUE}\nPart of ${LINEAR}\n`, prHeadOid);
 

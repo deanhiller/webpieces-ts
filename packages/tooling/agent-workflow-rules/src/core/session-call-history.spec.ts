@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { describe, it, expect, beforeEach } from 'vitest';
-import { dotWebpieces } from '@webpieces/tooling-common';
+import { dotWebpieces, LOGS_STATE_DIR } from '@webpieces/tooling-common';
 
 
 import { CALLS_STREAM } from './log-streams';
@@ -24,7 +24,7 @@ beforeEach((): void => {
  * re-deriving the layout — the layout has its own spec in log-layout.spec.ts.
  */
 function logCall(tool: string, command: string): void {
-    const dir = dotWebpieces.logsFile(root, CALLS_STREAM);
+    const dir = dotWebpieces.treeFile(root, LOGS_STATE_DIR, CALLS_STREAM);
     fs.mkdirSync(dir, { recursive: true });
     fs.appendFileSync(
         path.join(dir, logStream.writerFile('.log')),

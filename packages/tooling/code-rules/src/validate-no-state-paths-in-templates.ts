@@ -11,9 +11,10 @@
  * `.webpieces/logs/branch-mutations.log`. That log is deliberately PER-WORKTREE (one appender each):
  *
  *   primary clone   → `<primary>/.webpieces/logs/branch-mutations.log`
- *   linked worktree → `<primary>/.webpieces/worktrees/<name>/logs/branch-mutations.log`
+ *   linked worktree → `<worktree>/.webpieces/logs/branch-mutations.log` while it lives, and
+ *                     `<primary>/.webpieces/worktrees/<name>/logs/branch-mutations.log` once archived (#1530)
  *
- * So in a linked worktree the doc named a file that DOES NOT EXIST. The reader greps nothing, and the
+ * So read from anywhere but that tree's root, the doc named a file that DOES NOT EXIST. The reader greps nothing, and the
  * silence reads as "no deletions were logged" — the opposite of the truth, from the one file whose
  * entire job is to prove every deletion is recoverable.
  *
@@ -139,9 +140,9 @@ export class NoStatePathsInTemplatesValidator extends CodeValidator<NoStatePaths
             "no-state-paths-in-templates",
             'A generated-doc template RESTATES a webpieces state path instead of computing it. These docs are '
             + 'regenerated into every governed repo and handed to an agent by absolute path AS INSTRUCTION, and '
-            + 'every .webpieces/ path is per-tree — a linked worktree keeps its state under '
-            + `<primary>/.webpieces/worktrees/<name>/ — so the relative spelling names a file that DOES NOT EXIST `
-            + `in half the trees that read it. Current mode: ${mode}.\n${detail}`,
+            + 'every .webpieces/ path is per-tree — a linked worktree keeps its state in its own root, and once '
+            + `archived under <primary>/.webpieces/worktrees/<name>/ — so the relative spelling names a file that DOES NOT EXIST `
+            + `for half the readers. Current mode: ${mode}.\n${detail}`,
             first?.line,
             first?.detail,
             [

@@ -33,7 +33,7 @@ const UNIDENTIFIED = new StreamIdentity('unknown', '', 'hook');
  * The layout drifted precisely because each writer spelled its own destination: the L1 binary's five
  * logs went to `hooks/` (which also held the dated, non-log rejection details) while the L0 sh shim
  * wrote to `logs/`. So "where are the logs?" had two answers, one of them a mixed directory. Every
- * writer now goes through `dotWebpieces.logs()`, and this file is the guard that keeps it that way:
+ * writer now goes through `dotWebpieces.treeFile(root, LOGS_STATE_DIR, …)`, and this file is the guard that keeps it that way:
  * it exercises each writer for real and then asserts, from the filesystem, that `.webpieces/` holds
  * `logs/` and nothing else. A newly-added writer that invents a second state directory turns this red.
  */

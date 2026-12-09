@@ -102,7 +102,7 @@
                     "kind": "class",
                     "scope": "singleton",
                     "file": "packages/tooling/repo-workflow-core/src/branch-mutation-log.ts",
-                    "level": 5
+                    "level": 6
                 },
                 {
                     "id": "BranchNaming",
@@ -713,6 +713,14 @@
                     "level": 3
                 },
                 {
+                    "id": "PostedPrArchive",
+                    "className": "PostedPrArchive",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/pr-gate/src/scripts/workflow/posted-pr-archive.ts",
+                    "level": 2
+                },
+                {
                     "id": "PrCommentUpserter",
                     "className": "PrCommentUpserter",
                     "kind": "class",
@@ -985,14 +993,6 @@
                     "level": 1
                 },
                 {
-                    "id": "StateDirMigrator",
-                    "className": "StateDirMigrator",
-                    "kind": "class",
-                    "scope": "singleton",
-                    "file": "packages/tooling/tooling-common/src/state-dir-migration.ts",
-                    "level": 10
-                },
-                {
                     "id": "SubagentProvenanceService",
                     "className": "SubagentProvenanceService",
                     "kind": "class",
@@ -1103,6 +1103,14 @@
                     "scope": "singleton",
                     "file": "packages/tooling/repo-workflow-core/src/worktrees.ts",
                     "level": 6
+                },
+                {
+                    "id": "WorktreeStateArchiver",
+                    "className": "WorktreeStateArchiver",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/repo-workflow-core/src/worktree-state-archiver.ts",
+                    "level": 5
                 },
                 {
                     "id": "WriteReviewCommand",
@@ -2113,15 +2121,6 @@
                     "paramType": "GitCheckout"
                 },
                 {
-                    "from": "DotWebpieces",
-                    "to": "StateDirMigrator",
-                    "injection": "type",
-                    "token": "StateDirMigrator",
-                    "tokenKey": "class:packages/tooling/tooling-common/src/state-dir-migration.ts#StateDirMigrator",
-                    "paramName": "migrator",
-                    "paramType": "StateDirMigrator"
-                },
-                {
                     "from": "FinishBanner",
                     "to": "TicketReminder",
                     "injection": "type",
@@ -2372,6 +2371,15 @@
                     "tokenKey": "class:packages/tooling/tooling-common/src/process/native-process-api.ts#NativeProcessApi",
                     "paramName": "processes",
                     "paramType": "NativeProcessApi"
+                },
+                {
+                    "from": "FinishUpsertPrCommand",
+                    "to": "PostedPrArchive",
+                    "injection": "type",
+                    "token": "PostedPrArchive",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/posted-pr-archive.ts#PostedPrArchive",
+                    "paramName": "postedArchive",
+                    "paramType": "PostedPrArchive"
                 },
                 {
                     "from": "FinishUpsertPrCommand",
@@ -2762,6 +2770,15 @@
                 },
                 {
                     "from": "HumanPostPrCommand",
+                    "to": "PostedPrArchive",
+                    "injection": "type",
+                    "token": "PostedPrArchive",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/posted-pr-archive.ts#PostedPrArchive",
+                    "paramName": "postedArchive",
+                    "paramType": "PostedPrArchive"
+                },
+                {
+                    "from": "HumanPostPrCommand",
                     "to": "RepoRootFinder",
                     "injection": "type",
                     "token": "RepoRootFinder",
@@ -2939,6 +2956,15 @@
                     "tokenKey": "class:packages/tooling/rules-config/src/review-json.ts#ReviewJsonService",
                     "paramName": "reviewJson",
                     "paramType": "ReviewJsonService"
+                },
+                {
+                    "from": "LandedTicketResolver",
+                    "to": "WorktreeStateArchiver",
+                    "injection": "type",
+                    "token": "WorktreeStateArchiver",
+                    "tokenKey": "class:packages/tooling/repo-workflow-core/src/worktree-state-archiver.ts#WorktreeStateArchiver",
+                    "paramName": "stateArchiver",
+                    "paramType": "WorktreeStateArchiver"
                 },
                 {
                     "from": "LandedTreeResolver",
@@ -3317,6 +3343,24 @@
                     "tokenKey": "class:packages/tooling/rules-config/src/orphan-dir-scan.ts#OrphanDirScanner",
                     "paramName": "scanner",
                     "paramType": "OrphanDirScanner"
+                },
+                {
+                    "from": "PostedPrArchive",
+                    "to": "MergeState",
+                    "injection": "type",
+                    "token": "MergeState",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/merge-state.ts#MergeState",
+                    "paramName": "mergeState",
+                    "paramType": "MergeState"
+                },
+                {
+                    "from": "PostedPrArchive",
+                    "to": "WorktreeStateArchiver",
+                    "injection": "type",
+                    "token": "WorktreeStateArchiver",
+                    "tokenKey": "class:packages/tooling/repo-workflow-core/src/worktree-state-archiver.ts#WorktreeStateArchiver",
+                    "paramName": "archiver",
+                    "paramType": "WorktreeStateArchiver"
                 },
                 {
                     "from": "PrCommentUpserter",
@@ -4714,6 +4758,15 @@
                     "paramType": "WorktreeService"
                 },
                 {
+                    "from": "WorktreeReaper",
+                    "to": "WorktreeStateArchiver",
+                    "injection": "type",
+                    "token": "WorktreeStateArchiver",
+                    "tokenKey": "class:packages/tooling/repo-workflow-core/src/worktree-state-archiver.ts#WorktreeStateArchiver",
+                    "paramName": "stateArchiver",
+                    "paramType": "WorktreeStateArchiver"
+                },
+                {
                     "from": "WorktreeService",
                     "to": "CommandTimeouts",
                     "injection": "type",
@@ -4721,6 +4774,24 @@
                     "tokenKey": "class:packages/tooling/repo-workflow-core/src/command-timeouts.ts#CommandTimeouts",
                     "paramName": "commands",
                     "paramType": "CommandTimeouts"
+                },
+                {
+                    "from": "WorktreeStateArchiver",
+                    "to": "BranchMutationLog",
+                    "injection": "type",
+                    "token": "BranchMutationLog",
+                    "tokenKey": "class:packages/tooling/repo-workflow-core/src/branch-mutation-log.ts#BranchMutationLog",
+                    "paramName": "mutationLog",
+                    "paramType": "BranchMutationLog"
+                },
+                {
+                    "from": "WorktreeStateArchiver",
+                    "to": "DotWebpieces",
+                    "injection": "type",
+                    "token": "DotWebpieces",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/state-dir.ts#DotWebpieces",
+                    "paramName": "dotDir",
+                    "paramType": "DotWebpieces"
                 },
                 {
                     "from": "WriteReviewCommand",

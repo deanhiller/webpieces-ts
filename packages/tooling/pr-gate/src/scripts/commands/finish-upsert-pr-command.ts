@@ -31,6 +31,7 @@ import { ChecklistCommentRow } from '../../dashboard/checklist-comment-row';
 import { AuthorIdentityResolver } from '../../dashboard/author-identity';
 import { IssueReferences } from '../../dashboard/issue-references';
 import { HotfixRedirect } from '../workflow/hotfix-redirect';
+import { PostedBranch, PostedPrArchive } from '../workflow/posted-pr-archive';
 
 const SEP = '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n';
 
@@ -151,6 +152,7 @@ export class FinishUpsertPrCommand {
         private readonly rounds: ReviewRoundStateService,
         private readonly git: GitProcessApi,
         private readonly processes: NativeProcessApi,
+        private readonly postedArchive: PostedPrArchive,
     ) {}
 
     /**
@@ -163,10 +165,14 @@ export class FinishUpsertPrCommand {
         // A /hotfix/ branch is published by wp-upsert-hotfix-pr, never by this stage (issue #1057).
         this.hotfixRedirect.assertNotHotfix('wp-finish-upsert-pr');
         const repoRoot = this.repoRootFinder.resolveRepoRoot(process.cwd());
-        await this.stageConsole.withCapture(repoRoot, FINISH_CONSOLE_LOG, (): Promise<void> => this.runStage(repoRoot, ticket, priority));
+        const posted = await this.stageConsole.withCapture(repoRoot, FINISH_CONSOLE_LOG, (): Promise<PostedBranch> => this.runStage(repoRoot, ticket, priority));
+        // The LAST step, after the capture has closed so the stage's console log is complete before it
+        // moves: carry a linked worktree's state into the primary clone (issue #1530). Only when a PR
+        // went up — a run that died before publishing never reaches here, and stays re-runnable (#1114).
+        process.stdout.write(this.postedArchive.archive(repoRoot, posted, 'wp-finish-upsert-pr'));
     }
 
-    private async runStage(repoRoot: string, ticket: WorkTicket, priority: QueuePriority): Promise<void> {
+    private async runStage(repoRoot: string, ticket: WorkTicket, priority: QueuePriority): Promise<PostedBranch> {
         // Refresh the AI-facing workflow doc so it's present + current for any failure message to cite.
         writeTemplate(repoRoot, 'webpieces.git-workflow.md');
         // 1. REQUIRE stage ② — see assertStageTwoRan. Returns true when its receipt covers THIS commit,
@@ -232,6 +238,7 @@ export class FinishUpsertPrCommand {
         // not-done outcome carries the commands that fix it. Neither may end up only in a log file.
         this.stageConsole.say(this.banner.render(bannerInput));
         this.stageConsole.say(this.banner.linkDirective(bannerInput));
+        return new PostedBranch(result.prNumber, base, featureName);
     }
 
     /**

@@ -96,7 +96,7 @@ function cache(branch: string, headCommitsBehind: number | null, openPr: string 
 
 /** An unvalidated 3-point merge marker in this tree — what `pnpm wp-start-update` leaves on a conflict. */
 function mergeInProgress(): void {
-    const dir = path.join(dotWebpieces.localFile(repo, MERGE_INFO_DIR), 'staged', 'stale-feature', 'merge-1');
+    const dir = path.join(dotWebpieces.treeFile(repo, MERGE_INFO_DIR), 'staged', 'stale-feature', 'merge-1');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, MERGE_IN_PROGRESS_FILE), '{"validated": false}\n');
 }

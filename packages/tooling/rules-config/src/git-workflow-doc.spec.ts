@@ -61,17 +61,17 @@ describe('webpieces.git-workflow.md — the branch-mutation log path it delivers
     });
 
     /**
-     * The whole point. Same template, different tree, DIFFERENT path — and it is the namespaced one
-     * under the primary clone, which is where the log a worktree writes actually lands.
+     * The whole point. Same template, different tree, DIFFERENT path — and it is the one inside the
+     * worktree's own root, which is where the log a live worktree writes actually lands (#1530).
      */
-    it('a LINKED WORKTREE gets the namespaced path, not the primary clone\'s', () => {
+    it('a LINKED WORKTREE gets its own path, not the primary clone\'s', () => {
         const written = new TemplateWriter().writeTemplate(worktree, GIT_WORKFLOW_DOC);
         const delivered = fs.readFileSync(written, 'utf-8');
 
         const forWorktree = new BranchMutationLog().branchMutationLogPath(worktree);
         expect(delivered).toContain(forWorktree);
         expect(forWorktree).not.toBe(new BranchMutationLog().branchMutationLogPath(primary));
-        expect(forWorktree).toContain(path.join('.webpieces', 'worktrees'));
+        expect(forWorktree).toBe(path.join(worktree, '.webpieces', 'logs', 'branch-mutations.log'));
         expect(delivered).not.toContain('{{BRANCH_MUTATION_LOG}}');
     });
 

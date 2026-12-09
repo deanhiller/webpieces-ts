@@ -321,9 +321,8 @@ describe('linked-worktree hook-to-writer routing (#1105)', () => {
         expect(stamps.take(other, 'security')).toBeNull();
         expect(stamps.take(target, 'other-checklist')).toBeNull();
         const stampPath = stamps.stampPath(target, 'security');
-        expect(stampPath).toContain(
-            `/.webpieces/worktrees/${path.basename(target)}/review-stamps/`,
-        );
+        // In the TARGET worktree's own state dir — the hook writes into the reviewer's tree (#1530).
+        expect(stampPath).toBe(path.join(target, '.webpieces', 'review-stamps', 'security.json'));
         const stamp = JSON.parse(fs.readFileSync(stampPath, 'utf8'));
         expect(stamp.cwd).toBe(target);
         expect(stamp.sessionId).toBe('fixture-session');

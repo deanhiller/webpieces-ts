@@ -86,13 +86,12 @@ export class ReviewJsonService {
         private readonly overrides: ChecklistOverrideService = checklistOverrideService,
     ) {}
 
-    // The per-feature PR working dir: `<worktree>/.webpieces/pr-review/<feature>`. AI-WRITABLE scope,
-    // not local() — an agent AUTHORS summary.json here, and each reviewer subagent authors its own
-    // review-round<N>-<id>.json beside it. A worktree-isolated agent's Write is refused for any path under the
-    // shared checkout, which is where local() puts this, so local() made both files unwritable by the
-    // very agents the flow instructs to write them. See DotWebpieces.aiFacing() for the full account.
+    // The per-feature PR working dir: `<tree>/.webpieces/pr-review/<feature>`. An agent AUTHORS
+    // summary.json here, and each reviewer subagent authors its own review-round<N>-<id>.json beside it —
+    // which is why it must be inside the tree: a worktree-isolated agent's Write is refused for any path
+    // under the shared checkout. See DotWebpieces.tree().
     prDirFor(repoRoot: string, featureName: string): string {
-        return this.dotDir.aiFacingFile(repoRoot, PR_REVIEW_DIR, featureName);
+        return this.dotDir.treeFile(repoRoot, PR_REVIEW_DIR, featureName);
     }
 
     // Absolute path of the summary.json for a feature — beside pr-body.md, keyed by branch name.

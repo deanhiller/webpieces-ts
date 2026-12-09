@@ -2,7 +2,7 @@ import { specTempDirs } from '@webpieces/tooling-testkit';
 import * as fs from 'fs';
 import * as path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BranchIdentity, MainSyncStatus, MainSyncStatusService } from '@webpieces/repo-workflow-core';
+import { BranchIdentity, MainSyncStatus, MainSyncStatusService, WorktreeStateArchiver } from '@webpieces/repo-workflow-core';
 import { CliExitError, GateTokenService, RepoRootFinder, ReviewJsonService } from '@webpieces/rules-config';
 import { NativeProcessApi } from '@webpieces/tooling-common';
 import { AiBranchName } from '../workflow/git-readAiBranchName';
@@ -10,6 +10,7 @@ import { BranchNaming } from '../workflow/branch-naming';
 import { GatedPrPublisher, PublishedPr } from '../workflow/gated-pr-publisher';
 import { GitExec } from '../workflow/git-exec';
 import { MergeState } from '../workflow/merge-state';
+import { PostedPrArchive } from '../workflow/posted-pr-archive';
 import { SquashSettingsEnforcer } from '../workflow/squash-settings-enforcer';
 import { HumanPostedPr, HumanPostPrCommand } from './human-post-pr-command';
 import { BuildCommand } from './build-command';
@@ -139,6 +140,11 @@ class Fixture {
             }),
             // Every gh call this command makes goes through the seams overridden above.
             asType<NativeProcessApi>({}),
+            // The real archiver: `root` is not a linked worktree, so the end-of-run archive is a no-op.
+            new PostedPrArchive(new WorktreeStateArchiver(), asType<MergeState>({
+                stagedDirFor: (): string => this.root,
+                findActiveMergeRunDir: (): string | null => null,
+            })),
         ];
     }
 

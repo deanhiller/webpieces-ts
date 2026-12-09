@@ -2,14 +2,14 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { injectable, bindingScopeValues } from 'inversify';
 
-import { DotWebpieces, dotWebpieces } from '@webpieces/tooling-common';
+import { DotWebpieces, dotWebpieces, LOGS_STATE_DIR } from '@webpieces/tooling-common';
 import { toError } from '@webpieces/tooling-common/to-error';
 
 // The BRANCH-MUTATION log — an audit trail for every workflow verb that RENAMES or MOVES branches.
 // Records START / each phase boundary / END-with-outcome so the next agent (or a human) can
-// reconstruct what the tooling did to the branches. Writes to `.webpieces/logs/branch-mutations.log`
-// (in a linked worktree: `.webpieces/worktrees/<name>/logs/`) — see LOGS_STATE_DIR for why every
-// webpieces log lives under `logs/` and no longer beside the non-log state in `hooks/`.
+// reconstruct what the tooling did to the branches. Writes to `<tree>/.webpieces/logs/branch-mutations.log`
+// — see LOGS_STATE_DIR for why every webpieces log lives under `logs/`. A linked worktree's copy is
+// carried into `<primary>/.webpieces/worktrees/<name>/` by WorktreeStateArchiver (issue #1530).
 // Lives in repo-workflow-core (shared by guards and pr-gate) so the pr-gate scripts can call it directly.
 
 const LOG_FILE = 'branch-mutations.log';
@@ -23,18 +23,20 @@ const MAX_DETAIL_LEN = 400;
 // unattended: a deletion nobody watched happen is the one that most needs an audit line.
 export type MutationVerb =
     | 'wp-start-update' | 'wp-finish-update' | 'wp-start-upsert-pr' | 'wp-review-upsert-pr'
-    | 'wp-finish-upsert-pr' | 'wp-start-push-dev' | 'wp-build-push-dev' | 'wp-cleanup' | 'wp-land-pr' | 'auto-reap';
+    | 'wp-finish-upsert-pr' | 'wp-human-post-pr' | 'wp-start-push-dev' | 'wp-build-push-dev' | 'wp-cleanup' | 'wp-land-pr' | 'auto-reap';
 
 // A boundary within a verb's execution. START/END bracket the whole run; the middle phases mark each
 // irreversible git step so an interrupt leaves a breadcrumb at the last phase reached.
 // REAP is a whole mutation in one line (a branch delete has no phases) — see BranchReaper.
+// ARCHIVE_STATE is WorktreeStateArchiver carrying a linked worktree's `.webpieces` into the primary
+// clone's `worktrees/<name>/` archive — at the end of a PR flow and just before a reap (issue #1530).
 // REAP_WORKTREE is its worktree twin: archive → `git worktree remove` → `git branch -D`, all three of
 // which succeed or fail as one act. It is a SEPARATE phase, not just a REAP with a path, so that
 // `grep REAP_WORKTREE` answers "what directories did the tooling delete?" — a strictly scarier
 // question than "what refs did it delete?", since a worktree removal takes real files with it.
 export type MutationPhase =
     | 'START' | 'BACKUP' | 'CHECKOUT_MAIN' | 'PULL' | 'SQUASH' | 'RENAME'
-    | 'FINALIZE' | 'CONFLICT' | 'INTERRUPTED' | 'END' | 'REAP' | 'REAP_WORKTREE';
+    | 'FINALIZE' | 'CONFLICT' | 'INTERRUPTED' | 'END' | 'REAP' | 'REAP_WORKTREE' | 'ARCHIVE_STATE';
 
 // Data-only record of one branch-mutation event (per CLAUDE.md: classes for data, explicit construction).
 export class BranchMutationEvent {
@@ -63,6 +65,11 @@ export class BranchMutationEvent {
     // ref back does not put the directory back, and a recover line that restores half of what was
     // destroyed is worse than none — it reads as done. Empty for every mutation that removes no directory.
     worktreePath: string = '';
+    // An ARCHIVE_STATE's two ends: the tree's `.webpieces` the state came FROM, and the archive dir it
+    // was copied/moved INTO. When set, formatDetail renders `recover=cp -R <archive>/. <source>` — the
+    // one command that puts every archived file back where the tree reads it.
+    stateSourceDir: string = '';
+    stateArchiveDir: string = '';
 
     constructor(verb: MutationVerb, phase: MutationPhase) {
         this.verb = verb;
@@ -76,38 +83,31 @@ export class BranchMutationLog {
     constructor(private readonly dotDir: DotWebpieces = dotWebpieces) {}
 
     /**
-     * LOCAL scope, deliberately — one log per worktree, not one per repo.
+     * TREE scope, deliberately — one log per tree, not one per repo.
      *
      * A SHARED append-only log would genuinely corrupt. `O_APPEND` makes a write indivisible only up to
      * PIPE_BUF, which is 512 bytes on macOS, and a REAP_WORKTREE line carrying
      * `recover=git worktree add -b <branch> <absolute-path> <tag>` exceeds that — concurrent appenders
      * from seven worktrees would interleave into an unrecoverable audit trail, which is the one thing
-     * this file exists not to be. Per-worktree, THIS log has one writer and cannot tear.
+     * this file exists not to be. Per-tree, THIS log has one writer and cannot tear.
      *
      * That last claim is narrower than it looks, so do not generalise it (2026-08-06). It holds here
      * because the wp-* bins write this file one command at a time. It does NOT hold for the ai-hook
      * logs in the same directory: Claude Code runs every matching PreToolUse hook IN PARALLEL, and
-     * several agents and sessions can share one tree, so a per-worktree name there had several
-     * concurrent writers. Those names now carry a `<sessionId>-<agentId|coordinator>-<hook>-` prefix
-     * (ai-hook-rules' LogStream), and the rejection DETAIL files sit in a directory of that same name.
+     * several agents and sessions can share one tree, so a per-tree name there had several concurrent
+     * writers. Those names carry a `<sessionId>-<agentId|coordinator>-<hook>-` prefix (ai-hook-rules'
+     * LogStream). This file keeps a bare name deliberately: LogStream lives in ai-hook-rules, which
+     * DEPENDS on rules-config, and the `wp-*` bins that write this file have NO session or agent
+     * identity to prefix with. If this log ever gains a second concurrent writer, it needs a real
+     * stream identity FIRST.
      *
-     * This file keeps a bare name deliberately, for TWO independent reasons, and neither has gone away
-     * (re-checked 2026-08-07). First, LogStream lives in ai-hook-rules, which DEPENDS on rules-config,
-     * so the import direction forbids reusing it here. Second — and this is the one that would still
-     * bite after moving the class down — the `wp-*` bins that write this file have NO session or agent
-     * identity to prefix with: those ids reach a PreToolUse hook on its JSON payload and a plain Bash
-     * tool call never sees them. Routing this through LogStream today would therefore produce
-     * `unknown-coordinator-hook-branch-mutations.log`: one shared file, exactly as now, under a longer
-     * name, plus a rename of a log people already grep. If this log ever gains a second concurrent
-     * writer, it needs a real stream identity FIRST — the prefix is only worth having when it
-     * discriminates.
-     *
-     * Nothing is lost by keeping it local: under the `worktrees/<name>/` layout the log lives in the
-     * PRIMARY clone, so it survives `git worktree remove`, and the whole history is one glob —
-     * `<primary>/.webpieces/worktrees/＊/logs/branch-mutations.log`.
+     * Nothing is lost when the tree goes: WorktreeStateArchiver moves a linked worktree's `logs/` into
+     * `<primary>/.webpieces/worktrees/<name>/` when its PR is posted and again before it is reaped
+     * (issue #1530), so the whole history is one glob —
+     * `<primary>/.webpieces/worktrees/＊/logs＊/branch-mutations.log` plus each live tree's own.
      */
     branchMutationLogPath(root: string): string {
-        return this.dotDir.logsFile(root, LOG_FILE);
+        return this.dotDir.treeFile(root, LOGS_STATE_DIR, LOG_FILE);
     }
 
     /**
@@ -119,7 +119,7 @@ export class BranchMutationLog {
         // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
         try {
             const timestamp = new Date().toISOString();
-            const logsDir = this.dotDir.logs(root);
+            const logsDir = this.dotDir.treeFile(root, LOGS_STATE_DIR);
             fs.mkdirSync(logsDir, { recursive: true });
 
             const logPath = path.join(logsDir, LOG_FILE);
@@ -156,7 +156,9 @@ export class BranchMutationLog {
         // worktree paths a REAP_WORKTREE carries already put a real reap within a few characters of
         // that cap — so whichever token comes last is the one that silently loses its tail. Prose
         // describing what happened is the affordable loss; the command that undoes it is not.
-        if (event.worktreePath !== '') {
+        if (event.stateArchiveDir !== '') {
+            parts.push(`archive=${event.stateArchiveDir} recover=cp -R ${event.stateArchiveDir}/. ${event.stateSourceDir}`);
+        } else if (event.worktreePath !== '') {
             parts.push(this.worktreeDetail(event));
         } else if (event.sha !== '' && event.archiveTag !== '') {
             parts.push(
