@@ -92,6 +92,23 @@ describe('WorktreeStateArchiver.archiveAfterPublish — the end of wp-finish-ups
         expect(fs.existsSync(treeState('merge-info'))).toBe(false);
     });
 
+    it('COPIES the design review beside the PR review, minus instructions/ (#1529)', () => {
+        stageFinishedTree();
+        write(treeState('design-review', 'dean-feature', 'design.json'), '{"title":"t"}');
+        write(treeState('design-review', 'dean-feature', 'design.md'), '# t');
+        write(treeState('design-review', 'dean-feature', 'review-round1-api.json'), '{}');
+        write(treeState('design-review', 'dean-feature', 'instructions', 'api.instructions.md'), 'briefing');
+
+        const report = archiver.archiveAfterPublish(finish());
+
+        expect(report.error).toBe('');
+        expect(report.copied).toContain(path.join('design-review', 'dean-feature'));
+        expect(fs.readFileSync(archive('design-review', 'dean-feature', 'design.md'), 'utf8')).toBe('# t');
+        expect(fs.existsSync(archive('design-review', 'dean-feature', 'review-round1-api.json'))).toBe(true);
+        expect(fs.existsSync(archive('design-review', 'dean-feature', 'instructions'))).toBe(false);
+        expect(fs.existsSync(treeState('design-review', 'dean-feature', 'design.json'))).toBe(true);
+    });
+
     it('leaves merge-info/ in the tree when the caller says a merge is in flight', () => {
         stageFinishedTree();
         const request = finish();

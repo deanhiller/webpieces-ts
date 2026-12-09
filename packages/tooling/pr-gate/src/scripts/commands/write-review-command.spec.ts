@@ -2,9 +2,11 @@ import { checkoutLayout, specTempDirs } from '@webpieces/tooling-testkit';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { AtomicFile } from '@webpieces/tooling-common';
+import { AtomicFile, gitCheckout } from '@webpieces/tooling-common';
+import { WorkRecordReader } from '@webpieces/repo-workflow-core';
+import { DesignLocator } from '../workflow/design-locator';
 import { AgentPayload, CodexAdapter } from '@webpieces/hook-runtime';
-import { ChecklistDefinition, ChecklistInstructionsService, DiffScope, REVIEWER_AGENTS_PLACEHOLDER, RepoRootFinder, ReviewJsonService, ReviewerAgentPolicy, toChecklist } from '@webpieces/rules-config';
+import { PR_STAGE, ChecklistDefinition, ChecklistInstructionsService, DiffScope, REVIEWER_AGENTS_PLACEHOLDER, RepoRootFinder, ReviewJsonService, ReviewerAgentPolicy, toChecklist } from '@webpieces/rules-config';
 import { ReviewIdentityStamp, ReviewIdentityStampService } from '@webpieces/repo-workflow-core';
 import { ReviewBudgetCheckOptions, WriteReviewCommand, WriteReviewOptions } from './write-review-command';
 import { AiBranchName } from '../workflow/git-readAiBranchName';
@@ -99,7 +101,7 @@ async function briefedRepo(maxRounds = 2): Promise<string> {
 function command(): WriteReviewCommand {
     return new WriteReviewCommand(
         new RepoRootFinder(), new FixedBranchName(), receipts,
-        new ReviewerIdentityResolver(stamps), provenance, reviewJson);
+        new ReviewerIdentityResolver(stamps), provenance, reviewJson, new DesignLocator(gitCheckout, new WorkRecordReader()));
 }
 
 // What the PreToolUse hook writes for the Bash call that runs the bin.
@@ -111,7 +113,7 @@ describe('wp-write-review — the one way a reviewer submits a verdict (issue #8
     it('lets a CODEX SUBAGENT submit, and records who it was, where, and which scope', async () => {
         const dir = await briefedRepo();
         hookStamp(dir, 'codex', 'agent-9');
-        await command().run(new WriteReviewOptions('security', GREEN, dir));
+        await command().run(new WriteReviewOptions('security', GREEN, dir, PR_STAGE));
 
         const summaryPath = reviewJson.summaryJsonPath(dir, 'dean-feat');
         const record = provenance.read(summaryPath, 'security', 1);
@@ -127,21 +129,21 @@ describe('wp-write-review — the one way a reviewer submits a verdict (issue #8
     it('REFUSES the coordinating agent, and writes nothing', async () => {
         const dir = briefedDir();
         hookStamp(dir, 'codex', '');
-        await expect(command().run(new WriteReviewOptions('security', GREEN, dir))).rejects.toThrow(/COORDINATING agent/);
+        await expect(command().run(new WriteReviewOptions('security', GREEN, dir, PR_STAGE))).rejects.toThrow(/COORDINATING agent/);
         expect(fs.existsSync(reviewJson.checklistResultPath(reviewJson.summaryJsonPath(dir, 'dean-feat'), 'security', 1))).toBe(false);
     });
 
     it('refuses a checklist stage ② did not brief — a carried verdict cannot be overwritten', async () => {
         const dir = briefedDir();
         stamps.write(dir, new ReviewIdentityStamp('other', 'codex', 'sess-1', 'agent-9', 'default', dir, new Date().toISOString()));
-        await expect(command().run(new WriteReviewOptions('other', GREEN.replace('security', 'other'), dir))).rejects.toThrow(/was not briefed/);
+        await expect(command().run(new WriteReviewOptions('other', GREEN.replace('security', 'other'), dir, PR_STAGE))).rejects.toThrow(/was not briefed/);
     });
 
     it('refuses a verdict with a field outside the schema, naming it', async () => {
         const dir = briefedDir();
         hookStamp(dir, 'claude-code', 'agent-3');
         const withOverride = JSON.stringify({ id: 'security', status: 'red', agent: 'claude', model: 'opus', output: 'x', override: 'ok' });
-        await expect(command().run(new WriteReviewOptions('security', withOverride, dir))).rejects.toThrow(/"override" is not a verdict field/);
+        await expect(command().run(new WriteReviewOptions('security', withOverride, dir, PR_STAGE))).rejects.toThrow(/"override" is not a verdict field/);
     });
 });
 
@@ -194,28 +196,28 @@ describe('wp-write-review holds the reviewer-round budget (issues #1051, #1053)'
     it('an IN-cap run proceeds: --check says so (and that it is the FINAL round), and the verdict is recorded', async () => {
         const dir = briefedDir(1);
         const out = vi.spyOn(process.stdout, 'write').mockImplementation((): boolean => true);
-        await command().check(new ReviewBudgetCheckOptions('security', dir));
+        await command().check(new ReviewBudgetCheckOptions('security', dir, PR_STAGE));
         expect(String(out.mock.calls[0]?.[0])).toContain('may be reviewed: this is review round 1 of at most 1');
         expect(String(out.mock.calls[0]?.[0])).toContain('FINAL round');
         out.mockRestore();
         hookStamp(dir, 'claude-code', 'agent-1');
-        await quietly((): Promise<void> => command().run(new WriteReviewOptions('security', GREEN, dir)));
+        await quietly((): Promise<void> => command().run(new WriteReviewOptions('security', GREEN, dir, PR_STAGE)));
         expect(fs.existsSync(reviewJson.checklistResultPath(reviewJson.summaryJsonPath(dir, 'dean-feat'), 'security', 1))).toBe(true);
     });
 
     it('a second verdict for the same round is refused — by --check and by the submission — and overwrites nothing', async () => {
         const dir = briefedDir(1);
         hookStamp(dir, 'claude-code', 'agent-1');
-        await quietly((): Promise<void> => command().run(new WriteReviewOptions('security', GREEN, dir)));
+        await quietly((): Promise<void> => command().run(new WriteReviewOptions('security', GREEN, dir, PR_STAGE)));
         const verdictPath = reviewJson.checklistResultPath(reviewJson.summaryJsonPath(dir, 'dean-feat'), 'security', 1);
         const before = fs.readFileSync(verdictPath, 'utf8');
 
         const refusal = 'I am not allowed to review security: it already has a verdict for review round 1';
-        await expect(command().check(new ReviewBudgetCheckOptions('security', dir))).rejects.toThrow(refusal);
+        await expect(command().check(new ReviewBudgetCheckOptions('security', dir, PR_STAGE))).rejects.toThrow(refusal);
         hookStamp(dir, 'claude-code', 'agent-2');
-        await expect(command().run(new WriteReviewOptions('security', YELLOW, dir))).rejects.toThrow(refusal);
-        await expect(command().check(new ReviewBudgetCheckOptions('security', dir))).rejects.toThrow(/report this refusal, verbatim/);
-        await expect(command().check(new ReviewBudgetCheckOptions('security', dir))).rejects.not.toThrow(/end (your|the) turn/i);
+        await expect(command().run(new WriteReviewOptions('security', YELLOW, dir, PR_STAGE))).rejects.toThrow(refusal);
+        await expect(command().check(new ReviewBudgetCheckOptions('security', dir, PR_STAGE))).rejects.toThrow(/report this refusal, verbatim/);
+        await expect(command().check(new ReviewBudgetCheckOptions('security', dir, PR_STAGE))).rejects.not.toThrow(/end (your|the) turn/i);
         expect(fs.readFileSync(verdictPath, 'utf8')).toBe(before);
     });
 
@@ -223,7 +225,7 @@ describe('wp-write-review holds the reviewer-round budget (issues #1051, #1053)'
         const dir = briefedDir(1);
         atRound(dir, 2);
         hookStamp(dir, 'claude-code', 'agent-1');
-        await expect(command().run(new WriteReviewOptions('security', GREEN, dir)))
+        await expect(command().run(new WriteReviewOptions('security', GREEN, dir, PR_STAGE)))
             .rejects.toThrow('this briefing is for review round 2, above maxReviewerRounds (1)');
         expect(reviewJson.latestVerdictRound(reviewJson.summaryJsonPath(dir, 'dean-feat'), 'security')).toBe(0);
     });
@@ -231,10 +233,10 @@ describe('wp-write-review holds the reviewer-round budget (issues #1051, #1053)'
     it('round 2 of 2 records a NEW file beside round 1 — every round is kept', async () => {
         const dir = briefedDir(2);
         hookStamp(dir, 'claude-code', 'agent-1');
-        await quietly((): Promise<void> => command().run(new WriteReviewOptions('security', RED, dir)));
+        await quietly((): Promise<void> => command().run(new WriteReviewOptions('security', RED, dir, PR_STAGE)));
         atRound(dir, 2);
         hookStamp(dir, 'claude-code', 'agent-2');
-        await quietly((): Promise<void> => command().run(new WriteReviewOptions('security', YELLOW, dir)));
+        await quietly((): Promise<void> => command().run(new WriteReviewOptions('security', YELLOW, dir, PR_STAGE)));
         const summaryPath = reviewJson.summaryJsonPath(dir, 'dean-feat');
         expect(JSON.parse(fs.readFileSync(reviewJson.checklistResultPath(summaryPath, 'security', 1), 'utf8')).status).toBe('red');
         expect(JSON.parse(fs.readFileSync(reviewJson.checklistResultPath(summaryPath, 'security', 2), 'utf8')).status).toBe('yellow');
@@ -253,16 +255,16 @@ describe('wp-write-review fits the color to the round (issue #1053)', () => {
     it('with maxReviewerRounds: 1, refuses RED and names ORANGE — and records nothing', async () => {
         const dir = briefedDir(1);
         hookStamp(dir, 'claude-code', 'agent-1');
-        await expect(command().run(new WriteReviewOptions('security', RED, dir))).rejects.toThrow(/"status": "red" is not allowed: review round 1 of 1 is the FINAL round/);
+        await expect(command().run(new WriteReviewOptions('security', RED, dir, PR_STAGE))).rejects.toThrow(/"status": "red" is not allowed: review round 1 of 1 is the FINAL round/);
         hookStamp(dir, 'claude-code', 'agent-1');
-        await expect(command().run(new WriteReviewOptions('security', RED, dir))).rejects.toThrow(/Mark anything that must be fixed "orange"/);
+        await expect(command().run(new WriteReviewOptions('security', RED, dir, PR_STAGE))).rejects.toThrow(/Mark anything that must be fixed "orange"/);
         expect(reviewJson.latestVerdictRound(reviewJson.summaryJsonPath(dir, 'dean-feat'), 'security')).toBe(0);
     });
 
     it('with maxReviewerRounds: 1, accepts ORANGE', async () => {
         const dir = briefedDir(1);
         hookStamp(dir, 'claude-code', 'agent-1');
-        await quietly((): Promise<void> => command().run(new WriteReviewOptions('security', ORANGE, dir)));
+        await quietly((): Promise<void> => command().run(new WriteReviewOptions('security', ORANGE, dir, PR_STAGE)));
         const verdictPath = reviewJson.checklistResultPath(reviewJson.summaryJsonPath(dir, 'dean-feat'), 'security', 1);
         expect(JSON.parse(fs.readFileSync(verdictPath, 'utf8')).status).toBe('orange');
     });
@@ -270,9 +272,9 @@ describe('wp-write-review fits the color to the round (issue #1053)', () => {
     it('before the final round, refuses ORANGE and names RED — a re-review is still paid for', async () => {
         const dir = briefedDir(2);
         hookStamp(dir, 'claude-code', 'agent-1');
-        await expect(command().run(new WriteReviewOptions('security', ORANGE, dir))).rejects.toThrow(/"status": "orange" is only for the FINAL review round/);
+        await expect(command().run(new WriteReviewOptions('security', ORANGE, dir, PR_STAGE))).rejects.toThrow(/"status": "orange" is only for the FINAL review round/);
         hookStamp(dir, 'claude-code', 'agent-1');
-        await quietly((): Promise<void> => command().run(new WriteReviewOptions('security', RED, dir)));
+        await quietly((): Promise<void> => command().run(new WriteReviewOptions('security', RED, dir, PR_STAGE)));
         const verdictPath = reviewJson.checklistResultPath(reviewJson.summaryJsonPath(dir, 'dean-feat'), 'security', 1);
         expect(JSON.parse(fs.readFileSync(verdictPath, 'utf8')).status).toBe('red');
     });
@@ -326,7 +328,7 @@ describe('linked-worktree hook-to-writer routing (#1105)', () => {
         const stamp = JSON.parse(fs.readFileSync(stampPath, 'utf8'));
         expect(stamp.cwd).toBe(target);
         expect(stamp.sessionId).toBe('fixture-session');
-        await command().run(new WriteReviewOptions('security', GREEN, target));
+        await command().run(new WriteReviewOptions('security', GREEN, target, PR_STAGE));
         const record = provenance.read(
             reviewJson.summaryJsonPath(target, 'dean-feat'),
             'security',
@@ -343,7 +345,7 @@ describe('linked-worktree hook-to-writer routing (#1105)', () => {
     it('still refuses a coordinator routed into a worktree', async () => {
         const [primary, target] = await worktrees();
         await submitHook(primary, target, '');
-        await expect(command().run(new WriteReviewOptions('security', GREEN, target))).rejects.toThrow(
+        await expect(command().run(new WriteReviewOptions('security', GREEN, target, PR_STAGE))).rejects.toThrow(
             /COORDINATING agent/,
         );
         expect(stamps.take(target, 'security')).toBeNull();

@@ -73,20 +73,35 @@ export class ReviewStageReceipt {
 export class ReviewStageReceiptService {
     constructor(private readonly reviewJsonService: ReviewJsonService) {}
 
+    /** The PR flow's receipt: `<tree>/.webpieces/pr-review/<feature>/review-stage.json`. */
     receiptPath(repoRoot: string, featureName: string): string {
         return path.join(this.reviewJsonService.prDirFor(repoRoot, featureName), RECEIPT_FILE);
     }
 
     write(repoRoot: string, featureName: string, receipt: ReviewStageReceipt): string {
-        const p = this.receiptPath(repoRoot, featureName);
+        return this.writeIn(this.reviewJsonService.prDirFor(repoRoot, featureName), receipt);
+    }
+
+    /** The PR flow's receipt, or null when stage ② never ran (or left something unreadable behind). */
+    read(repoRoot: string, featureName: string): ReviewStageReceipt | null {
+        return this.readIn(this.reviewJsonService.prDirFor(repoRoot, featureName));
+    }
+
+    /**
+     * Write the receipt into ANY review directory — the PR flow's `pr-review/<feature>/`, or a design's
+     * `design-review/<slug>/` (#1529), whose receipt has the same shape: `headSha` is the design's content
+     * hash and the build fields stay empty.
+     */
+    writeIn(dir: string, receipt: ReviewStageReceipt): string {
+        const p = path.join(dir, RECEIPT_FILE);
         fs.mkdirSync(path.dirname(p), { recursive: true });
         fs.writeFileSync(p, JSON.stringify(receipt, null, 2) + '\n');
         return p;
     }
 
-    /** The receipt, or null when stage ② never ran (or left something unreadable behind). */
-    read(repoRoot: string, featureName: string): ReviewStageReceipt | null {
-        const p = this.receiptPath(repoRoot, featureName);
+    /** The receipt in `dir`, or null when none was written there (or it is unreadable). */
+    readIn(dir: string): ReviewStageReceipt | null {
+        const p = path.join(dir, RECEIPT_FILE);
         if (!fs.existsSync(p)) return null;
         // webpieces-disable no-unmanaged-exceptions -- chokepoint: an unreadable receipt is treated as absent, which re-runs stage ②
         // eslint-disable-next-line @webpieces/no-unmanaged-exceptions

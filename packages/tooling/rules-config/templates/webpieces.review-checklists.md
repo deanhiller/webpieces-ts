@@ -118,6 +118,14 @@ actually submitted — and then a red from it opens the next round like any othe
 > the array into `webpieces.config.json` and make each entry's `doc` repo-relative (they used to resolve
 > relative to the index doc). There is no compatibility mode — fix the config and move on.
 
+## Design checklists — `commands.start-work.checklists`
+
+The same `{ id, doc, required, patterns? }` entries, under `commands.start-work`, review a DESIGN before any
+code is written (`pnpm wp-review-design <tracker> <number>`). Their `patterns` match the paths the design
+DECLARES in `design.json`, not a diff. The reviewer, rounds, verdicts and provenance are this document's;
+only the stage differs, so every reviewer command carries `--stage design`. See
+`webpieces.design-review.md` for the lifecycle.
+
 ## The one command you run
 
 ```bash

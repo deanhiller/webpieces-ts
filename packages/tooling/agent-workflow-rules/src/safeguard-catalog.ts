@@ -9,5 +9,7 @@ export const safeguardCatalog: readonly SafeguardDefinition[] = [
     new SafeguardDefinition('commit-message-substitution-guard', 'fixed', 'Reject shell substitution in commit messages.'),
     new SafeguardDefinition('build-output-pipe-guard', 'fixed', 'Preserve build evidence instead of piping away its output.'),
     new SafeguardDefinition('wait-spin-guard', 'fixed', 'Reject shell wait loops that spin without progress.'),
+    new SafeguardDefinition('work-phase-guard', 'fixed', 'While commands.start-work is ON, refuse code edits until the work leaves its DESIGN phase (inert at maxDesignRounds 0).'),
+    new SafeguardDefinition('work-phase-bash-guard', 'fixed', 'While commands.start-work is ON, refuse hand-written git config writes of the work record (inert at maxDesignRounds 0).'),
     new SafeguardDefinition('whole-repo-build-guard', 'fixed', 'Refuse a whole-monorepo build and name the affected-scoped command instead.'),
 ];

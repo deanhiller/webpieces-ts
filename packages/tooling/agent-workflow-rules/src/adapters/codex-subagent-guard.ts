@@ -2,7 +2,7 @@ import * as path from 'path';
 
 import { Option, RuleFailError, StartWorkConfig, loadAndValidate, renderRuleFailForAi } from '@webpieces/rules-config';
 import { BranchStartCure } from '../core/rules/branch-start-cure';
-import { PR_REVIEW_DIR, WEBPIECES_TMP_DIR } from '@webpieces/tooling-common';
+import { DESIGN_REVIEW_DIR, PR_REVIEW_DIR, WEBPIECES_TMP_DIR } from '@webpieces/tooling-common';
 import { WRITE_REVIEW_BIN } from '@webpieces/repo-workflow-core';
 
 import { AgentHookEvent, FileOperation } from '@webpieces/hook-runtime';
@@ -196,18 +196,19 @@ export class CodexSubagentSharedTreeGuard {
             `A Codex subagent is writing review state directly: ${targets}\n\n` +
             `A reviewer verdict is never written as a file. Submit it through ${WRITE_REVIEW_BIN}, which ` +
             `validates it and records who wrote it — a review-round<N>-<id>.json written any other way is rejected ` +
-            `by pnpm wp-finish-upsert-pr.`,
+            `by pnpm wp-finish-upsert-pr and pnpm wp-finish-design.`,
             undefined,
             undefined,
             [
-                new Option(`Submit the verdict JSON on stdin: pnpm ${WRITE_REVIEW_BIN} --checklist <id> <<'EOF' … EOF (or --file <a path OUTSIDE this tree>)`, true),
+                new Option(`Submit the verdict JSON on stdin: pnpm ${WRITE_REVIEW_BIN} --checklist <id> <<'EOF' … EOF (or --file <a path OUTSIDE this tree>); a DESIGN verdict adds --stage design`, true),
             ],
         );
     }
 
+    // pr-review/ and design-review/ (#1529): both hold verdicts that only wp-write-review may write.
     private isReviewState(file: string, root: string): boolean {
-        const reviewDir = path.join(root, WEBPIECES_TMP_DIR, PR_REVIEW_DIR) + path.sep;
-        return file.startsWith(reviewDir);
+        return [PR_REVIEW_DIR, DESIGN_REVIEW_DIR].some((dir: string): boolean =>
+            file.startsWith(path.join(root, WEBPIECES_TMP_DIR, dir) + path.sep));
     }
 
     private isInside(file: string, root: string): boolean {

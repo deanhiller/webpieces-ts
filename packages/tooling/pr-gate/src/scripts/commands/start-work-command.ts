@@ -2,20 +2,18 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { injectable, bindingScopeValues } from 'inversify';
 import { BuildsLog, Option, RuleFailError, StartWorkConfig, WP_START_UPSERT_PR, loadAndValidate } from '@webpieces/rules-config';
-import { DETACHED_HEAD, DotWebpieces, GitCheckout, GitProcessApi, GitResultDto, TimerApi } from '@webpieces/tooling-common';
-import { BranchIdentity, PHASE_DESIGN, PHASE_IMPLEMENT, WorkRecord, WorkRecordService } from '@webpieces/repo-workflow-core';
+import { DESIGN_REVIEW_DIR, DETACHED_HEAD, DotWebpieces, GitCheckout, GitProcessApi, GitResultDto, TimerApi } from '@webpieces/tooling-common';
+import { BranchIdentity, DESIGN_FILE, PHASE_DESIGN, PHASE_IMPLEMENT, WorkRecord, WorkRecordReader, WorkRecordService } from '@webpieces/repo-workflow-core';
 
 import { BranchNaming } from '../workflow/branch-naming';
-import { AiHarnessEnv } from '../workflow/ai-harness-env';
 import { WorkTicket } from '../workflow/work-ticket';
 import { WorkPhaseEvent, WorkPhaseLog } from '../workflow/work-phase-log';
+import { DESIGN_SCHEMA } from '../workflow/design-doc';
 
 /** The rule name every wp-start-work refusal is reported under, so it is greppable from a transcript. */
 export const START_WORK_RULE = 'wp-start-work';
 /** The two kinds of work `--kind` accepts; `commands.start-work.prompts` has one prompt per kind. */
 export const START_WORK_KINDS: readonly string[] = ['bug', 'feature'];
-/** Where a design lives, per tree and per branch slug: `<tree>/.webpieces/design-review/<slug>/`. */
-export const DESIGN_REVIEW_DIR = 'design-review';
 /** The prefix of a branch the Claude Code harness creates for an isolated subagent worktree. */
 export const HARNESS_BRANCH_PREFIX = 'worktree-agent-';
 
@@ -28,18 +26,6 @@ const ARCHITECTURE_FILES: readonly string[] = ['architecture/build-deps.md', 'ar
 const IN_PROGRESS_MARKERS: readonly string[] = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'BISECT_LOG'];
 // Backup suffixes wp-cleanup deletes, and the retired generation marker branch-creation-guard reserves.
 const RESERVED_SUFFIX = /(?:Squash|PreMerge\d*|wp\d+)$/;
-
-const DESIGN_SCHEMA =
-    '{\n' +
-    '  "kind": "bug | feature",\n' +
-    '  "title": "…",\n' +
-    '  "problem": "…",\n' +
-    '  "design": "markdown: data flow, failure modes, offline and slow-network behaviour, alternatives rejected",\n' +
-    '  "projectsToChange": [ { "project": "<nx project>", "why": "…" } ],\n' +
-    '  "filesToChange": [ { "path": "<repo-relative>", "change": "add | modify | delete", "why": "…" } ],\n' +
-    '  "testPlan": "feature tests (.claude/rules/feature-testing.md)"\n' +
-    '}\n' +
-    'Either list may be empty, but not both; a project counts as one file.';
 
 /** `pnpm wp-start-work <tracker> <number> --branch <name> --kind bug|feature [--adopt] [--worktree <abs dir>]`. Data-only. */
 export class StartWorkOptions {
@@ -96,6 +82,7 @@ export class StartWorkCommand {
         private readonly git: GitProcessApi,
         private readonly checkout: GitCheckout,
         private readonly records: WorkRecordService,
+        private readonly reader: WorkRecordReader,
         private readonly phaseLog: WorkPhaseLog,
         private readonly branchNaming: BranchNaming,
         private readonly buildsLog: BuildsLog,
@@ -113,8 +100,8 @@ export class StartWorkCommand {
 
         const outcome = await this.startBranch(options, startTree, startWork);
         const ticket = options.ticket;
-        const existing = ticket.isNone() ? null : this.records.read(outcome.tree, ticket.label);
-        const rerun = existing !== null && this.records.ticketOfBranch(outcome.tree, options.branch) === ticket.label;
+        const existing = ticket.isNone() ? null : this.reader.read(outcome.tree, ticket.label);
+        const rerun = existing !== null && this.reader.ticketOfBranch(outcome.tree, options.branch) === ticket.label;
         const record = existing ?? this.newRecord(options, outcome, startWork);
         if (!ticket.isNone()) {
             if (existing === null) await this.records.write(outcome.tree, record);
@@ -127,7 +114,8 @@ export class StartWorkCommand {
 
     private newRecord(options: StartWorkOptions, outcome: BranchOutcome, startWork: StartWorkConfig): WorkRecord {
         const phase = startWork.enabled && !options.adopt ? PHASE_DESIGN : PHASE_IMPLEMENT;
-        return new WorkRecord(options.ticket.label, phase, options.kind, new Date(this.timer.now()).toISOString(), outcome.tree);
+        return new WorkRecord(options.ticket.label, phase, options.kind, new Date(this.timer.now()).toISOString(),
+            this.designDirFor(options.branch, outcome.tree));
     }
 
     private assertArgs(options: StartWorkOptions, startWork: StartWorkConfig): void {
@@ -217,7 +205,7 @@ export class StartWorkCommand {
     // A branch that already has commits is ADOPTED, never silently put back into DESIGN.
     private assertAdoptable(options: StartWorkOptions, startWork: StartWorkConfig, commits: number, tree: string): void {
         if (commits === 0 || options.adopt || !startWork.enabled) return;
-        if (!options.ticket.isNone() && this.records.ticketOfBranch(tree, options.branch) === options.ticket.label) return;
+        if (!options.ticket.isNone() && this.reader.ticketOfBranch(tree, options.branch) === options.ticket.label) return;
         throw new RuleFailError(START_WORK_RULE,
             `This branch already has ${commits} commit(s) not on origin/main, so its design phase is over. Nothing was changed.`,
             undefined, undefined, [
@@ -257,20 +245,13 @@ export class StartWorkCommand {
 
     // eslint-disable-next-line @typescript-eslint/max-params
     private log(options: StartWorkOptions, outcome: BranchOutcome, startWork: StartWorkConfig, event: string, record: WorkRecord, base: string): void {
-        const harness = this.harness();
-        const agent = this.checkout.isLinkedWorktree(outcome.tree) ? 'subagent' : 'coordinator';
+        const harness = this.phaseLog.harness();
+        const agent = this.phaseLog.agentRole(outcome.tree);
         const detail = event === 'START'
             ? `phase=${record.phase} base=${base || '-'} wp=${this.buildsLog.executingVersion()}${options.adopt ? ' adopted=true' : ''}`
             : `phase=${record.phase}`;
         this.phaseLog.append(outcome.tree, new WorkPhaseEvent(options.ticket.label, options.branch, options.kind,
             harness, agent, startWork.stamp(), event, detail));
-    }
-
-    private harness(): string {
-        const present = new AiHarnessEnv().present(process.env);
-        if (present.some((name: string): boolean => name.startsWith('CODEX'))) return 'codex';
-        if (present.length > 0) return 'claude';
-        return 'human';
     }
 
     // eslint-disable-next-line @typescript-eslint/max-params
@@ -285,16 +266,21 @@ export class StartWorkCommand {
         const prompts = [startWork.prompts.common, options.kind === 'bug' ? startWork.prompts.bug : startWork.prompts.feature]
             .filter((prompt: string): boolean => prompt.trim() !== '');
         if (prompts.length > 0) lines.push('This repo asks (commands.start-work.prompts):', ...prompts.map((p: string): string => `  ${p}`), '');
-        if (record.phase === PHASE_DESIGN) lines.push(...this.designSection(options.branch, outcome.tree));
-        lines.push(this.nextStep(record));
+        if (record.phase === PHASE_DESIGN) lines.push(...this.designSection(record));
+        lines.push(this.nextStep(record, options.ticket.args));
         return this.withArchitecture(lines.join('\n'), outcome.tree);
     }
 
-    private designSection(branch: string, tree: string): string[] {
-        const dir = this.dotDir.treeFile(tree, DESIGN_REVIEW_DIR, this.branchNaming.baseBranchName(branch).replace(/\//g, '-'));
+    // `<tree>/.webpieces/design-review/<slug>/` — the same slug pr-review/<slug>/ uses (AiBranchName).
+    private designDirFor(branch: string, tree: string): string {
+        return this.dotDir.treeFile(tree, DESIGN_REVIEW_DIR, this.branchNaming.baseBranchName(branch).replace(/\//g, '-'));
+    }
+
+    private designSection(record: WorkRecord): string[] {
+        const dir = record.designDir;
         return [
             'This work starts in the DESIGN phase. Say WHAT you will change before changing it:',
-            `  design: ${path.join(dir, 'design.json')}`,
+            `  design: ${path.join(dir, DESIGN_FILE)}`,
             `  spike:  ${path.join(dir, 'spike')}${path.sep}   (experiments that settle the design go here — gitignored, never shipped)`,
             'design.json schema:',
             DESIGN_SCHEMA,
@@ -302,9 +288,12 @@ export class StartWorkCommand {
         ];
     }
 
-    private nextStep(record: WorkRecord): string {
+    private nextStep(record: WorkRecord, ticketArgs: string): string {
         const after = `then edit, commit, and post the PR with \`${WP_START_UPSERT_PR}\`.`;
-        if (record.phase === PHASE_DESIGN) return `Next: write design.json above, ${after}`;
+        if (record.phase === PHASE_DESIGN) {
+            return `Next: write design.json above, then run \`pnpm wp-review-design ${ticketArgs}\`. Code edits are refused until it ` +
+                'moves this work to IMPLEMENT (it skips the review when you declare fewer than commands.start-work.designReviewMinFiles).';
+        }
         return `Next: ${after}`;
     }
 

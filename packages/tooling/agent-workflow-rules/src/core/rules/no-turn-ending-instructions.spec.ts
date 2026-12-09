@@ -13,7 +13,8 @@ import { renderL2Doc } from '../l2-doc';
 import { renderGuardMatrixDoc } from '../l0-matrix';
 import { L0ToolingDoc } from '../l0-tooling-doc';
 import { GuardIndexDoc } from '../guard-index-doc';
-import { loadKeylessBashRules } from '../load-rules';
+import { loadKeylessBashRules, loadKeylessFileRules } from '../load-rules';
+import { renderEveryWorkPhaseDeny } from './work-phase-guard.spec';
 import { renderShim } from '../../bin/shim';
 import { shimStaleDenyReason } from '../../bin/shim-deny-reason';
 
@@ -211,8 +212,11 @@ const ruleHints = (commands = buildCommandsConfig(undefined), tag = ''): Map<str
                 commands,
             ),
         ),
-        ...loadKeylessBashRules('pnpm wp-build'),
+        ...loadKeylessBashRules('pnpm wp-build', commands.startWork),
+        ...loadKeylessFileRules(commands.startWork),
     ];
+    // #1529: the DESIGN-phase lock only exists while start-work is ON; render every deny it can print.
+    if (commands.startWork.enabled) for (const [where, text] of renderEveryWorkPhaseDeny(commands.startWork)) hints.set(`${tag}${where}`, text);
     for (const rule of rules) {
         hints.set(`${tag}${rule.name}.description`, rule.description);
         hints.set(`${tag}${rule.name}.fixHint.violation`, rule.fixHint.violation);
@@ -268,6 +272,8 @@ describe('no agent-workflow-rules surface tells an AI to end its turn', () => {
         const hints = ruleHints(START_WORK_ON_COMMANDS, 'start-work-on:');
         expect([...hints.keys()].some((key: string): boolean => key.includes('.lock['))).toBe(true);
         expect([...hints.values()].some((text: string): boolean => text.includes('pnpm wp-start-work'))).toBe(true);
+        expect([...hints.keys()].filter((key: string): boolean => key.includes('work-phase-guard.deny'))).toHaveLength(3);
+        expect([...hints.keys()].some((key: string): boolean => key.includes('work-phase-bash-guard.deny'))).toBe(true);
         for (const [where, text] of hints) {
             expect(offends(text), `${where} tells the agent to end its turn`).toBe(false);
         }

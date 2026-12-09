@@ -9,6 +9,7 @@ import { toError } from '@webpieces/tooling-common/to-error';
 import { SummaryJsonSchemaRenderer } from './summary-json-schema-renderer';
 import { AddressedIssuesParser } from './addressed-issues-parser';
 import { VerdictSchemaRenderer } from './verdict-schema-renderer';
+import { PR_STAGE, ReviewStageName } from './review-stage';
 import { ChecklistOverride, ChecklistOverrideService, checklistOverrideService } from './checklist-override';
 import {
     VERDICT_GREEN,
@@ -573,7 +574,7 @@ export class ReviewJsonService {
                 // exemption: once an optional reviewer RUNS, its refusal counts.
                 if (!req.required) continue;
                 const doc = req.doc.trim() !== '' ? ` Read: ${req.doc}.` : '';
-                errors.push(`Checklist "${req.id}" MATCHED this diff but has no verdict. Spawn the "${req.reviewer.agentName}" subagent to review it; ` + `IT submits the verdict with ${this.submitCommand(req.id)} — nobody writes ${this.checklistFileName(req.id)} by hand.${doc}`);
+                errors.push(`Checklist "${req.id}" MATCHED this diff but has no verdict. Spawn the "${req.reviewer.agentName}" subagent to review it; ` + `IT submits the verdict with ${this.submitCommand(req.id, PR_STAGE)} — nobody writes ${this.checklistFileName(req.id)} by hand.${doc}`);
             }
         }
         return errors;
@@ -594,13 +595,13 @@ export class ReviewJsonService {
      * file, and the complaint raised against a malformed verdict — now comes from here. It ends with the
      * ONE way a verdict is submitted (`wp-write-review`, issue #863), never a file path to write.
      */
-    renderVerdictSchema(id: string, indent = '      '): string {
-        return new VerdictSchemaRenderer().render(id, indent);
+    renderVerdictSchema(id: string, stage: ReviewStageName, indent = '      '): string {
+        return new VerdictSchemaRenderer().render(id, stage, indent);
     }
 
     /** THE command that submits one checklist's verdict (issue #863) — see VerdictSchemaRenderer. */
-    submitCommand(id: string): string {
-        return new VerdictSchemaRenderer().submitCommand(id);
+    submitCommand(id: string, stage: ReviewStageName): string {
+        return new VerdictSchemaRenderer().submitCommand(id, stage);
     }
 
     // Unreadable objects retain their format complaint; absent/unparseable verdicts return null.
@@ -646,7 +647,7 @@ export class ReviewJsonService {
     ): string {
         // The ONE renderer — see renderVerdictSchema. A second copy here is what let the old `success` shape
         // survive in print after it was removed from the parser.
-        const shape = this.renderVerdictSchema(id);
+        const shape = this.renderVerdictSchema(id, PR_STAGE);
         if ('override' in raw) {
             return (
                 `Checklist "${id}" wrote its verdict with the MOVED "override" field. A ship-anyway ` +

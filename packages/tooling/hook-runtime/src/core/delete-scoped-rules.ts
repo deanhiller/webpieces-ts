@@ -15,7 +15,12 @@ import { ToolKind } from '../protocol';
  * exports, and rules that keep a doc in step with the file it documents. Deleting a file is precisely
  * when those two go stale.
  */
-const DELETE_SCOPED_RULES: ReadonlySet<string> = new Set([]);
+//
+// The one rule a human DID opt in (#1529): `work-phase-guard`, the DESIGN-phase lock. Deleting a file is
+// a code change exactly like writing one, and the lock exists to stop code changes before the design is
+// reviewed — so a Codex `*** Delete File:` is judged by it. It reads no content, so the objection above
+// does not apply.
+const DELETE_SCOPED_RULES: ReadonlySet<string> = new Set(['work-phase-guard']);
 
 export class DeleteScopedRules {
     /**

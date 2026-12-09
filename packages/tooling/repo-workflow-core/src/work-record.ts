@@ -8,10 +8,13 @@ export const WORK_SECTION = 'wpwork';
 /** The per-branch key naming the ticket a branch works on: `[branch "<b>"] wpTicket = <ticket>`. */
 export const BRANCH_TICKET_KEY = 'wpTicket';
 
-/** The phases of a piece of work (#1529). PR 1 only ever writes DESIGN and IMPLEMENT. */
+/** The phases of a piece of work (#1529). */
 export const PHASE_DESIGN = 'DESIGN';
 export const PHASE_DESIGN_REVIEW = 'DESIGN_REVIEW';
 export const PHASE_IMPLEMENT = 'IMPLEMENT';
+
+/** The design file every design phase is about, inside the work's design dir. */
+export const DESIGN_FILE = 'design.json';
 
 // git refuses a config write while another writer holds `config.lock`. Two agents starting work at the
 // same moment is the normal case for a /full-cycle fan-out, so a lock is retried, never reported first.
@@ -35,16 +38,36 @@ export class WorkRecord {
     readonly kind: string;
     /** ISO-8601, when the work started. */
     readonly startedAt: string;
-    /** The tree whose `.webpieces/design-review/<slug>/` holds this work's design. */
-    readonly designTree: string;
+    /**
+     * The ABSOLUTE `<tree>/.webpieces/design-review/<slug>/` holding this work's design.json and its
+     * review files. Recorded once, by the branch that started the work, so every later reader — the phase
+     * guard, wp-review-design, wp-write-review --stage design, a joined helper on another branch — names
+     * the same directory without re-deriving a slug from whichever branch it happens to stand on.
+     */
+    readonly designDir: string;
 
     // eslint-disable-next-line @typescript-eslint/max-params
-    constructor(ticket: string, phase: string, kind: string, startedAt: string, designTree: string) {
+    constructor(ticket: string, phase: string, kind: string, startedAt: string, designDir: string) {
         this.ticket = ticket;
         this.phase = phase;
         this.kind = kind;
         this.startedAt = startedAt;
-        this.designTree = designTree;
+        this.designDir = designDir;
+    }
+
+    /** `<designDir>/design.json`. */
+    designPath(): string {
+        return path.join(this.designDir, DESIGN_FILE);
+    }
+
+    /**
+     * `gh-1529` → `gh 1529`: the `<tracker> <number>` a `wp-*` command takes back. The record is keyed by
+     * the sanitized `<tracker>-<number>` label; trackers are one word, so the FIRST dash is the separator
+     * (`linear-one-5705` → `linear one-5705`).
+     */
+    ticketArgs(): string {
+        const dash = this.ticket.indexOf('-');
+        return dash <= 0 ? this.ticket : `${this.ticket.slice(0, dash)} ${this.ticket.slice(dash + 1)}`;
     }
 }
 
@@ -54,27 +77,21 @@ export class ConfigSection {
 }
 
 /**
- * Reads and writes the work record (#1529).
+ * READS the work record (#1529) with ZERO processes.
  *
- * ─── Reading: ZERO processes ───────────────────────────────────────────────────────────────────────
- * The guard hook will read the phase on every edit, and `hook-git-spawn-budget.spec.ts` pins ZERO git
- * processes per hook call, so the reader never runs `git config`. It parses `<commonDir>/config` straight
- * from the filesystem (GitCheckout's process-wide, zero-spawn location answer). The writer below writes
+ * The phase guard reads it on every edit, and `hook-git-spawn-budget.spec.ts` pins ZERO git processes
+ * per hook call, so this never runs `git config`. It parses `<commonDir>/config` straight from the
+ * filesystem (GitCheckout's process-wide, zero-spawn location answer). {@link WorkRecordService} writes
  * plain keys only, so the parser needs no `[include]` / `config.worktree` resolution; git itself moves a
  * `branch.<b>` section on `branch -m` and deletes it with `branch -D`, so a reaped branch leaves no
  * stale record.
  *
- * ─── Writing: through GitProcessApi ────────────────────────────────────────────────────────────────
- * `git config` owns the file's locking and quoting; a `config.lock` held by a concurrent writer is
- * retried with jitter through the injected TimerApi (never a real sleep).
+ * A separate class from the writer because the hook has no GitProcessApi or TimerApi to hand a writer,
+ * and must never be able to spawn one.
  */
 @injectable(bindingScopeValues.Singleton)
-export class WorkRecordService {
-    constructor(
-        private readonly git: GitProcessApi,
-        private readonly timer: TimerApi,
-        private readonly checkout: GitCheckout = gitCheckout,
-    ) {}
+export class WorkRecordReader {
+    constructor(private readonly checkout: GitCheckout = gitCheckout) {}
 
     /** The work recorded for `ticket` in `startDir`'s repository, or null. Zero processes. */
     read(startDir: string, ticket: string): WorkRecord | null {
@@ -82,7 +99,7 @@ export class WorkRecordService {
         if (section === undefined) return null;
         const value = (key: string): string => section.values.get(key.toLowerCase()) ?? '';
         if (value('phase') === '') return null;
-        return new WorkRecord(ticket, value('phase'), value('kind'), value('startedAt'), value('designTree'));
+        return new WorkRecord(ticket, value('phase'), value('kind'), value('startedAt'), value('designDir'));
     }
 
     /** The ticket `branch` works on, or null when the branch has no record. Zero processes. */
@@ -92,38 +109,10 @@ export class WorkRecordService {
         return ticket === undefined || ticket === '' ? null : ticket;
     }
 
-    /** Write (or overwrite) every field of `record` into the common config. */
-    async write(treeRoot: string, record: WorkRecord): Promise<void> {
-        const key = (field: string): string => `${WORK_SECTION}.${record.ticket}.${field}`;
-        await this.set(treeRoot, key('phase'), record.phase);
-        await this.set(treeRoot, key('kind'), record.kind);
-        await this.set(treeRoot, key('startedAt'), record.startedAt);
-        await this.set(treeRoot, key('designTree'), record.designTree);
-    }
-
-    /** Record that `branch` works on `ticket`. */
-    async tagBranch(treeRoot: string, branch: string, ticket: string): Promise<void> {
-        await this.set(treeRoot, `branch.${branch}.${BRANCH_TICKET_KEY}`, ticket);
-    }
-
-    private async set(treeRoot: string, key: string, value: string): Promise<void> {
-        for (let attempt = 1; ; attempt++) {
-            const result: GitResultDto = await this.git.run(['config', key, value], treeRoot);
-            if (result.ok) return;
-            if (!LOCK_ERROR.test(result.stderr) || attempt >= LOCK_ATTEMPTS) {
-                throw new InformAiError(
-                    `git config ${key} failed in ${treeRoot} (attempt ${attempt} of ${LOCK_ATTEMPTS}): ` +
-                    `${result.stderr.trim() || `exit ${result.code}`}. Nothing else about the work record was changed ` +
-                    'after this key; re-running the same wp-start-work command rewrites every key.');
-            }
-            await this.pause(LOCK_BASE_DELAY_MS * attempt + Math.floor(Math.random() * LOCK_BASE_DELAY_MS));
-        }
-    }
-
-    private pause(delayMs: number): Promise<void> {
-        return new Promise<void>((resolve: () => void): void => {
-            this.timer.scheduleHoldingProcess(delayMs, new TaskDto('retry a locked git config write', resolve));
-        });
+    /** The record of the work `branch` belongs to, or null when the branch (or its ticket) has none. */
+    forBranch(startDir: string, branch: string): WorkRecord | null {
+        const ticket = this.ticketOfBranch(startDir, branch);
+        return ticket === null ? null : this.read(startDir, ticket);
     }
 
     // `<commonDir>/config`, parsed into `section.subsection` (subsection case kept, as git does) → values.
@@ -158,5 +147,60 @@ export class WorkRecordService {
             return trimmed.slice(1, end > 0 ? end : undefined).replace(/\\(.)/g, '$1');
         }
         return trimmed.replace(/\s[#;].*$/, '');
+    }
+}
+
+/**
+ * WRITES the work record (#1529) through GitProcessApi — `git config` owns the file's locking and
+ * quoting; a `config.lock` held by a concurrent writer is retried with jitter through the injected
+ * TimerApi (never a real sleep). Reads go through {@link WorkRecordReader}.
+ */
+@injectable(bindingScopeValues.Singleton)
+export class WorkRecordService {
+    constructor(
+        private readonly git: GitProcessApi,
+        private readonly timer: TimerApi,
+    ) {}
+
+    /** Write (or overwrite) every field of `record` into the common config. */
+    async write(treeRoot: string, record: WorkRecord): Promise<void> {
+        await this.set(treeRoot, this.key(record.ticket, 'phase'), record.phase);
+        await this.set(treeRoot, this.key(record.ticket, 'kind'), record.kind);
+        await this.set(treeRoot, this.key(record.ticket, 'startedAt'), record.startedAt);
+        await this.set(treeRoot, this.key(record.ticket, 'designDir'), record.designDir);
+    }
+
+    /** Move the work for `ticket` to `phase` (wp-review-design / wp-finish-design). */
+    async setPhase(treeRoot: string, ticket: string, phase: string): Promise<void> {
+        await this.set(treeRoot, this.key(ticket, 'phase'), phase);
+    }
+
+    /** Record that `branch` works on `ticket`. */
+    async tagBranch(treeRoot: string, branch: string, ticket: string): Promise<void> {
+        await this.set(treeRoot, `branch.${branch}.${BRANCH_TICKET_KEY}`, ticket);
+    }
+
+    private key(ticket: string, field: string): string {
+        return `${WORK_SECTION}.${ticket}.${field}`;
+    }
+
+    private async set(treeRoot: string, key: string, value: string): Promise<void> {
+        for (let attempt = 1; ; attempt++) {
+            const result: GitResultDto = await this.git.run(['config', key, value], treeRoot);
+            if (result.ok) return;
+            if (!LOCK_ERROR.test(result.stderr) || attempt >= LOCK_ATTEMPTS) {
+                throw new InformAiError(
+                    `git config ${key} failed in ${treeRoot} (attempt ${attempt} of ${LOCK_ATTEMPTS}): ` +
+                    `${result.stderr.trim() || `exit ${result.code}`}. Nothing else about the work record was changed ` +
+                    'after this key; re-running the same wp-* command rewrites it.');
+            }
+            await this.pause(LOCK_BASE_DELAY_MS * attempt + Math.floor(Math.random() * LOCK_BASE_DELAY_MS));
+        }
+    }
+
+    private pause(delayMs: number): Promise<void> {
+        return new Promise<void>((resolve: () => void): void => {
+            this.timer.scheduleHoldingProcess(delayMs, new TaskDto('retry a locked git config write', resolve));
+        });
     }
 }

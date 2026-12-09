@@ -262,6 +262,8 @@ export {
     WP_BUILD_PUSH_DEV,
     WP_FINISH_PUSH_DEV,
     WP_START_WORK,
+    WP_REVIEW_DESIGN,
+    WP_FINISH_DESIGN,
     TICKET_ARGS,
 } from './sync-flow-guidance';
 
@@ -311,6 +313,8 @@ export {
     READ_TRUNCATION_LINES,
     ALL_DIFF_ONE_READ_LINES,
 } from './reviewer-instructions';
+export { PR_STAGE, DESIGN_STAGE, DESIGN_STAGE_FLAG } from './review-stage';
+export type { ReviewStageName } from './review-stage';
 export {
     GateTokenService,
     computeGateToken,

@@ -1,4 +1,5 @@
 import { injectable, bindingScopeValues } from 'inversify';
+import { PR_STAGE } from './review-stage';
 import { formatFileList } from './checklist-config';
 import {
     ChecklistReviewContext, RequiredChecklist, ReviewJsonService,
@@ -90,7 +91,7 @@ export class ChecklistInstructionsService {
         // handed this string can actually open it. Printing the raw config value would not resolve.
         if (req.doc.trim() !== '') lines.push(`      doc to read:  ${req.doc}`);
         for (const scopeLine of this.scope(req)) lines.push(`      ${scopeLine}`);
-        lines.push(`      submits via:  ${this.reviewJsonService.submitCommand(req.id)}`);
+        lines.push(`      submits via:  ${this.reviewJsonService.submitCommand(req.id, PR_STAGE)}`);
         lines.push(`      which writes: ${this.reviewJsonService.checklistResultPathTemplate(summaryPath, req.id)}  (N = the round stage ② briefed)`);
         return lines;
     }
@@ -123,7 +124,7 @@ export class ChecklistInstructionsService {
         return [
             'TELL EACH subagent to submit each of its verdicts with EXACTLY this format (there is NO "success" field —',
             'it was removed; "status" is a color so a reviewer can pass a change AND still raise a concern):',
-            ...this.reviewJsonService.renderVerdictSchema('<the checklist id>', '  ').split('\n'),
+            ...this.reviewJsonService.renderVerdictSchema('<the checklist id>', PR_STAGE, '  ').split('\n'),
         ];
     }
 

@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { BranchIdentity } from '@webpieces/repo-workflow-core';
-import { ChecklistInstructionsService, RequiredChecklist, ReviewerAgentPolicy, ReviewerBriefing, ReviewerInstructionsService, ReviewJsonService } from '@webpieces/rules-config';
+import { BranchIdentity, WorkRecord } from '@webpieces/repo-workflow-core';
+import { DesignLocation } from './design-locator';
+import { DesignReviewReport, DesignVerdict } from './design-review-report';
+import { ChecklistInstructionsService, DESIGN_STAGE, RequiredChecklist, ReviewerAgentPolicy, ReviewerBriefing, ReviewerInstructionsService, ReviewJsonService } from '@webpieces/rules-config';
 import { MEMORY_PRESSURE_WARN, MemorySampleDto } from '@webpieces/tooling-common';
 import { DaemonBuildRequest, DaemonLease } from '../buildd/build-daemon-client';
 import { DaemonConnection } from '../buildd/build-daemon-host-api';
@@ -84,6 +86,32 @@ const owedReviewer = (): ReviewerBriefing => {
     return briefing;
 };
 
+/** Every block the design phase (#1529) prints at an agent, keyed by the situation that produces it. */
+const renderEveryDesignBlock = (): Map<string, string> => {
+    const out = new Map<string, string>();
+    const instructions = new ReviewerInstructionsService(new ReviewJsonService());
+    const design = new DesignReviewReport(instructions, new ChecklistInstructionsService(new ReviewJsonService()));
+    const loc = new DesignLocation('/repo', 'dean/1529-x',
+        new WorkRecord('gh-1529', 'DESIGN', 'feature', '2026-12-09T00:00:00Z', '/repo/.webpieces/design-review/dean-1529-x'));
+    const briefing = new ReviewerBriefing('webpieces-reviewer', 'design-compat', '/repo');
+    briefing.stage = DESIGN_STAGE;
+    briefing.designPath = loc.designPath;
+    const policy = new ReviewerAgentPolicy('webpieces-reviewer', 2);
+    out.set('design: skipped', design.skipped('gh 1529', 'the design declares 1 path(s)', '/repo/design.md'));
+    out.set('design: briefed', design.briefed(loc, 'gh 1529', [briefing, briefing], policy, 1, 2));
+    out.set('design: briefed final round', design.briefed(loc, 'gh 1529', [briefing], policy, 2, 2));
+    out.set('design: pending', design.pending(loc, 'gh 1529', ['design-compat'], 1, 2));
+    out.set('design: fix first (unrevised)', design.fixFirst(loc, 'gh 1529', ['design-compat'], 1, false));
+    out.set('design: fix first (record fixes)', design.fixFirst(loc, 'gh 1529', ['design-compat'], 1, true));
+    out.set('design: ready to finish', design.readyToFinish('gh 1529', 1));
+    out.set('design: implement', design.implement('gh 1529', '/repo/design.md', [new DesignVerdict('design-compat', 2, 'orange', 'fix it')]));
+    out.set('design: reviewer instructions', instructions.render(briefing));
+    briefing.round = 2;
+    briefing.maxRounds = 2;
+    out.set('design: reviewer instructions, final round', instructions.render(briefing));
+    return out;
+};
+
 /** Every user-facing block these two stages can print, keyed by the situation that produces it. */
 const emitted = (): Map<string, string> => {
     const rendered = new Map<string, string>();
@@ -124,6 +152,9 @@ const emitted = (): Map<string, string> => {
     orange.roundAction = 'finish';
     orange.orangeChecklistIds = ['db-migration-reviewer'];
     rendered.set('review-report: final round came back orange', report.render(orange));
+    // Issue #1529: every block the design phase prints — wp-review-design, wp-finish-design, and the
+    // reviewer instructions file a design checklist is briefed with.
+    for (const [where, text] of renderEveryDesignBlock()) rendered.set(where, text);
     // Issue #1057: the refusal each of the three PR stages prints on a /hotfix/ branch.
     const redirect = new HotfixRedirect(new BranchIdentity());
     for (const stage of ['wp-start-upsert-pr', 'wp-review-upsert-pr', 'wp-finish-upsert-pr']) {
@@ -159,7 +190,8 @@ const emitted = (): Map<string, string> => {
 describe('no string the gate prints tells an AI to end its turn', () => {
     it('renders something for every case, so an empty map cannot pass this file', () => {
         const rendered = emitted();
-        expect(rendered.size).toBe(OUTCOMES.size * 2 + 17);
+        // 17 PR-flow and build-daemon blocks, plus the design phase's 10 (#1529).
+        expect(rendered.size).toBe(OUTCOMES.size * 2 + 17 + 10);
         expect([...rendered.values()].filter((text: string): boolean => text.length > 0).length)
             .toBeGreaterThan(OUTCOMES.size);
     });

@@ -250,6 +250,16 @@ refuses `git checkout -b` and its siblings and prints it as the cure), a ticket 
 starts in the DESIGN phase with the `design.json` path printed. At `0` it is optional and every guard
 prints what it always did.
 
+**The design phase (ON only): `pnpm wp-review-design <tracker> <number>`, then `pnpm wp-finish-design
+<tracker> <number>`.** While the work is in DESIGN or DESIGN_REVIEW, `work-phase-guard` refuses every code
+edit; the design file and its `spike/` directory stay writable. Write `design.json`, then run
+`wp-review-design`: below `commands.start-work.designReviewMinFiles` declared paths (or with no matching
+design checklist) it moves the work straight to IMPLEMENT; otherwise it briefs the design checklists and
+prints who to spawn. Reviewers submit with `pnpm wp-write-review --checklist <id> --stage design`; after a
+red, revise `design.json`, record the fixes with `pnpm wp-write-review-fixes --stage design`, and re-run
+`wp-review-design`. `wp-finish-design` moves the work to IMPLEMENT and renders `design.md` — copy it to
+your ticket. The full lifecycle is `webpieces.design-review.md`.
+
 1. **`pnpm wp-start-update`** — squash-update your branch from main (standalone, no PR). Clean merge →
    finalizes everything (no need to call `pnpm wp-finish-update`). Conflicts → writes
    `webpieces.mergeprocess.md` (its path is printed) and hands resolution to you; finish with
