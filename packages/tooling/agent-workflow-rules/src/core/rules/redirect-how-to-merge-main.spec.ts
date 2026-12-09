@@ -10,6 +10,8 @@ import { BranchStateGuardConfig } from "../../configs/main-sync-guard-configs";
 import { BashContext } from '@webpieces/hook-runtime';
 import { RedirectHowToMergeMainRule } from './redirect-how-to-merge-main';
 import { StaleMainBashGuardRule } from './stale-main-bash-guard';
+import { buildStartWorkConfig } from '@webpieces/rules-config';
+const START_WORK_OFF = buildStartWorkConfig({ maxDesignRounds: 0 }, 'webpieces-reviewer');
 
 const rule = new RedirectHowToMergeMainRule(new PrLifecycleGuardConfig());
 
@@ -272,7 +274,7 @@ describe('redirect-how-to-merge-main — the pull path', () => {
      */
     it('does not block the cure stale-main-bash-guard prescribes', () => {
         git('checkout', 'main');
-        const hint = new StaleMainBashGuardRule(new BranchStateGuardConfig()).fixHint;
+        const hint = new StaleMainBashGuardRule(new BranchStateGuardConfig(), START_WORK_OFF).fixHint;
         const preferred = hint.fixOptions.filter((o: Option): boolean => o.preferred);
         expect(preferred.length).toBe(1);
         // The prescribed cure is now the ONE command, extracted from that guard's own hint rather than

@@ -1,4 +1,5 @@
 import { atRoot } from '@webpieces/rules-config';
+import { BranchStartCure } from './branch-start-cure';
 
 /**
  * The "you are on a stale main" text. ONE consumer today:
@@ -43,7 +44,7 @@ export class StaleMainMessage {
      * PRIMARY CLONE, a tree that agent had been explicitly instructed not to touch. A remedy must
      * never mutate a tree other than the one the command targeted, and naming it is how you ensure it.
      */
-    constructor(private readonly treeRoot: string = '') {}
+    constructor(private readonly treeRoot: string, private readonly cure: BranchStartCure) {}
 
     /**
      * The diagnosis + BOTH cures.
@@ -61,7 +62,7 @@ export class StaleMainMessage {
      */
     private common(behindCount: string): string[] {
         const refresh = 'pnpm wp-sync-main';
-        const branch = 'git checkout -b <new-branch> origin/main';
+        const branch = this.cure.branch('git checkout -b <new-branch> origin/main');
         return [
             `You are on main and main is ${behindCount} commit(s) behind origin/main.`,
             ...(this.treeRoot !== '' ? [`Evaluated against: ${this.treeRoot}  (branch main)`] : []),

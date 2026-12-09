@@ -95,6 +95,50 @@ The merged tree holds every other developer's published copy, so rules run there
 change: one copy's oversized method would fail everybody else's publish. The rules already ran against main
 in the first build.
 
+## How work starts: `commands.start-work`
+
+REQUIRED, with no default. A config without it fails to load and prints the entry to paste, seeded OFF:
+
+```json
+"commands": { "start-work": { "maxDesignRounds": 0 } }
+```
+
+`maxDesignRounds` is the one switch. **`0` = OFF**: every guard prints exactly what it printed before this
+block existed, and `pnpm wp-start-work` is available but optional. **`≥ 1` = ON**:
+
+- branches are created only by `pnpm wp-start-work <tracker> <number> --branch <name> --kind bug|feature`
+  — `branch-creation-guard` refuses `git checkout -b`, `git switch -c/--create`, `git branch <name>`,
+  `git branch -c/-C/--copy`, `git checkout --orphan` and `git worktree add -b`, and every guard that used
+  to prescribe `git checkout -b … origin/main` prescribes `wp-start-work` instead (a `/hotfix/` branch and
+  the `git branch <name> <sha>` restore stay open);
+- a ticket is required (`none` is refused) — create it in your ticketing system first; webpieces never
+  calls a ticketing system;
+- the work starts in the DESIGN phase, and the number is the design-review round ceiling.
+
+While ON these keys are required too: `designReviewMinFiles` (a design declaring this many files or more is
+reviewed; `0` or `1` reviews every design), `reviewerAgents` (the most design-reviewer subagents per round),
+and `prompts` with non-empty `common`, `bug` and `feature` (what `wp-start-work` prints: `common`, then the
+one matching `--kind`). `checklists` is optional, the same shape as `commands.pr-gate.checklists`, and its
+`patterns` match the files a design DECLARES:
+
+```json
+"commands": {
+  "start-work": {
+    "maxDesignRounds": 1,
+    "designReviewMinFiles": 4,
+    "reviewerAgents": 1,
+    "prompts": {
+      "common": "Before designing, read the responsibilities.md of every project you will touch.",
+      "bug": "Reproduce the bug first and name the failing path.",
+      "feature": "State the user-visible behaviour, including offline and on a slow network."
+    },
+    "checklists": []
+  }
+}
+```
+
+This is an explicit commands opt-in, not an `experimental.*` flag.
+
 ## Merge automation and existing authorization
 
 `commands.pr-gate.mergeMode` controls only what `wp-finish-upsert-pr` does:

@@ -2,13 +2,14 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { ChecklistDefinition, DEFAULT_REVIEWER_AGENT_NAME, ReviewerAgentPolicy } from './checklist-config';
 import { UPGRADE_SHIM_COMMAND } from './constants';
+import { ConfigBlock } from './config-block';
 
 // Where a reviewer subagent's definition must live for Claude Code to be able to spawn it.
 const AGENTS_DIR = path.join('.claude', 'agents');
 
-// Every checklist error names this, so a reader always knows which file and key to open. There is exactly
-// ONE place checklists can be configured, so there is exactly one label.
-const SOURCE = 'pr-gate.checklists in webpieces.config.json';
+// Every checklist error names `block.checklistsSource` (e.g. `pr-gate.checklists in webpieces.config.json`),
+// so a reader always knows which file and key to open — and which of the two blocks that declare checklists
+// (`commands.pr-gate`, `commands.start-work`) to edit.
 
 // A checklist id becomes a FILE NAME (review-round<N>-<id>.json, <id>.instructions.md), so it is held to a
 // file-name-safe alphabet rather than trusted to not contain a slash.
@@ -36,19 +37,19 @@ export class ChecklistValidator {
      * `defs` are already narrowed by buildPrGateConfig; this checks ids plus what only the filesystem can
      * answer (each doc exists — skipped when `repoRoot` is undefined, i.e. a structure-only validation).
      */
-    validate(repoRoot: string | undefined, defs: readonly ChecklistDefinition[]): string[] {
+    validate(repoRoot: string | undefined, defs: readonly ChecklistDefinition[], block: ConfigBlock): string[] {
         const errors: string[] = [];
         const seen = new Set<string>();
         defs.forEach((def: ChecklistDefinition, i: number): void => {
-            errors.push(...this.validateId(def, i, seen));
+            errors.push(...this.validateId(def, i, seen, block));
             const label = def.id !== '' ? `"${def.id}"` : `checklists[${i}]`;
             if (def.doc === '') {
                 errors.push(
-                    `[pr-gate] ${SOURCE} ${label}.doc is required — the REPO-relative guidance doc the reviewer ` +
+                    `${block.tag} ${block.checklistsSource} ${label}.doc is required — the REPO-relative guidance doc the reviewer ` +
                     `reviews against (e.g. ".claude/review/${def.id !== '' ? def.id : 'my-checklist'}.md"). The reviewer ` +
                     `agent is generic, so the doc IS the checklist.`);
             } else if (repoRoot !== undefined && !fs.existsSync(path.join(repoRoot, def.doc))) {
-                errors.push(`[pr-gate] ${SOURCE} ${label}.doc "${def.doc}" does not exist (paths are REPO-relative).`);
+                errors.push(`${block.tag} ${block.checklistsSource} ${label}.doc "${def.doc}" does not exist (paths are REPO-relative).`);
             }
         });
         return errors;
@@ -83,19 +84,19 @@ export class ChecklistValidator {
     }
 
     // `id` keys every per-checklist file and the dashboard row, so it must be present, unique and file-safe.
-    private validateId(def: ChecklistDefinition, i: number, seen: Set<string>): string[] {
+    private validateId(def: ChecklistDefinition, i: number, seen: Set<string>, block: ConfigBlock): string[] {
         if (def.id === '') {
-            return [`[pr-gate] ${SOURCE} checklists[${i}].id must be a non-empty string — the checklist's name; it keys review-round<N>-<id>.json.`];
+            return [`${block.tag} ${block.checklistsSource} checklists[${i}].id must be a non-empty string — the checklist's name; it keys review-round<N>-<id>.json.`];
         }
         if (!CHECKLIST_ID.test(def.id)) {
-            return [`[pr-gate] ${SOURCE} checklists[${i}].id "${def.id}" must use only letters, digits, ".", "_" and "-" (it becomes a file name).`];
+            return [`${block.tag} ${block.checklistsSource} checklists[${i}].id "${def.id}" must use only letters, digits, ".", "_" and "-" (it becomes a file name).`];
         }
         if (def.id === RESERVED_ID || def.id.endsWith(RESERVED_ID_SUFFIX)) {
-            return [`[pr-gate] ${SOURCE} checklists[${i}].id "${def.id}" is reserved: review-round<N>-${RESERVED_ID}.json holds the author's recorded fixes and `
+            return [`${block.tag} ${block.checklistsSource} checklists[${i}].id "${def.id}" is reserved: review-round<N>-${RESERVED_ID}.json holds the author's recorded fixes and `
                 + `review-round<N>-<id>${RESERVED_ID_SUFFIX}.json each verdict's provenance. Rename the checklist.`];
         }
         if (seen.has(def.id)) {
-            return [`[pr-gate] ${SOURCE} duplicate id "${def.id}" — every checklist needs its own id, because each writes its own review-round<N>-<id>.json.`];
+            return [`${block.tag} ${block.checklistsSource} duplicate id "${def.id}" — every checklist needs its own id, because each writes its own review-round<N>-<id>.json.`];
         }
         seen.add(def.id);
         return [];

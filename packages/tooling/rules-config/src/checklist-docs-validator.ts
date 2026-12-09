@@ -1,3 +1,4 @@
+import { PR_GATE_BLOCK } from './config-block';
 import * as fs from 'fs';
 import * as path from 'path';
 import { findConfigFile } from './config-file';
@@ -36,5 +37,5 @@ export function validateChecklistDocs(cwd: string): string[] {
     // webpieces-disable no-any-unknown -- narrowing the opaque pr-gate section
     const prGate = commands?.['pr-gate'] as Record<string, unknown> | undefined;
     if (!prGate || !('checklists' in prGate)) return [];
-    return validateChecklistsSection(prGate['checklists'], repoRoot);
+    return validateChecklistsSection(prGate['checklists'], PR_GATE_BLOCK, repoRoot);
 }

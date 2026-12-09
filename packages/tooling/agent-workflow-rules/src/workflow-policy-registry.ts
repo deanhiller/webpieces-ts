@@ -4,10 +4,16 @@ import { BranchStateGuardConfig } from './configs/main-sync-guard-configs';
 import { optionalTuning, recommendedSeeds } from './rule-settings';
 import { ruleHelp } from './rule-help';
 
+/** The `CommandsConfig` fields a workflow rule may receive. */
+export type WorkflowCommandHint = 'upsertPr' | 'mergeComplete' | 'startWork';
+
 export class WorkflowImplementation {
     constructor(
         readonly exportName: string,
-        readonly commandHint: 'upsertPr' | 'mergeComplete' | null,
+        // Which `CommandsConfig` field the implementation receives as its second constructor argument.
+        // 'startWork' (#1529) hands it the commands.start-work block — through the commands section, never
+        // a new field of the rule's own policy entry, so the byte-locked rule schema is untouched.
+        readonly commandHint: WorkflowCommandHint | null,
     ) {}
 }
 
@@ -29,7 +35,7 @@ export const WORKFLOW_POLICIES: readonly WorkflowPolicy[] = [
             'hookGuards',
             ruleHelp['branch-creation-guard'],
         ),
-        [new WorkflowImplementation('BranchCreationGuardRule', null)],
+        [new WorkflowImplementation('BranchCreationGuardRule', 'startWork')],
     ),
     new WorkflowPolicy(
         new OwnedRuleDefinition(
@@ -59,10 +65,10 @@ export const WORKFLOW_POLICIES: readonly WorkflowPolicy[] = [
             ruleHelp['branch-state-guard'],
         ),
         [
-            new WorkflowImplementation('FeatureBranchGuardRule', null),
-            new WorkflowImplementation('ReadStaleGuardRule', null),
-            new WorkflowImplementation('MergedBranchBashGuardRule', null),
-            new WorkflowImplementation('StaleMainBashGuardRule', null),
+            new WorkflowImplementation('FeatureBranchGuardRule', 'startWork'),
+            new WorkflowImplementation('ReadStaleGuardRule', 'startWork'),
+            new WorkflowImplementation('MergedBranchBashGuardRule', 'startWork'),
+            new WorkflowImplementation('StaleMainBashGuardRule', 'startWork'),
         ],
     ),
 ];

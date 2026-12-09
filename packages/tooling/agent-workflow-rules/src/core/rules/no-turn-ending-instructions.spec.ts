@@ -6,6 +6,7 @@ import { WorkflowRuleRuntime } from '../../rule-runtime';
 import { Option, buildCommandsConfig } from '@webpieces/rules-config';
 import { BashContext, Rule, HookPolicyRuntimeRequest } from '@webpieces/hook-runtime';
 import { WaitSpinGuardRule } from './wait-spin-guard';
+import { BranchCreationGuardRule } from './branch-creation-guard';
 import { renderEverySkewReport } from '../version-sync-harness.spec';
 import { renderL1Doc } from '../l1-doc';
 import { renderL2Doc } from '../l2-doc';
@@ -184,7 +185,14 @@ const renderedDocs = (): Map<string, string> =>
         ],
     ]);
 
-const ruleHints = (): Map<string, string> => {
+// #1529: the commands.start-work block ON — every branch-start cure switches to wp-start-work.
+const START_WORK_ON_COMMANDS = buildCommandsConfig({
+    'start-work': {
+        maxDesignRounds: 1, designReviewMinFiles: 4, reviewerAgents: 1, prompts: { common: 'c', bug: 'b', feature: 'f' },
+    },
+});
+
+const ruleHints = (commands = buildCommandsConfig(undefined), tag = ''): Map<string, string> => {
     const hints = new Map<string, string>();
     const rules: readonly Rule[] = [
         ...new WorkflowRuleRuntime().create(
@@ -200,18 +208,26 @@ const ruleHints = (): Map<string, string> => {
                     WORKFLOW_POLICIES.map((policy) => policy.definition.id),
                     [],
                 ),
-                buildCommandsConfig(undefined),
+                commands,
             ),
         ),
         ...loadKeylessBashRules('pnpm wp-build'),
     ];
     for (const rule of rules) {
-        hints.set(`${rule.name}.description`, rule.description);
-        hints.set(`${rule.name}.fixHint.violation`, rule.fixHint.violation);
-        hints.set(`${rule.name}.fixHint.mainMessage`, rule.fixHint.mainMessage);
+        hints.set(`${tag}${rule.name}.description`, rule.description);
+        hints.set(`${tag}${rule.name}.fixHint.violation`, rule.fixHint.violation);
+        hints.set(`${tag}${rule.name}.fixHint.mainMessage`, rule.fixHint.mainMessage);
         rule.fixHint.fixOptions.forEach((option: Option, index: number) => {
-            hints.set(`${rule.name}.fixHint.fixOptions[${index}]`, option.text);
+            hints.set(`${tag}${rule.name}.fixHint.fixOptions[${index}]`, option.text);
         });
+        // branch-creation-guard's start-work LOCK only exists after a check() refuses: render its deny + hint.
+        if (tag !== '' && rule.name === 'branch-creation-guard') {
+            const lock = (rule as BranchCreationGuardRule).check(new BashContext('git checkout -b dean/x origin/main', '/repo'));
+            lock.forEach((v, i: number) => hints.set(`${tag}${rule.name}.lock[${i}]`, v.message));
+            rule.fixHint.fixOptions.forEach((option: Option, index: number) => {
+                hints.set(`${tag}${rule.name}.lockHint.fixOptions[${index}]`, option.text);
+            });
+        }
     }
     return hints;
 };
@@ -244,6 +260,15 @@ describe('no agent-workflow-rules surface tells an AI to end its turn', () => {
         const docs = renderedDocs();
         for (const [where, text] of docs) {
             expect(text.length, `${where} rendered nothing`).toBeGreaterThan(0);
+            expect(offends(text), `${where} tells the agent to end its turn`).toBe(false);
+        }
+    });
+
+    it('never prescribes ending the turn in any rule hint, or in the start-work lock, with commands.start-work ON (#1529)', () => {
+        const hints = ruleHints(START_WORK_ON_COMMANDS, 'start-work-on:');
+        expect([...hints.keys()].some((key: string): boolean => key.includes('.lock['))).toBe(true);
+        expect([...hints.values()].some((text: string): boolean => text.includes('pnpm wp-start-work'))).toBe(true);
+        for (const [where, text] of hints) {
             expect(offends(text), `${where} tells the agent to end its turn`).toBe(false);
         }
     });

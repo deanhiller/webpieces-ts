@@ -70,6 +70,8 @@ vi.mock('fs', async (importOriginal: () => Promise<FsModule>): Promise<FsModule>
 import type * as fs from 'fs';
 
 import { BranchCreationGuardRule } from './branch-creation-guard';
+import { buildStartWorkConfig } from '@webpieces/rules-config';
+const START_WORK_OFF = buildStartWorkConfig({ maxDesignRounds: 0 }, 'webpieces-reviewer');
 
 function ctx(command: string): BashContext {
     return new BashContext(command, '/tmp/x');
@@ -126,7 +128,7 @@ function rule(mode: 'ON' | 'OFF' | 'ON_NO_SUBBRANCHES', extra: Partial<BranchCre
     const cfg = new BranchCreationGuardConfig();
     cfg.mode = mode;
     Object.assign(cfg, extra);
-    return new BranchCreationGuardRule(cfg);
+    return new BranchCreationGuardRule(cfg, START_WORK_OFF);
 }
 
 // Top-level (not per-describe) so the branch-count/cache state cannot leak ACROSS describe blocks —
@@ -675,5 +677,61 @@ describe('branch-creation-guard worktree add onto a dead branch', () => {
     it('fails OPEN when there is no merged-branches cache yet', () => {
         git.cacheJson = null;
         expect(rule('ON').check(ctx('git worktree add ../old dean/merged')).length).toBe(0);
+    });
+});
+
+// #1529: commands.start-work ON locks branch creation to wp-start-work; OFF leaves every path as it was.
+describe('branch-creation-guard — the commands.start-work lock', () => {
+    const START_WORK_ON = buildStartWorkConfig({
+        maxDesignRounds: 1, designReviewMinFiles: 4, reviewerAgents: 1,
+        prompts: { common: 'c', bug: 'b', feature: 'f' },
+    }, 'webpieces-reviewer');
+    const CURE = 'pnpm wp-start-work <tracker> <number> --branch';
+
+    function onRule(): BranchCreationGuardRule {
+        const cfg = new BranchCreationGuardConfig();
+        cfg.mode = 'ON';
+        return new BranchCreationGuardRule(cfg, START_WORK_ON);
+    }
+
+    it.each([
+        ['git fetch origin main && git checkout -b dean/x origin/main', 'dean/x'],
+        ['git checkout -B dean/x', 'dean/x'],
+        ['git switch -c dean/x origin/main', 'dean/x'],
+        ['git switch --create dean/x', 'dean/x'],
+        ['git branch dean/x', 'dean/x'],
+        ['git branch -c dean/x', 'dean/x'],
+        ['git branch --copy dean/old dean/x', 'dean/x'],
+        ['git checkout --orphan dean/x', 'dean/x'],
+    ])('refuses `%s` and prints the wp-start-work cure', (command: string, name: string) => {
+        const r = onRule();
+        const violations = r.check(ctx(command));
+        expect(violations).toHaveLength(1);
+        expect(violations[0].message).toContain(`${CURE} ${name} --kind bug|feature`);
+        expect(r.fixHint.fixOptions[0].text).toBe(`${CURE} <name> --kind bug|feature`);
+    });
+
+    it('refuses `git worktree add … -b` with the --worktree form', () => {
+        const violations = onRule().check(ctx('git worktree add ../wt -b dean/x origin/main'));
+        expect(violations[0].message).toContain(`${CURE} dean/x --kind bug|feature --worktree <absolute-dir>`);
+    });
+
+    it('refuses from a harness worktree-agent-* branch too, naming the in-place rename', () => {
+        git.branch = 'worktree-agent-abc';
+        const violations = onRule().check(ctx('git checkout -b dean/x origin/main'));
+        expect(violations[0].message).toContain('worktree-agent-* branch is RENAMED in place');
+    });
+
+    it('keeps the restore-at-sha path and /hotfix/ branches open', () => {
+        expect(onRule().check(ctx('git branch dean/x abc1234'))).toEqual([]);
+        expect(onRule().check(ctx('git checkout -b dean/hotfix/x f39d7d04'))).toEqual([]);
+    });
+
+    it('OFF: the forms the lock adds stay unguarded and the origin/main allow is unchanged', () => {
+        const off = rule('ON');
+        for (const command of ['git switch --create dean/x', 'git checkout --orphan dean/x', 'git branch -c dean/x',
+            'git checkout -b dean/x origin/main']) {
+            expect(off.check(ctx(command)), command).toEqual([]);
+        }
     });
 });

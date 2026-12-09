@@ -41,6 +41,7 @@ import {
     WriteReviewFixesInput,
     WriteReviewFixesOptions,
 } from './commands/write-review-fixes-command';
+import { StartWorkOptions } from './commands/start-work-command';
 import { PrGateApp } from './pr-gate-app';
 import { PrGateCliInvocation } from './pr-gate-cli-invocation';
 import { TICKET_POSITIONALS, WorkTicket, WorkTicketArgs } from './workflow/work-ticket';
@@ -54,6 +55,10 @@ const LIST = '--list';
 const PR = '--pr';
 const RELEASE = '--release';
 const REMOVE = '--remove';
+const BRANCH = '--branch';
+const KIND = '--kind';
+const ADOPT = '--adopt';
+const WORKTREE = '--worktree';
 
 /** Stable application boundary for every published `wp-*` command. */
 @injectable(bindingScopeValues.Singleton)
@@ -129,6 +134,17 @@ export class PrGateCliApp {
                 invocation,
                 this.finishUpdateUsage(),
                 (): Promise<void> => this.app.finishUpdate(),
+            );
+            return true;
+        }
+        if (binName === 'wp-start-work') {
+            const usage = this.startWorkUsage();
+            const args = this.parse(invocation, usage);
+            const ticket = this.workTicketArgs.parse(usage.command, args.positionals);
+            await this.app.startWork(
+                new StartWorkOptions(ticket, args.value(BRANCH), args.value(KIND), args.has(ADOPT),
+                    args.has(WORKTREE) ? args.value(WORKTREE) : '', invocation.cwd),
+                (text: string): void => invocation.stdout.write(text),
             );
             return true;
         }
@@ -429,6 +445,21 @@ export class PrGateCliApp {
         return new CliUsage(
             'wp-finish-update',
             'Validate + finalize a resolved 3-point merge (no PR).',
+        );
+    }
+    private startWorkUsage(): CliUsage {
+        return new CliUsage(
+            'wp-start-work',
+            'Start a piece of work: create (or rename a harness worktree-agent-* branch to) the branch, record it ' +
+                'against its ticket, log the START, and print this repo\'s commands.start-work prompts. Under ' +
+                'commands.start-work.maxDesignRounds ≥ 1 it is the only way to create a branch, and a ticket is required.',
+            [
+                new CliFlag(BRANCH, 'REQUIRED. The full name of the branch this work happens on.', true),
+                new CliFlag(KIND, 'REQUIRED. bug | feature — selects which commands.start-work prompt is printed.', true),
+                new CliFlag(ADOPT, 'Record a branch that already has commits straight into IMPLEMENT.'),
+                new CliFlag(WORKTREE, 'An ABSOLUTE directory: create the branch in a new worktree there (Codex).', true),
+            ],
+            TICKET_POSITIONALS,
         );
     }
     private syncMainUsage(): CliUsage {

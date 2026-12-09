@@ -14,6 +14,12 @@ import { STANDING_CURRENT, STANDING_REJECTED, STANDING_STALE, VerdictStanding } 
 import { FinishBanner, FinishBannerInput } from './finish-banner';
 import { LandedTickets, TicketLink, TicketReminder, TICKET_SOURCE_NONE, TICKET_SOURCE_PR_BODY, TICKET_SOURCE_SUMMARY } from './ticket-reminder';
 import { HotfixRedirect } from './hotfix-redirect';
+import { checkoutLayout, specTempDirs } from '@webpieces/tooling-testkit';
+import { validateStartWorkSection } from '@webpieces/rules-config';
+import { PrGateFeature } from '../../__tests__/feature-harness';
+import { RepoConfigFixture } from './repo-config-testkit';
+import { StartWorkCommand, StartWorkOptions } from '../commands/start-work-command';
+import { WorkTicket } from './work-ticket';
 import {
     MergeOutcome, MERGE_RESULT_MERGED, MERGE_RESULT_AUTO_QUEUED, MERGE_RESULT_LEFT_TO_HUMAN,
     MERGE_RESULT_BEHIND_CLEAN, MERGE_RESULT_BEHIND_CONFLICTING, MERGE_RESULT_BEHIND_UNKNOWN,
@@ -186,5 +192,36 @@ describe('no string the gate prints tells an AI to end its turn', () => {
         expect(text).toContain('pnpm wp-await-checks --pr <n>');
         expect(text).toContain('Do not send status checks every few seconds');
         expect(text).toContain('never `echo` to keep a turn alive');
+    });
+
+    /**
+     * #1529: wp-start-work's printout (the DESIGN-phase one, with the prompts and the design path) and the
+     * commands.start-work config errors are strings an agent reads at the start of every task.
+     */
+    it('never prescribes ending the turn in wp-start-work output or the commands.start-work config errors', async () => {
+        const texts: string[] = [...validateStartWorkSection(undefined), ...validateStartWorkSection({ maxDesignRounds: 1 })];
+        const primary = specTempDirs.makeReal('wp-turn-startwork-');
+        checkoutLayout.primary(primary, 'main');
+        const fixture = new RepoConfigFixture();
+        const config = fixture.load();
+        // webpieces-disable no-any-unknown -- narrowing one nested section of the opaque config document
+        (config['commands'] as Record<string, unknown>)['start-work'] = {
+            maxDesignRounds: 1, designReviewMinFiles: 4, reviewerAgents: 1, prompts: { common: 'c', bug: 'b', feature: 'f' },
+        };
+        fixture.writeTo(primary, config);
+        const feature = await PrGateFeature.create();
+        feature.git.respondToPrefix(['check-ref-format'], feature.git.ok());
+        feature.git.respondToPrefix(['show-ref'], feature.git.fail(1));
+        feature.git.respondToPrefix(['fetch'], feature.git.ok());
+        feature.git.respondToPrefix(['checkout'], feature.git.ok());
+        feature.git.respondToPrefix(['rev-parse'], feature.git.ok('abc\n'));
+        feature.git.respondToPrefix(['config'], feature.git.ok());
+        let out = '';
+        await feature.container.get(StartWorkCommand).run(
+            new StartWorkOptions(new WorkTicket('gh', '1529'), 'dean/x', 'feature', false, '', primary),
+            (text: string): void => { out += text; });
+        expect(out).toContain('design.json');
+        texts.push(out);
+        for (const text of texts) expect(offends(text), text.slice(0, 120)).toBe(false);
     });
 });

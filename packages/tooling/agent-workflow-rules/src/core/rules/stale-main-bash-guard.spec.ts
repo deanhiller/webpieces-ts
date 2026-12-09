@@ -67,6 +67,11 @@ vi.mock('../decision-log', () => ({
 }));
 
 import { StaleMainBashGuardRule } from './stale-main-bash-guard';
+import { buildStartWorkConfig } from '@webpieces/rules-config';
+const START_WORK_OFF = buildStartWorkConfig({ maxDesignRounds: 0 }, 'webpieces-reviewer');
+const START_WORK_ON = buildStartWorkConfig({
+    maxDesignRounds: 1, designReviewMinFiles: 4, reviewerAgents: 1, prompts: { common: 'c', bug: 'b', feature: 'f' },
+}, 'webpieces-reviewer');
 
 function ctx(command: string): BashContext {
     return new BashContext(command, '/repo');
@@ -76,7 +81,7 @@ function rule(): StaleMainBashGuardRule {
     const cfg = new BranchStateGuardConfig();
     cfg.mode = 'ON';
     cfg.maxCommitsBehind = 5;
-    return new StaleMainBashGuardRule(cfg);
+    return new StaleMainBashGuardRule(cfg, START_WORK_OFF);
 }
 
 // The State-A cache: on main, localMain != originMain.
@@ -122,7 +127,7 @@ describe('stale-main-bash-guard — blocks content reads of the stale tree', () 
         cfg.mode = 'ON';
         cfg.maxCommitsBehind = 0;
         state.status = staleMainStatus({ commitsBehind: 1 });
-        expect(new StaleMainBashGuardRule(cfg).check(ctx('cat src/app.ts')).length).toBe(1);
+        expect(new StaleMainBashGuardRule(cfg, START_WORK_OFF).check(ctx('cat src/app.ts')).length).toBe(1);
     });
 
     it('fails open when an older cache has no commit distance', () => {
@@ -172,6 +177,15 @@ describe('stale-main-bash-guard — blocks content reads of the stale tree', () 
         expect(message).toContain('local `main` is 6 commits behind origin/main');
         expect(message).toContain('branch-state-guard.maxCommitsBehind=5');
         expect(message).toContain('git checkout -b <new-branch> origin/main');
+    });
+
+    it('commands.start-work ON: the cure is wp-start-work at the judged root (#1529)', () => {
+        const cfg = new BranchStateGuardConfig();
+        cfg.mode = 'ON';
+        cfg.maxCommitsBehind = 5;
+        const message = new StaleMainBashGuardRule(cfg, START_WORK_ON).check(ctx('cat src/app.ts'))[0].message;
+        expect(message).toContain("cd '/repo' && pnpm wp-start-work <tracker> <number> --branch <new-branch> --kind bug|feature");
+        expect(message).not.toContain('git checkout -b');
     });
 
     /*
@@ -481,7 +495,7 @@ describe('stale-main-bash-guard — fail-open valves', () => {
     it('does not run at all when mode is OFF', () => {
         const cfg = new BranchStateGuardConfig();
         cfg.mode = 'OFF';
-        expect(new StaleMainBashGuardRule(cfg).shouldRun()).toBe(false);
+        expect(new StaleMainBashGuardRule(cfg, START_WORK_OFF).shouldRun()).toBe(false);
     });
 });
 

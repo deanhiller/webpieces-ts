@@ -24,6 +24,10 @@ export const WP_START_PUSH_DEV = 'pnpm wp-start-push-dev';
 export const WP_BUILD_PUSH_DEV = `pnpm wp-build-push-dev ${TICKET_ARGS}`;
 export const WP_FINISH_PUSH_DEV = 'pnpm wp-finish-push-dev';
 
+// How a piece of work STARTS (#1529): creates or names the branch, records the ticket, prints the repo's
+// prompts. Under `commands.start-work.maxDesignRounds ≥ 1` it is the ONLY way an agent creates a branch.
+export const WP_START_WORK = `pnpm wp-start-work ${TICKET_ARGS}`;
+
 /**
  * Renders the canonical guidance blocks. Methods return string[] (not a joined string) so callers can
  * indent//interleave them into their own message without re-wrapping.

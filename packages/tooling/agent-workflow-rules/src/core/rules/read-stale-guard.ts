@@ -1,6 +1,6 @@
 import { gitCheckout } from '@webpieces/tooling-common';
 
-import { Option } from '@webpieces/rules-config';
+import { Option, StartWorkConfig } from '@webpieces/rules-config';
 import { BRANCH_STATE_GUARD_KEY } from '../../policy-keys';
 import { BranchStateGuardConfig, DEFAULT_MAX_COMMITS_BEHIND } from "../../configs/main-sync-guard-configs";
 import { BranchIdentity, DEFAULT_HANG_TIMEOUT_MINUTES, readMainSyncStatus, MainSyncStatus } from '@webpieces/repo-workflow-core';
@@ -20,6 +20,7 @@ import { JudgedTree } from './judged-tree';
 import { StaleMainMessage } from './stale-main-message';
 import { MainFreshness } from './main-freshness';
 import { TreeRecovery } from './tree-recovery';
+import { BranchStartCure } from './branch-start-cure';
 
 /**
  * Blocks READS while the checked-out branch is a stale place to read from. TWO states:
@@ -83,7 +84,12 @@ import { TreeRecovery } from './tree-recovery';
  * what makes reads keep the shared main-sync cache warm for feature-branch-guard.
  */
 export class ReadStaleGuardRule extends FileRuleBase<BranchStateGuardConfig> {
-    constructor(config: BranchStateGuardConfig) { super(config, 'read-stale-guard', BRANCH_STATE_GUARD_KEY); }
+    constructor(config: BranchStateGuardConfig, startWork: StartWorkConfig) {
+        super(config, 'read-stale-guard', BRANCH_STATE_GUARD_KEY);
+        this.cure = new BranchStartCure(startWork);
+    }
+    // How a new branch is started — raw `checkout -b` when commands.start-work is OFF, wp-start-work when ON.
+    private readonly cure: BranchStartCure;
 
     // The ancestry test and the cache summary, shared with stale-main-bash-guard — see main-freshness.ts.
     private readonly freshness = new MainFreshness();
@@ -94,17 +100,23 @@ export class ReadStaleGuardRule extends FileRuleBase<BranchStateGuardConfig> {
     override readonly defaultOptions = {
         hangTimeoutMinutes: DEFAULT_HANG_TIMEOUT_MINUTES,
     };
-    readonly fixHint = new FixHint(
+    get fixHint(): FixHint {
+        return new FixHint(
         'This branch is stale to read from — reading it would give you pre-merge/out-of-date content.',
         'Get onto current code before reading anything else:',
         [
-            new Option('On main, beyond branch-state-guard.maxCommitsBehind → pnpm wp-sync-main (CLEAN TREE ONLY), or git checkout -b <new-branch> origin/main which works with UNCOMMITTED CHANGES and brings them along. On an already-merged branch → git fetch origin main && git checkout -b <new-branch> origin/main, which likewise carries your edits. Then retry the read.', true),
-            new Option('If a checkout -b refuses because origin/main changed the same files you edited: git stash (never blocked), redo the checkout, then git stash pop.'),
+            new Option(this.cure.enabled
+                ? `On main, beyond branch-state-guard.maxCommitsBehind → pnpm wp-sync-main (CLEAN TREE ONLY), or ${this.cure.branch('')} which works with UNCOMMITTED CHANGES and brings them along. On an already-merged branch → ${this.cure.branch('')}, which likewise carries your edits. Then retry the read.`
+                : 'On main, beyond branch-state-guard.maxCommitsBehind → pnpm wp-sync-main (CLEAN TREE ONLY), or git checkout -b <new-branch> origin/main which works with UNCOMMITTED CHANGES and brings them along. On an already-merged branch → git fetch origin main && git checkout -b <new-branch> origin/main, which likewise carries your edits. Then retry the read.', true),
+            new Option(this.cure.enabled
+                ? 'If wp-start-work refuses because origin/main changed the same files you edited: git stash (never blocked), re-run it, then git stash pop.'
+                : 'If a checkout -b refuses because origin/main changed the same files you edited: git stash (never blocked), redo the checkout, then git stash pop.'),
             new Option("If pnpm wp-sync-main dies with 'fatal: Cannot fast-forward to multiple branches', .git/FETCH_HEAD holds a duplicate line — run 'git fetch --prune origin main' to rewrite it cleanly, then run it again."),
             new Option('Still allowed right now: reading webpieces.config.json, and the Bash commands that get you OUT or tell you where you are — git checkout -b <new> origin/main, git switch, git pull/fetch, git status|log|diff|show|branch, git stash, gh, curl/wget, every wp-* bin, installs. Everything ELSE through Bash is blocked in this same state (a main beyond maxCommitsBehind → stale-main-bash-guard; a merged branch → merged-branch-bash-guard), and Write/Edit on main is blocked by feature-branch-guard however current main is. There is no side door: get onto a branch off origin/main.'),
             new Option('Disable in webpieces.config.json under hookGuards → branch-state-guard (mode OFF) if intentional — that one key governs the Write, Read and Bash halves of this policy together.'),
         ],
-    );
+        );
+    }
 
     /**
      * WHICH TREE is judged — the one that owns the FILE BEING READ, resolved by git through
@@ -240,7 +252,7 @@ export class ReadStaleGuardRule extends FileRuleBase<BranchStateGuardConfig> {
     // worktree). Detection is one statSync — see WorktreeService.isLinkedWorktree.
     private mergedMessage(judged: JudgedTree, mergedPr: string): string {
         const recovery = new TreeRecovery();
-        const body = new MergedBranchMessage(judged.root).forReads(
+        const body = new MergedBranchMessage(judged.root, this.cure).forReads(
             judged.branch, mergedPr, recovery.kindOf(judged.root), judged.root,
         );
         // NO redirect note here, deliberately — see feature-branch-guard.alreadyMergedMessage for the
@@ -260,7 +272,7 @@ export class ReadStaleGuardRule extends FileRuleBase<BranchStateGuardConfig> {
     private staleMainMessage(judged: JudgedTree, commitsBehind: number): string {
         return [
             judged.header(),
-            new StaleMainMessage(judged.root).forReads(String(commitsBehind)),
+            new StaleMainMessage(judged.root, this.cure).forReads(String(commitsBehind)),
             judged.redirectNote([judged.pnpmCure('wp-sync-main')]),
         ].join('\n');
     }

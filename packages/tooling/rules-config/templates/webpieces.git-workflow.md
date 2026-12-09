@@ -240,6 +240,16 @@ snapshots are never loaded as active summaries; a new PR requires its own author
 
 ## Commands
 
+**Starting work: `pnpm wp-start-work <tracker> <number> --branch <name> --kind bug|feature`.** It creates
+the branch off a freshly fetched `origin/main` (uncommitted work comes along), or renames a harness
+`worktree-agent-*` branch in place, records the work against its ticket in `.git/config`, and prints this
+repo's `commands.start-work` prompts. `--adopt` records a branch that already has commits; `--worktree
+<abs dir>` creates the branch in a new worktree (Codex). A second branch on the same ticket JOINS it. When
+`commands.start-work.maxDesignRounds` is `≥ 1` it is the ONLY way to create a branch (`branch-creation-guard`
+refuses `git checkout -b` and its siblings and prints it as the cure), a ticket is required, and the work
+starts in the DESIGN phase with the `design.json` path printed. At `0` it is optional and every guard
+prints what it always did.
+
 1. **`pnpm wp-start-update`** — squash-update your branch from main (standalone, no PR). Clean merge →
    finalizes everything (no need to call `pnpm wp-finish-update`). Conflicts → writes
    `webpieces.mergeprocess.md` (its path is printed) and hands resolution to you; finish with

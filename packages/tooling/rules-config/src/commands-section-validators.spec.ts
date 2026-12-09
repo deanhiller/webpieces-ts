@@ -12,6 +12,13 @@ describe('validateCommandsSection', () => {
         expect(errors.some((e) => e.includes('top-level "pr-gate" block is RETIRED'))).toBe(true);
     });
 
+    it('validates commands.start-work (missing → error with a copy-paste entry seeded OFF)', () => {
+        const errors = validateCommandsSection({ 'pr-gate': { mode: 'OFF' } }, undefined);
+        const missing = errors.find((e) => e.includes('[start-work] Not configured'));
+        expect(missing).toContain('"maxDesignRounds": 0');
+        expect(missing).toContain('There is no default');
+    });
+
     it('validates commands.pr-gate (missing → error)', () => {
         const errors = validateCommandsSection({}, undefined);
         expect(errors.some((e) => e.includes('[pr-gate] Not configured'))).toBe(true);
@@ -76,6 +83,7 @@ describe('validateCommandsSection', () => {
         const errors = validateCommandsSection(
             {
                 'pr-gate': { mode: 'OFF' },
+                'start-work': { maxDesignRounds: 0 },
                 guardHints: { prCreationOrPush: 'pnpm up', mergeInProgress: 'pnpm fin' },
             },
             undefined,
@@ -112,9 +120,10 @@ describe('validateCommandsSection — commands.push-dev', () => {
     const DEV = 'pnpm nx affected -t build test --base=origin/dev --head=HEAD';
 
     it('accepts an absent push-dev section, and a complete one', () => {
-        expect(validateCommandsSection({ 'pr-gate': { mode: 'OFF' } }, undefined)).toEqual([]);
+        const startWork = { maxDesignRounds: 0 };
+        expect(validateCommandsSection({ 'pr-gate': { mode: 'OFF' }, 'start-work': startWork }, undefined)).toEqual([]);
         expect(
-            validateCommandsSection({ 'pr-gate': { mode: 'OFF' }, 'push-dev': { buildCommand: DEV } }, undefined),
+            validateCommandsSection({ 'pr-gate': { mode: 'OFF' }, 'start-work': startWork, 'push-dev': { buildCommand: DEV } }, undefined),
         ).toEqual([]);
     });
 
