@@ -993,6 +993,14 @@
                     "level": 1
                 },
                 {
+                    "id": "StartWorkCommand",
+                    "className": "StartWorkCommand",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/pr-gate/src/scripts/commands/start-work-command.ts",
+                    "level": 1
+                },
+                {
                     "id": "SubagentProvenanceService",
                     "className": "SubagentProvenanceService",
                     "kind": "class",
@@ -1055,6 +1063,22 @@
                     "scope": "singleton",
                     "file": "packages/tooling/pr-gate/src/scripts/workflow/verified-dev-copy.ts",
                     "level": 3
+                },
+                {
+                    "id": "WorkPhaseLog",
+                    "className": "WorkPhaseLog",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/pr-gate/src/scripts/workflow/work-phase-log.ts",
+                    "level": 2
+                },
+                {
+                    "id": "WorkRecordService",
+                    "className": "WorkRecordService",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/repo-workflow-core/src/work-record.ts",
+                    "level": 2
                 },
                 {
                     "id": "WorkTicketArgs",
@@ -3571,6 +3595,15 @@
                 },
                 {
                     "from": "PrGateApp",
+                    "to": "StartWorkCommand",
+                    "injection": "type",
+                    "token": "StartWorkCommand",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/commands/start-work-command.ts#StartWorkCommand",
+                    "paramName": "startWorkCommand",
+                    "paramType": "StartWorkCommand"
+                },
+                {
+                    "from": "PrGateApp",
                     "to": "SyncMainCommand",
                     "injection": "type",
                     "token": "SyncMainCommand",
@@ -4425,6 +4458,78 @@
                     "paramType": "RunUpdate"
                 },
                 {
+                    "from": "StartWorkCommand",
+                    "to": "BranchNaming",
+                    "injection": "type",
+                    "token": "BranchNaming",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/branch-naming.ts#BranchNaming",
+                    "paramName": "branchNaming",
+                    "paramType": "BranchNaming"
+                },
+                {
+                    "from": "StartWorkCommand",
+                    "to": "BuildsLog",
+                    "injection": "type",
+                    "token": "BuildsLog",
+                    "tokenKey": "class:packages/tooling/rules-config/src/builds-log.ts#BuildsLog",
+                    "paramName": "buildsLog",
+                    "paramType": "BuildsLog"
+                },
+                {
+                    "from": "StartWorkCommand",
+                    "to": "DotWebpieces",
+                    "injection": "type",
+                    "token": "DotWebpieces",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/state-dir.ts#DotWebpieces",
+                    "paramName": "dotDir",
+                    "paramType": "DotWebpieces"
+                },
+                {
+                    "from": "StartWorkCommand",
+                    "to": "GitCheckout",
+                    "injection": "type",
+                    "token": "GitCheckout",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/git-checkout.ts#GitCheckout",
+                    "paramName": "checkout",
+                    "paramType": "GitCheckout"
+                },
+                {
+                    "from": "StartWorkCommand",
+                    "to": "GitProcessApi",
+                    "injection": "type",
+                    "token": "GitProcessApi",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/process/git-process-api.ts#GitProcessApi",
+                    "paramName": "git",
+                    "paramType": "GitProcessApi"
+                },
+                {
+                    "from": "StartWorkCommand",
+                    "to": "TimerApi",
+                    "injection": "type",
+                    "token": "TimerApi",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/process/timer-api.ts#TimerApi",
+                    "paramName": "timer",
+                    "paramType": "TimerApi"
+                },
+                {
+                    "from": "StartWorkCommand",
+                    "to": "WorkPhaseLog",
+                    "injection": "type",
+                    "token": "WorkPhaseLog",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/work-phase-log.ts#WorkPhaseLog",
+                    "paramName": "phaseLog",
+                    "paramType": "WorkPhaseLog"
+                },
+                {
+                    "from": "StartWorkCommand",
+                    "to": "WorkRecordService",
+                    "injection": "type",
+                    "token": "WorkRecordService",
+                    "tokenKey": "class:packages/tooling/repo-workflow-core/src/work-record.ts#WorkRecordService",
+                    "paramName": "records",
+                    "paramType": "WorkRecordService"
+                },
+                {
                     "from": "SyncMainCommand",
                     "to": "CleanupCommand",
                     "injection": "type",
@@ -4648,6 +4753,51 @@
                     "tokenKey": "class:packages/tooling/tooling-common/src/state-dir.ts#DotWebpieces",
                     "paramName": "dotWebpieces",
                     "paramType": "DotWebpieces"
+                },
+                {
+                    "from": "WorkPhaseLog",
+                    "to": "DotWebpieces",
+                    "injection": "type",
+                    "token": "DotWebpieces",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/state-dir.ts#DotWebpieces",
+                    "paramName": "dotDir",
+                    "paramType": "DotWebpieces"
+                },
+                {
+                    "from": "WorkPhaseLog",
+                    "to": "TimerApi",
+                    "injection": "type",
+                    "token": "TimerApi",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/process/timer-api.ts#TimerApi",
+                    "paramName": "timer",
+                    "paramType": "TimerApi"
+                },
+                {
+                    "from": "WorkRecordService",
+                    "to": "GitCheckout",
+                    "injection": "type",
+                    "token": "GitCheckout",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/git-checkout.ts#GitCheckout",
+                    "paramName": "checkout",
+                    "paramType": "GitCheckout"
+                },
+                {
+                    "from": "WorkRecordService",
+                    "to": "GitProcessApi",
+                    "injection": "type",
+                    "token": "GitProcessApi",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/process/git-process-api.ts#GitProcessApi",
+                    "paramName": "git",
+                    "paramType": "GitProcessApi"
+                },
+                {
+                    "from": "WorkRecordService",
+                    "to": "TimerApi",
+                    "injection": "type",
+                    "token": "TimerApi",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/process/timer-api.ts#TimerApi",
+                    "paramName": "timer",
+                    "paramType": "TimerApi"
                 },
                 {
                     "from": "WorkingTreeGate",

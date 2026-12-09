@@ -135,6 +135,7 @@ graph TD
     StartPushDevCommand["StartPushDevCommand"]
     StartUpdateCommand["StartUpdateCommand"]
     StartUpsertPrCommand["StartUpsertPrCommand"]
+    StartWorkCommand["StartWorkCommand"]
     SubagentProvenanceService["SubagentProvenanceService"]
     SyncMainCommand["SyncMainCommand"]
     TicketReminder["TicketReminder"]
@@ -143,6 +144,8 @@ graph TD
     UpsertHotfixPrCommand["UpsertHotfixPrCommand"]
     VerdictProvenanceService["VerdictProvenanceService"]
     VerifiedDevCopyStore["VerifiedDevCopyStore"]
+    WorkPhaseLog["WorkPhaseLog"]
+    WorkRecordService["WorkRecordService"]
     WorkTicketArgs["WorkTicketArgs"]
     WorkingTreeGate["WorkingTreeGate"]
     WorktreeCleanupSection["WorktreeCleanupSection"]
@@ -423,6 +426,7 @@ graph TD
     PrGateApp --> StartPushDevCommand
     PrGateApp --> StartUpdateCommand
     PrGateApp --> StartUpsertPrCommand
+    PrGateApp --> StartWorkCommand
     PrGateApp --> SyncMainCommand
     PrGateApp --> UpsertHotfixPrCommand
     PrGateApp --> WriteReviewCommand
@@ -518,6 +522,14 @@ graph TD
     StartUpsertPrCommand --> PrContextWriter
     StartUpsertPrCommand --> RepoRootFinder
     StartUpsertPrCommand --> RunUpdate
+    StartWorkCommand --> BranchNaming
+    StartWorkCommand --> BuildsLog
+    StartWorkCommand --> DotWebpieces
+    StartWorkCommand --> GitCheckout
+    StartWorkCommand --> GitProcessApi
+    StartWorkCommand --> TimerApi
+    StartWorkCommand --> WorkPhaseLog
+    StartWorkCommand --> WorkRecordService
     SyncMainCommand --> CleanupCommand
     SyncMainCommand --> MainCheckout
     SyncMainCommand --> OrphanDirSweeper
@@ -543,6 +555,11 @@ graph TD
     VerdictProvenanceService --> AtomicFile
     VerdictProvenanceService --> ReviewJsonService
     VerifiedDevCopyStore --> DotWebpieces
+    WorkPhaseLog --> DotWebpieces
+    WorkPhaseLog --> TimerApi
+    WorkRecordService --> GitCheckout
+    WorkRecordService --> GitProcessApi
+    WorkRecordService --> TimerApi
     WorkingTreeGate --> GitProcessApi
     WorktreeCleanupSection --> BranchMutationLog
     WorktreeCleanupSection --> MergedBranchesService
