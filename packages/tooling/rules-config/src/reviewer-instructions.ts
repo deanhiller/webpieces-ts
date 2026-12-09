@@ -2,6 +2,7 @@ import * as path from 'path';
 import { injectable, bindingScopeValues } from 'inversify';
 import { ReviewJsonService } from './review-json';
 import { WRITE_REVIEW_BIN } from '@webpieces/repo-workflow-core';
+import { DESIGN_STAGE, DESIGN_STAGE_FLAG, PR_STAGE, ReviewStageName } from './review-stage';
 
 /** One pre-resolved place a reviewer would otherwise have to go hunting for. Data-only (per CLAUDE.md). */
 export class ContextEntry {
@@ -88,6 +89,8 @@ export class ReviewerBriefing {
     remediationOnly: boolean;
     previousVerdictPath: string;
     remediationPath: string;
+    stage: ReviewStageName;       // which review this briefs (#1529): 'pr' reviews a diff, 'design' a design.json
+    designPath: string;           // ABSOLUTE design.json when stage is 'design'; '' otherwise
 
     // eslint-disable-next-line @typescript-eslint/max-params
     constructor(agentName: string, checklistId: string, repoRoot: string) {
@@ -122,6 +125,8 @@ export class ReviewerBriefing {
         this.remediationOnly = false;
         this.previousVerdictPath = '';
         this.remediationPath = '';
+        this.stage = PR_STAGE;
+        this.designPath = '';
     }
 }
 
@@ -172,6 +177,7 @@ export class ReviewerInstructionsService {
     }
 
     render(briefing: ReviewerBriefing): string {
+        if (briefing.stage === DESIGN_STAGE) return this.renderDesign(briefing);
         return [
             ...this.identity(briefing),
             ...this.checklistSection(briefing),
@@ -181,6 +187,68 @@ export class ReviewerInstructionsService {
             ...this.verdictSection(briefing),
             ...this.budgetSection(),
         ].join('\n') + '\n';
+    }
+
+    /**
+     * A DESIGN review (#1529): the same checklist, rounds, budget check and submission path as a diff
+     * review, over a design.json that names the files the work will touch — not a diff, because no code
+     * has been written yet. Every command carries `--stage design`, so the verdict lands beside the design.
+     */
+    private renderDesign(b: ReviewerBriefing): string {
+        return [
+            ...this.finalRoundHeader(b),
+            `# Design checklist \`${b.checklistId}\` — reviewed by a \`${b.agentName}\` subagent`,
+            '',
+            `Design review round ${b.round} of ${b.maxRounds}. No code has been written yet: you are reviewing a PLAN.`,
+            '',
+            '## FIRST — confirm this review is within the round budget',
+            '',
+            `Before you read anything else, run: \`pnpm ${WRITE_REVIEW_BIN} --checklist ${b.checklistId} ${DESIGN_STAGE_FLAG} --check\``,
+            '',
+            'If it REFUSES, do not review this checklist and submit nothing for it: report its refusal verbatim to',
+            'the agent that spawned you.',
+            '',
+            `Your agent definition is \`${this.agentFileFor(b)}\`. If your harness did not load it for you, read it first.`,
+            '',
+            ...this.checklistSection(b),
+            '## The design you are reviewing',
+            '',
+            `**Read this in full:** \`${b.designPath}\``,
+            '',
+            'It states the problem, the design, the test plan, and the files and projects the author EXPECTS to',
+            'change. That list is best effort — judge whether the design is sound for what it says it will do,',
+            'not whether the list is complete.',
+            '',
+            ...this.declaredTable(b),
+            ...this.contextSection(b),
+            '## Submit your verdict',
+            '',
+            `Submit EXACTLY this shape through \`${this.reviewJsonService.submitCommand(b.checklistId, DESIGN_STAGE)}\` —`,
+            'the JSON on stdin (a heredoc is simplest), or `--file <path>`. Do NOT write',
+            `\`${b.verdictPath}\` yourself: the bin validates the verdict, writes that file, and records that YOU`,
+            'submitted it, and `wp-finish-design` REJECTS a verdict file written any other way.',
+            '',
+            '```',
+            this.reviewJsonService.renderVerdictSchema(b.checklistId, DESIGN_STAGE, ''),
+            '```',
+            '',
+            '## Budget',
+            '',
+            'Read the design and the CURRENT source of the files it names (a file that does not exist yet is new).',
+            'Do NOT search `node_modules` or re-derive the dependency graph. If something you genuinely need is',
+            'missing, name it in `output` and give your verdict on what you could actually see.',
+        ].join('\n') + '\n';
+    }
+
+    /** The declared files, each with its current on-disk path — the code the design proposes to change. */
+    private declaredTable(b: ReviewerBriefing): string[] {
+        if (b.myFiles.length === 0) return ['_The design declares no file this checklist matches._', ''];
+        const why = b.matchedPatterns.length === 0
+            ? `**In scope: ALL ${b.myFiles.length} declared path(s).**`
+            : `**In scope: ${b.myFiles.length} declared path(s)** matching ${b.matchedPatterns.map((p: string): string => `\`${p}\``).join(', ')}:`;
+        const rows = b.myFiles.map((f: BriefedFile): string =>
+            `| \`${f.file}\` | ${f.sourcePath === '' ? '_new — not on disk yet_' : `\`${f.sourcePath}\``} |`);
+        return [why, '', '| declared | current source |', '|---|---|', ...rows, ''];
     }
 
     private identity(b: ReviewerBriefing): string[] {
@@ -453,14 +521,14 @@ export class ReviewerInstructionsService {
         return [
             '## Submit your verdict',
             '',
-            `Submit EXACTLY this shape through \`${this.reviewJsonService.submitCommand(b.checklistId)}\` —`,
+            `Submit EXACTLY this shape through \`${this.reviewJsonService.submitCommand(b.checklistId, PR_STAGE)}\` —`,
             'the JSON on stdin (a heredoc is simplest), or `--file <path>` naming a scratch file. Do NOT write',
             `\`${b.verdictPath}\` yourself: the bin validates the verdict, writes that file, and records that YOU`,
             'submitted it, and `wp-finish-upsert-pr` REJECTS a verdict file written any other way. The bin also',
             'refuses the coordinating agent, so nobody can submit this on your behalf.',
             '',
             '```',
-            this.reviewJsonService.renderVerdictSchema(b.checklistId, ''),
+            this.reviewJsonService.renderVerdictSchema(b.checklistId, PR_STAGE, ''),
             '```',
             '',
         ];

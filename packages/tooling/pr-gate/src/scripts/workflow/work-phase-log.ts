@@ -1,7 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { injectable, bindingScopeValues } from 'inversify';
-import { DotWebpieces, LOGS_STATE_DIR, TimerApi } from '@webpieces/tooling-common';
+import { DotWebpieces, GitCheckout, LOGS_STATE_DIR, TimerApi } from '@webpieces/tooling-common';
+import { AiHarnessEnv } from './ai-harness-env';
 import { toError } from '@webpieces/tooling-common/to-error';
 
 /** The per-tree log every work-phase transition appends one line to (#1529). */
@@ -42,7 +43,21 @@ export class WorkPhaseLog {
     constructor(
         private readonly dotDir: DotWebpieces,
         private readonly timer: TimerApi,
+        private readonly checkout: GitCheckout,
     ) {}
+
+    /** Who is acting, for the `harness=` column: codex, claude, or a human at a terminal. */
+    harness(): string {
+        const present = new AiHarnessEnv().present(process.env);
+        if (present.some((name: string): boolean => name.startsWith('CODEX'))) return 'codex';
+        if (present.length > 0) return 'claude';
+        return 'human';
+    }
+
+    /** The `agent=` column: a linked worktree is a subagent's, the primary clone the coordinator's. */
+    agentRole(tree: string): string {
+        return this.checkout.isLinkedWorktree(tree) ? 'subagent' : 'coordinator';
+    }
 
     /** The log file for `tree`. */
     pathFor(tree: string): string {

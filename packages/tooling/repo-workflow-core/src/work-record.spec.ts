@@ -5,7 +5,7 @@ import * as path from 'path';
 import { checkoutLayout, specTempDirs } from '@webpieces/tooling-testkit';
 
 import { WorkflowFeature } from './__tests__/workflow-feature';
-import { PHASE_DESIGN, WorkRecord, WorkRecordService } from './work-record';
+import { PHASE_DESIGN, PHASE_IMPLEMENT, WorkRecord, WorkRecordReader, WorkRecordService } from './work-record';
 
 // The work record (#1529): written through git config, read back from the FILE with zero processes.
 
@@ -16,7 +16,7 @@ const CONFIG = [
     '\tphase = DESIGN',
     '\tkind = feature',
     '\tstartedAt = 2026-12-09T14:02:11Z',
-    '\tdesignTree = "/repo/.claude/worktrees/agent-a1/.webpieces/design-review/dean-1529-x"',
+    '\tdesignDir = "/repo/.claude/worktrees/agent-a1/.webpieces/design-review/dean-1529-x"',
     '[branch "dean/1529-x"]',
     '\tremote = origin',
     '\twpticket = gh-1529 ; a comment git may leave',
@@ -30,7 +30,7 @@ describe('WorkRecordService', () => {
         const worktree = path.join(primary, '.claude', 'worktrees', 'agent-a1');
         checkoutLayout.primaryWithWorktree(primary, worktree, 'dean/1529-x');
         fs.writeFileSync(path.join(primary, '.git', 'config'), CONFIG);
-        const records = feature.container.get(WorkRecordService);
+        const records = feature.container.get(WorkRecordReader);
 
         const record = records.read(worktree, 'gh-1529');
         expect(record).toEqual(new WorkRecord('gh-1529', PHASE_DESIGN, 'feature', '2026-12-09T14:02:11Z',
@@ -38,7 +38,17 @@ describe('WorkRecordService', () => {
         expect(records.ticketOfBranch(worktree, 'dean/1529-x')).toBe('gh-1529');
         expect(records.ticketOfBranch(primary, 'main')).toBeNull();
         expect(records.read(primary, 'gh-9')).toBeNull();
+        expect(records.forBranch(worktree, 'dean/1529-x')?.designPath())
+            .toBe('/repo/.claude/worktrees/agent-a1/.webpieces/design-review/dean-1529-x/design.json');
+        expect(records.forBranch(primary, 'main')).toBeNull();
         expect(feature.git.calls).toEqual([]);
+    });
+
+    it('moves the work to another phase with one git config write', async () => {
+        const feature = await WorkflowFeature.create();
+        feature.git.respondToPrefix(['config'], feature.git.ok());
+        await feature.container.get(WorkRecordService).setPhase('/repo', 'gh-1529', PHASE_IMPLEMENT);
+        expect(feature.git.commandLines()).toEqual(['git config wpwork.gh-1529.phase IMPLEMENT']);
     });
 
     it('writes every key with git config, in the tree it was given', async () => {
@@ -51,7 +61,7 @@ describe('WorkRecordService', () => {
             'git config wpwork.gh-1529.phase DESIGN',
             'git config wpwork.gh-1529.kind bug',
             'git config wpwork.gh-1529.startedAt 2026-12-09T00:00:00Z',
-            'git config wpwork.gh-1529.designTree /repo/.webpieces/design-review/x',
+            'git config wpwork.gh-1529.designDir /repo/.webpieces/design-review/x',
             'git config branch.dean/x.wpTicket gh-1529',
         ]);
     });

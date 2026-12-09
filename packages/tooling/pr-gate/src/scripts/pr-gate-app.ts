@@ -3,6 +3,8 @@ import { DocumentDesign } from '@webpieces/rules-config';
 import { injectable, bindingScopeValues } from 'inversify';
 import { StartUpdateCommand } from './commands/start-update-command';
 import { StartWorkCommand, StartWorkOptions } from './commands/start-work-command';
+import { DesignCommandOptions, ReviewDesignCommand } from './commands/review-design-command';
+import { FinishDesignCommand } from './commands/finish-design-command';
 import { FinishUpdateCommand } from './commands/finish-update-command';
 import { StartUpsertPrCommand } from './commands/start-upsert-pr-command';
 import { FinishUpsertPrCommand } from './commands/finish-upsert-pr-command';
@@ -71,11 +73,23 @@ export class PrGateApp {
         private readonly repoRootFinder: RepoRootFinder,
         private readonly buildQueueCommand: BuildQueueCommand,
         private readonly startWorkCommand: StartWorkCommand,
+        private readonly reviewDesignCommand: ReviewDesignCommand,
+        private readonly finishDesignCommand: FinishDesignCommand,
     ) {}
 
     /** `wp-start-work`: create or name the branch, record the work against its ticket, print the prompts (#1529). */
     startWork(options: StartWorkOptions, write: (text: string) => void): Promise<void> {
         return this.startWorkCommand.run(options, write);
+    }
+
+    /** `wp-review-design`: skip or brief the design review, and move the work's phase (#1529). */
+    reviewDesign(options: DesignCommandOptions, write: (text: string) => void): Promise<void> {
+        return this.reviewDesignCommand.run(options, write);
+    }
+
+    /** `wp-finish-design`: judge the design verdicts, render design.md, and move the work to IMPLEMENT (#1529). */
+    finishDesign(options: DesignCommandOptions, write: (text: string) => void): Promise<void> {
+        return this.finishDesignCommand.run(options, write);
     }
 
     recoverReview(options: RecoverReviewOptions): Promise<void> {

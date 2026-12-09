@@ -47,7 +47,9 @@
             "wp-write-review": "./src/scripts/wp-write-review.js",
             "wp-write-review-fixes": "./src/scripts/wp-write-review-fixes.js",
             "wp-await-checks": "./src/scripts/wp-await-checks.js",
-            "wp-start-work": "./src/scripts/wp-start-work.js"
+            "wp-start-work": "./src/scripts/wp-start-work.js",
+            "wp-review-design": "./src/scripts/wp-review-design.js",
+            "wp-finish-design": "./src/scripts/wp-finish-design.js"
         },
         "access": "public"
     },

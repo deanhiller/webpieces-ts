@@ -2,8 +2,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { injectable, bindingScopeValues } from 'inversify';
 
-import { DotWebpieces, dotWebpieces, PR_REVIEW_DIR, WORKTREE_STATE_DIR } from '@webpieces/tooling-common';
+import { DESIGN_REVIEW_DIR, DotWebpieces, dotWebpieces, PR_REVIEW_DIR, WORKTREE_STATE_DIR } from '@webpieces/tooling-common';
 import { toError } from '@webpieces/tooling-common/to-error';
+
+// The per-branch review directories, archived alike: the PR's review and its design's (#1529).
+const REVIEW_STATE_DIRS: readonly string[] = [PR_REVIEW_DIR, DESIGN_REVIEW_DIR];
 
 import { BranchMutationEvent, BranchMutationLog, MutationVerb } from './branch-mutation-log';
 
@@ -156,7 +159,7 @@ export class WorktreeStateArchiver {
         // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
         try {
             this.prepare(target, request.branch, request.treeRoot, report);
-            this.copyReview(target, request.reviewDirName, report);
+            for (const dir of REVIEW_STATE_DIRS) this.copyReview(target, dir, request.reviewDirName, report);
             for (const name of request.moveDirs) this.moveEntry(target, name, report);
         // webpieces-disable catch-must-propagate -- the PR is already posted; an archive failure is reported on the result, never thrown over a published PR
         } catch (err: unknown) {
@@ -182,7 +185,7 @@ export class WorktreeStateArchiver {
         try {
             this.prepare(target, branch, worktreePath, report);
             for (const name of entries) {
-                if (name === PR_REVIEW_DIR) this.mergeReview(target, report);
+                if (REVIEW_STATE_DIRS.includes(name)) this.mergeReview(target, name, report);
                 else this.moveEntry(target, name, report);
             }
             fs.rmdirSync(target.sourceDir);
@@ -227,11 +230,12 @@ export class WorktreeStateArchiver {
         return new WorktreeArchiveRecord(branch, worktreePath, archivedAt);
     }
 
-    // COPY `pr-review/<name>/` minus the regenerated subdirectories, overwriting an earlier copy in place.
-    private copyReview(target: ArchiveTarget, reviewDirName: string, report: WorktreeArchiveReport): void {
-        const source = path.join(target.sourceDir, PR_REVIEW_DIR, reviewDirName);
+    // COPY `<stateDir>/<name>/` (pr-review or design-review) minus the regenerated subdirectories, in place.
+    // eslint-disable-next-line @typescript-eslint/max-params
+    private copyReview(target: ArchiveTarget, stateDir: string, reviewDirName: string, report: WorktreeArchiveReport): void {
+        const source = path.join(target.sourceDir, stateDir, reviewDirName);
         if (!fs.existsSync(source)) return;
-        const destination = path.join(target.archiveDir, PR_REVIEW_DIR, reviewDirName);
+        const destination = path.join(target.archiveDir, stateDir, reviewDirName);
         fs.mkdirSync(destination, { recursive: true });
         fs.cpSync(source, destination, {
             recursive: true,
@@ -241,7 +245,7 @@ export class WorktreeStateArchiver {
                 return !REGENERATED_REVIEW_DIRS.includes(top);
             },
         });
-        report.copied.push(path.join(PR_REVIEW_DIR, reviewDirName));
+        report.copied.push(path.join(stateDir, reviewDirName));
     }
 
     // MOVE one top-level entry; a collision lands beside the occupant as `<name>-<iso>`, never over it.
@@ -260,16 +264,16 @@ export class WorktreeStateArchiver {
      * `wp-recover-review --from` requires. So it is laid OVER the archived copy rather than beside it,
      * leaving one complete `pr-review/<branch>/` a recovery or an audit can point at.
      */
-    private mergeReview(target: ArchiveTarget, report: WorktreeArchiveReport): void {
-        const source = path.join(target.sourceDir, PR_REVIEW_DIR);
-        const destination = path.join(target.archiveDir, PR_REVIEW_DIR);
+    private mergeReview(target: ArchiveTarget, stateDir: string, report: WorktreeArchiveReport): void {
+        const source = path.join(target.sourceDir, stateDir);
+        const destination = path.join(target.archiveDir, stateDir);
         if (!fs.existsSync(destination)) {
-            this.moveEntry(target, PR_REVIEW_DIR, report);
+            this.moveEntry(target, stateDir, report);
             return;
         }
         fs.cpSync(source, destination, { recursive: true, force: true });
         fs.rmSync(source, { recursive: true, force: true });
-        report.moved.push(PR_REVIEW_DIR);
+        report.moved.push(stateDir);
     }
 
     // rename(), or copy-then-delete when the two paths are on different filesystems.

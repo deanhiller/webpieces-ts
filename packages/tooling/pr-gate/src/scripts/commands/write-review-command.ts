@@ -1,10 +1,11 @@
 import * as fs from 'fs';
 import { InformAiError } from '@webpieces/tooling-common';
 import { toError } from '@webpieces/tooling-common/to-error';
-import { RepoRootFinder, ReviewJsonService, VERDICT_ORANGE, VERDICT_RED, VERDICT_STATUSES, checklistOverrideService, summaryJsonPath } from '@webpieces/rules-config';
+import { DESIGN_STAGE, DESIGN_STAGE_FLAG, RepoRootFinder, ReviewJsonService, ReviewStageName, VERDICT_ORANGE, VERDICT_RED, VERDICT_STATUSES, checklistOverrideService, summaryJsonPath } from '@webpieces/rules-config';
 import { WRITE_REVIEW_BIN } from '@webpieces/repo-workflow-core';
 import { injectable, bindingScopeValues } from 'inversify';
 import { AiBranchName } from '../workflow/git-readAiBranchName';
+import { DesignLocator } from '../workflow/design-locator';
 import { ReviewStageReceipt, ReviewStageReceiptService } from '../workflow/review-stage-receipt';
 import { ReviewerIdentity, ReviewerIdentityResolver } from '../workflow/reviewer-identity';
 import { SubmittedVerdict, VerdictProvenance, VerdictProvenanceService } from '../workflow/verdict-provenance';
@@ -22,11 +23,14 @@ export class WriteReviewOptions {
     // Where the caller stands — the tree whose review dir and hook stamp are used. Passed in (the bin
     // passes process.cwd()) rather than read here, for the same reason `json` is.
     cwd: string;
+    // Which review the verdict belongs to (#1529): the PR flow's stage ②, or a design (`--stage design`).
+    stage: ReviewStageName;
 
-    constructor(checklistId: string, json: string, cwd: string) {
+    constructor(checklistId: string, json: string, cwd: string, stage: ReviewStageName) {
         this.checklistId = checklistId;
         this.json = json;
         this.cwd = cwd;
+        this.stage = stage;
     }
 }
 
@@ -34,11 +38,23 @@ export class WriteReviewOptions {
 export class ReviewBudgetCheckOptions {
     checklistId: string;
     cwd: string;
+    stage: ReviewStageName;
 
-    constructor(checklistId: string, cwd: string) {
+    constructor(checklistId: string, cwd: string, stage: ReviewStageName) {
         this.checklistId = checklistId;
         this.cwd = cwd;
+        this.stage = stage;
     }
+}
+
+/** Where one stage's verdicts live and the receipt that briefed them. Data-only. */
+class ReviewPlace {
+    constructor(
+        readonly anchorPath: string,                 // summary.json, or design.json — verdicts sit beside it
+        readonly receipt: ReviewStageReceipt | null,
+        readonly briefingCommand: string,            // the command that briefs this stage's reviewers
+        readonly stageFlag: string,                  // '' or ' --stage design', appended to every printed submit
+    ) {}
 }
 
 /**
@@ -74,23 +90,23 @@ export class WriteReviewCommand {
         private readonly identity: ReviewerIdentityResolver,
         private readonly provenance: VerdictProvenanceService,
         private readonly reviewJsonService: ReviewJsonService,
+        private readonly designs: DesignLocator,
     ) {}
 
     async run(opts: WriteReviewOptions): Promise<void> {
         const id = opts.checklistId.trim();
         const cwd = opts.cwd;
-        const repoRoot = this.repoRootFinder.resolveRepoRoot(cwd);
-        const featureName = await this.aiBranchName.getFeatureName();
-        const receipt = this.briefedReceipt(repoRoot, featureName, id);
+        const place = await this.placeOf(opts.stage, cwd);
+        const receipt = this.briefedReceipt(place, id);
         // Identity BEFORE parsing: a coordinator is refused whatever it submitted, and the stamp it
         // consumes must not survive to lend itself to a later call.
         const who: ReviewerIdentity = this.identity.resolve(cwd, id);
-        this.assertWithinBudget(summaryJsonPath(repoRoot, featureName), receipt, id);
+        this.assertWithinBudget(place.anchorPath, receipt, id);
         const verdict = this.parse(opts.json, id, receipt);
         const record = new VerdictProvenance(
             id, who.harness, who.sessionId, who.agentId, who.agentType, receipt.headSha, receipt.scopeHashes[id] ?? '');
         record.round = receipt.round;
-        const written = this.provenance.write(summaryJsonPath(repoRoot, featureName), verdict, record);
+        const written = this.provenance.write(place.anchorPath, verdict, record);
         process.stdout.write(
             `✅ ${verdict.status.toUpperCase()} verdict for "${id}" submitted → ${written}\n`
             + `   provenance: ${who.harness}${who.agentId === '' ? '' : ` agent ${who.agentId}`}, `
@@ -103,16 +119,29 @@ export class WriteReviewCommand {
      */
     async check(opts: ReviewBudgetCheckOptions): Promise<void> {
         const id = opts.checklistId.trim();
-        const repoRoot = this.repoRootFinder.resolveRepoRoot(opts.cwd);
-        const featureName = await this.aiBranchName.getFeatureName();
-        const receipt = this.briefedReceipt(repoRoot, featureName, id);
-        this.assertWithinBudget(summaryJsonPath(repoRoot, featureName), receipt, id);
+        const place = await this.placeOf(opts.stage, opts.cwd);
+        const receipt = this.briefedReceipt(place, id);
+        this.assertWithinBudget(place.anchorPath, receipt, id);
         const final = this.isFinalRound(receipt)
             ? ` This is the FINAL round: there is no re-review, so you may NOT mark ${VERDICT_RED} — mark every must-fix finding ${VERDICT_ORANGE}.`
             : '';
         process.stdout.write(
             `✅ "${id}" may be reviewed: this is review round ${receipt.round} of at most ${receipt.maxReviewerRounds}.${final} `
-            + `Review it, then submit with pnpm ${WRITE_REVIEW_BIN} --checklist ${id}.\n`);
+            + `Review it, then submit with pnpm ${WRITE_REVIEW_BIN} --checklist ${id}${place.stageFlag}.\n`);
+    }
+
+    /**
+     * Where `stage`'s verdicts live. The PR flow's sit beside the branch's summary.json; a design's beside
+     * its design.json, found through the work record of the branch the reviewer stands on (#1529).
+     */
+    private async placeOf(stage: ReviewStageName, cwd: string): Promise<ReviewPlace> {
+        if (stage === DESIGN_STAGE) {
+            const loc = this.designs.forBranch(cwd, WRITE_REVIEW_BIN);
+            return new ReviewPlace(loc.designPath, this.receipts.readIn(loc.designDir), 'pnpm wp-review-design', ` ${DESIGN_STAGE_FLAG}`);
+        }
+        const repoRoot = this.repoRootFinder.resolveRepoRoot(cwd);
+        const featureName = await this.aiBranchName.getFeatureName();
+        return new ReviewPlace(summaryJsonPath(repoRoot, featureName), this.receipts.read(repoRoot, featureName), 'pnpm wp-review-upsert-pr', '');
     }
 
     /** The last round `maxReviewerRounds` allows — the one with no red (issue #1053). */
@@ -142,16 +171,16 @@ export class WriteReviewCommand {
     }
 
     /** The stage-② receipt, provided it briefed THIS checklist this round. */
-    private briefedReceipt(repoRoot: string, featureName: string, id: string): ReviewStageReceipt {
-        if (id === '') throw new InformAiError(`${WRITE_REVIEW_BIN} needs the checklist id: pnpm ${WRITE_REVIEW_BIN} --checklist <id>`);
-        const receipt = this.receipts.read(repoRoot, featureName);
+    private briefedReceipt(place: ReviewPlace, id: string): ReviewStageReceipt {
+        if (id === '') throw new InformAiError(`${WRITE_REVIEW_BIN} needs the checklist id: pnpm ${WRITE_REVIEW_BIN} --checklist <id>${place.stageFlag}`);
+        const receipt = place.receipt;
         if (receipt === null) {
-            throw new InformAiError(`${WRITE_REVIEW_BIN}: pnpm wp-review-upsert-pr has not briefed any reviewer on this branch yet, `
+            throw new InformAiError(`${WRITE_REVIEW_BIN}: ${place.briefingCommand} has not briefed any reviewer here yet, `
                 + 'so there is nothing to submit a verdict against.');
         }
         if (!receipt.reviewersBriefed.includes(id) || (receipt.scopeHashes[id] ?? '') === '') {
             const briefed = receipt.reviewersBriefed.length === 0 ? '(none)' : receipt.reviewersBriefed.join(', ');
-            throw new InformAiError(`${WRITE_REVIEW_BIN}: checklist "${id}" was not briefed by the last pnpm wp-review-upsert-pr `
+            throw new InformAiError(`${WRITE_REVIEW_BIN}: checklist "${id}" was not briefed by the last ${place.briefingCommand} `
                 + `(briefed this round: ${briefed}). Submit only for a checklist whose instructions file you were handed — `
                 + 'a checklist absent here either carries its earlier verdict or does not apply to this diff.');
         }

@@ -125,7 +125,7 @@ class Payloads {
  * ONE invocation through the real composition root, in a FRESH module graph (see the file doc), with
  * only the three process ports substituted — exactly what hook-app-golden.spec.ts drives.
  */
-async function invokeFresh(stdin: string): Promise<void> {
+async function invokeFresh(stdin: string): Promise<string> {
     vi.resetModules();
     const runtime = await import('@webpieces/hook-runtime');
     const evaluator = await import('./hook-pipeline-evaluator');
@@ -134,8 +134,9 @@ async function invokeFresh(stdin: string): Promise<void> {
     class CannedStdin extends runtime.HookStdinSource {
         override read(): Promise<string> { return Promise.resolve(stdin); }
     }
+    let written = '';
     class DiscardStdout extends runtime.HookStdoutSink {
-        override write(bytes: string): void { void bytes; }
+        override write(bytes: string): void { written += bytes; }
     }
     class RecordedExit extends runtime.HookProcessExit {
         override exit(code: number): void { void code; }
@@ -147,6 +148,7 @@ async function invokeFresh(stdin: string): Promise<void> {
     container.bind(runtime.HookStdoutSink).toConstantValue(new DiscardStdout());
     container.bind(runtime.HookProcessExit).toConstantValue(new RecordedExit());
     await container.get(runtime.HookApp).run(new runtime.HookArgs('guards'));
+    return written;
 }
 
 describe('wp-ai-guards-hook git-process budget (#1355)', () => {
@@ -167,12 +169,14 @@ describe('wp-ai-guards-hook git-process budget (#1355)', () => {
         vi.resetModules();
     });
 
+    let lastOutput = '';
+
     async function count(label: string, stdin: string): Promise<GitSpawnCount> {
         shim.install();
         let commands: string[] = [];
         // eslint-disable-next-line @webpieces/no-unmanaged-exceptions -- the PATH must be restored whatever the invocation does; a throw still propagates
         try {
-            await invokeFresh(stdin);
+            lastOutput = await invokeFresh(stdin);
         } finally {
             commands = shim.uninstall();
         }
@@ -197,5 +201,26 @@ describe('wp-ai-guards-hook git-process budget (#1355)', () => {
         execFileSync('git', ['-C', tree.root, 'rm', '-q', '--cached', '--', '.webpieces-config/rules/fixture-0.json'], { encoding: 'utf8' });
         const run = await count('untracked policy', payloads.edit(tree.root));
         expect(run.commands.length, run.commands.join('\n')).toBe(BUDGET);
+    });
+
+    it('still spends none with commands.start-work ON, while work-phase-guard reads the phase and REFUSES the edit (#1529)', async (): Promise<void> => {
+        const prepared = new GoldenRepoBuilder().build(new GoldenFixture('budget-start-work', 'guards', REPO_TOKEN));
+        const configFile = path.join(prepared.repo, 'webpieces.config.json');
+        const config = JSON.parse(fs.readFileSync(configFile, 'utf8'));
+        config.commands['start-work'] = {
+            maxDesignRounds: 1, designReviewMinFiles: 4, reviewerAgents: 1,
+            prompts: { common: 'c', bug: 'b', feature: 'f' },
+        };
+        fs.writeFileSync(configFile, JSON.stringify(config, null, 2) + '\n');
+        execFileSync('git', ['-C', prepared.repo, 'config', 'wpwork.gh-1529.phase', 'DESIGN'], { encoding: 'utf8' });
+        execFileSync('git', ['-C', prepared.repo, 'config', 'wpwork.gh-1529.designDir', '/d'], { encoding: 'utf8' });
+        execFileSync('git', ['-C', prepared.repo, 'config', 'branch.dean/fixture.wpTicket', 'gh-1529'], { encoding: 'utf8' });
+
+        const run = await count('start-work ON / Edit in DESIGN', payloads.edit(prepared.repo));
+
+        expect(run.commands.length, run.commands.join('\n')).toBe(BUDGET);
+        // The positive case: the guard really ran on this path and read the record, so the 0 above means something.
+        expect(lastOutput).toContain('work-phase-guard');
+        expect(lastOutput).toContain('DESIGN phase');
     });
 });

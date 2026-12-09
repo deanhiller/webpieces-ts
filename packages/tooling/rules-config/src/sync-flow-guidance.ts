@@ -27,6 +27,11 @@ export const WP_FINISH_PUSH_DEV = 'pnpm wp-finish-push-dev';
 // How a piece of work STARTS (#1529): creates or names the branch, records the ticket, prints the repo's
 // prompts. Under `commands.start-work.maxDesignRounds ≥ 1` it is the ONLY way an agent creates a branch.
 export const WP_START_WORK = `pnpm wp-start-work ${TICKET_ARGS}`;
+// The design review between wp-start-work and the PR flow (#1529): ② briefs design reviewers against the
+// DECLARED files (or skips below commands.start-work.designReviewMinFiles), ③ reads their verdicts and
+// moves the work to IMPLEMENT.
+export const WP_REVIEW_DESIGN = `pnpm wp-review-design ${TICKET_ARGS}`;
+export const WP_FINISH_DESIGN = `pnpm wp-finish-design ${TICKET_ARGS}`;
 
 /**
  * Renders the canonical guidance blocks. Methods return string[] (not a joined string) so callers can

@@ -50,6 +50,11 @@ graph TD
     CommandTimeouts["CommandTimeouts"]
     ConfigFile["ConfigFile"]
     Dashboard["Dashboard"]
+    DesignDocReader["DesignDocReader"]
+    DesignLocator["DesignLocator"]
+    DesignMarkdown["DesignMarkdown"]
+    DesignPhase["DesignPhase"]
+    DesignReviewReport["DesignReviewReport"]
     DevBuild["DevBuild"]
     DevCopyOnMain["DevCopyOnMain"]
     DevDeployRefs["DevDeployRefs"]
@@ -60,6 +65,7 @@ graph TD
     DiffScope["DiffScope"]
     DotWebpieces["DotWebpieces"]
     FinishBanner["FinishBanner"]
+    FinishDesignCommand["FinishDesignCommand"]
     FinishPushDevCommand["FinishPushDevCommand"]
     FinishUpdateCommand["FinishUpdateCommand"]
     FinishUpsertPrCommand["FinishUpsertPrCommand"]
@@ -107,6 +113,7 @@ graph TD
     PrMerger["PrMerger"]
     PrNumberPredictor["PrNumberPredictor"]
     PriorityEscalation["PriorityEscalation"]
+    ProjectPaths["ProjectPaths"]
     ProvenanceEnforcer["ProvenanceEnforcer"]
     PushDevStateStore["PushDevStateStore"]
     ReapOutcomeSignal["ReapOutcomeSignal"]
@@ -114,6 +121,7 @@ graph TD
     RecoverReviewCommand["RecoverReviewCommand"]
     RepoRootFinder["RepoRootFinder"]
     RepoScratchDirs["RepoScratchDirs"]
+    ReviewDesignCommand["ReviewDesignCommand"]
     ReviewIdentityStampService["ReviewIdentityStampService"]
     ReviewJsonService["ReviewJsonService"]
     ReviewProvenanceService["ReviewProvenanceService"]
@@ -145,6 +153,7 @@ graph TD
     VerdictProvenanceService["VerdictProvenanceService"]
     VerifiedDevCopyStore["VerifiedDevCopyStore"]
     WorkPhaseLog["WorkPhaseLog"]
+    WorkRecordReader["WorkRecordReader"]
     WorkRecordService["WorkRecordService"]
     WorkTicketArgs["WorkTicketArgs"]
     WorkingTreeGate["WorkingTreeGate"]
@@ -246,6 +255,13 @@ graph TD
     CommandTimeouts --> GitProcessApi
     CommandTimeouts --> NativeProcessApi
     CommandTimeouts --> TimerApi
+    DesignLocator --> GitCheckout
+    DesignLocator --> WorkRecordReader
+    DesignPhase --> DesignMarkdown
+    DesignPhase --> WorkPhaseLog
+    DesignPhase --> WorkRecordService
+    DesignReviewReport --> ChecklistInstructionsService
+    DesignReviewReport --> ReviewerInstructionsService
     DevBuild --> BuildAffected
     DevBuild --> DevDeployRefs
     DevCopyOnMain --> GitExec
@@ -266,6 +282,14 @@ graph TD
     DiffScope --> GitProcessApi
     DotWebpieces --> GitCheckout
     FinishBanner --> TicketReminder
+    FinishDesignCommand --> DesignDocReader
+    FinishDesignCommand --> DesignLocator
+    FinishDesignCommand --> DesignPhase
+    FinishDesignCommand --> DesignReviewReport
+    FinishDesignCommand --> ReviewJsonService
+    FinishDesignCommand --> ReviewRoundStateService
+    FinishDesignCommand --> ReviewStageReceiptService
+    FinishDesignCommand --> VerdictProvenanceService
     FinishPushDevCommand --> DevCopyOnMain
     FinishPushDevCommand --> DevDeployRefs
     FinishPushDevCommand --> DevDeployWatchHints
@@ -413,6 +437,7 @@ graph TD
     PrGateApp --> BuildQueueCommand
     PrGateApp --> CheckPrCommand
     PrGateApp --> CleanupCommand
+    PrGateApp --> FinishDesignCommand
     PrGateApp --> FinishPushDevCommand
     PrGateApp --> FinishUpdateCommand
     PrGateApp --> FinishUpsertPrCommand
@@ -422,6 +447,7 @@ graph TD
     PrGateApp --> ReapWorktreeCommand
     PrGateApp --> RecoverReviewCommand
     PrGateApp --> RepoRootFinder
+    PrGateApp --> ReviewDesignCommand
     PrGateApp --> ReviewUpsertPrCommand
     PrGateApp --> StartPushDevCommand
     PrGateApp --> StartUpdateCommand
@@ -456,6 +482,18 @@ graph TD
     RecoverReviewCommand --> ReviewRecoveryValidation
     RepoRootFinder --> DotWebpieces
     RepoScratchDirs --> DotWebpieces
+    ReviewDesignCommand --> ChecklistDetector
+    ReviewDesignCommand --> DesignDocReader
+    ReviewDesignCommand --> DesignLocator
+    ReviewDesignCommand --> DesignPhase
+    ReviewDesignCommand --> DesignReviewReport
+    ReviewDesignCommand --> ProjectPaths
+    ReviewDesignCommand --> ReviewJsonService
+    ReviewDesignCommand --> ReviewRoundStateService
+    ReviewDesignCommand --> ReviewStageReceiptService
+    ReviewDesignCommand --> ReviewerBriefingBuilder
+    ReviewDesignCommand --> ReviewerInstructionsService
+    ReviewDesignCommand --> WorkRecordService
     ReviewIdentityStampService --> AtomicFile
     ReviewIdentityStampService --> DotWebpieces
     ReviewJsonService --> ChecklistOverrideService
@@ -529,6 +567,7 @@ graph TD
     StartWorkCommand --> GitProcessApi
     StartWorkCommand --> TimerApi
     StartWorkCommand --> WorkPhaseLog
+    StartWorkCommand --> WorkRecordReader
     StartWorkCommand --> WorkRecordService
     SyncMainCommand --> CleanupCommand
     SyncMainCommand --> MainCheckout
@@ -556,8 +595,9 @@ graph TD
     VerdictProvenanceService --> ReviewJsonService
     VerifiedDevCopyStore --> DotWebpieces
     WorkPhaseLog --> DotWebpieces
+    WorkPhaseLog --> GitCheckout
     WorkPhaseLog --> TimerApi
-    WorkRecordService --> GitCheckout
+    WorkRecordReader --> GitCheckout
     WorkRecordService --> GitProcessApi
     WorkRecordService --> TimerApi
     WorkingTreeGate --> GitProcessApi
@@ -577,12 +617,15 @@ graph TD
     WorktreeStateArchiver --> BranchMutationLog
     WorktreeStateArchiver --> DotWebpieces
     WriteReviewCommand --> AiBranchName
+    WriteReviewCommand --> DesignLocator
     WriteReviewCommand --> RepoRootFinder
     WriteReviewCommand --> ReviewJsonService
     WriteReviewCommand --> ReviewStageReceiptService
     WriteReviewCommand --> ReviewerIdentityResolver
     WriteReviewCommand --> VerdictProvenanceService
     WriteReviewFixesCommand --> AiBranchName
+    WriteReviewFixesCommand --> DesignDocReader
+    WriteReviewFixesCommand --> DesignLocator
     WriteReviewFixesCommand --> RepoRootFinder
     WriteReviewFixesCommand --> ReviewRoundStateService
     WriteReviewFixesCommand --> ReviewStageReceiptService

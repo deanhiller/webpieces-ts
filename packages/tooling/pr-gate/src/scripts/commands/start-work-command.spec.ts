@@ -113,7 +113,7 @@ describe('wp-start-work — OFF (maxDesignRounds 0)', () => {
             'git config wpwork.gh-1529.phase IMPLEMENT',
             'git config wpwork.gh-1529.kind feature',
             expect.stringMatching(/^git config wpwork\.gh-1529\.startedAt \d{4}-/),
-            `git config wpwork.gh-1529.designTree ${primary}`,
+            `git config wpwork.gh-1529.designDir ${path.join(primary, ".webpieces", "design-review", "dean-1529-x")}`,
             'git config branch.dean/1529-x.wpTicket gh-1529',
         ]);
         expect(run.stdout).toContain('created dean/1529-x off origin/main (from main)');
@@ -196,7 +196,7 @@ describe('wp-start-work — ON (maxDesignRounds ≥ 1)', () => {
         const worktree = path.join(primary, '.claude', 'worktrees', 'agent-h');
         checkoutLayout.primaryWithWorktree(primary, worktree, 'worktree-agent-h');
         fs.writeFileSync(path.join(primary, '.git', 'config'),
-            '[wpwork "gh-1529"]\n\tphase = IMPLEMENT\n\tkind = feature\n\tstartedAt = 2026-12-09T00:00:00Z\n\tdesignTree = /x\n');
+            '[wpwork "gh-1529"]\n\tphase = IMPLEMENT\n\tkind = feature\n\tstartedAt = 2026-12-09T00:00:00Z\n\tdesignDir = /x\n');
         writeConfig(worktree, ON);
         scriptReads(worktree, '0');
         feature.git.respond(['branch', '-m', 'dean/1529-helper'], feature.git.ok());

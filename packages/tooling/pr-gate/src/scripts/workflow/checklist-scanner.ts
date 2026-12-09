@@ -286,7 +286,7 @@ export class ChecklistScanner {
         const applicable = judged.applicable;
         const scopeHashes = await this.scopeHasher.hashes(repoRoot, basis, applicable);
         const loaded = this.reviewJsonService.loadChecklistResults(summaryPath, applicable);
-        const orangeFixes = await this.rounds.orangeFixes(repoRoot, summaryPath, loaded);
+        const orangeFixes = await this.rounds.orangeFixes(this.rounds.gitRevision(repoRoot), summaryPath, loaded);
         for (const result of loaded) result.remediation = orangeFixes[result.id] ?? '';
         const standings = this.standingsOf(summaryPath, loaded, scopeHashes)
             .map((s: VerdictStanding): VerdictStanding => this.carried(s, loaded, opts.maxReviewerRounds));
