@@ -96,6 +96,7 @@ graph TD
     MergeBodyTempFile["MergeBodyTempFile"]
     MergeEnd["MergeEnd"]
     MergeInfoIndex["MergeInfoIndex"]
+    MergeInfoLocator["MergeInfoLocator"]
     MergeStart["MergeStart"]
     MergeState["MergeState"]
     MergedBranchesService["MergedBranchesService"]
@@ -365,7 +366,6 @@ graph TD
     HumanPostPrCommand --> RepoRootFinder
     HumanPostPrCommand --> ReviewJsonService
     HumanPostPrCommand --> SquashSettingsEnforcer
-    LandPrCommand --> AiBranchName
     LandPrCommand --> BranchArchiver
     LandPrCommand --> BranchNaming
     LandPrCommand --> GitProcessApi
@@ -374,6 +374,7 @@ graph TD
     LandPrCommand --> LandedWorktreeReaper
     LandPrCommand --> MergeBodyTempFile
     LandPrCommand --> MergeInfoIndex
+    LandPrCommand --> MergeInfoLocator
     LandPrCommand --> NativeProcessApi
     LandPrCommand --> PrMerger
     LandPrCommand --> RepoRootFinder
@@ -405,6 +406,8 @@ graph TD
     MergeEnd --> MergeState
     MergeInfoIndex --> AtomicFile
     MergeInfoIndex --> MergeState
+    MergeInfoLocator --> MergeState
+    MergeInfoLocator --> WorktreeStateArchiver
     MergeStart --> BranchNaming
     MergeStart --> GatherInfo
     MergeStart --> GitExec
