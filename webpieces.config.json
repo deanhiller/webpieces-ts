@@ -1,6 +1,9 @@
 {
   "webpiecesConfigJsonDocumentation": ".webpieces/instruct-ai/webpieces.config-policy.md",
   "commands": {
+    "start-work": {
+      "maxDesignRounds": 0
+    },
     "pr-gate": {
       "mode": "ON",
       "buildCommand": "TS_NODE_PROJECT=tsconfig.base.json node -r @swc-node/register -r tsconfig-paths/register scripts/react-native-compat.ts --validate-targets && pnpm wp-ci --base=$(git merge-base origin/main HEAD)",

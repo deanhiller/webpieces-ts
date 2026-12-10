@@ -269,7 +269,7 @@ def main():
         check("date B metric n excludes unmeasurable",
               ab["windows"]["B"]["metrics"]["design_minutes"]["n"], 1)
 
-        # --- archived merge-info: read, but never judged "staged, never finalized"
+        # --- archived merge-info: judged like the primary's, unless archived before #1535
         old = time.time() - 48 * 3600
         for mi, br in ((repo / ".webpieces" / "merge-info", "dean-9-p"),
                        (archived / "merge-info", "dean-1-x")):
@@ -277,13 +277,25 @@ def main():
                 {"n": 3, "conflicts": ["a.ts"]}]}}})])
             (mi / "staged" / br).mkdir(parents=True)
             os.utime(mi / "staged" / br, (old, old))
-        mg = wp.audit_merges([repo], 24 * 30)
-        pr = mg["per_repo"][repo.name]
-        check("archived merge-info read", pr["archived_merge_info_dirs"], 1)
-        check("both re-merges seen", sorted(r["branch"] for r in pr["branches_merged_more_than_once"]),
-              ["dean-1-x", "dean-9-p"])
-        check("only the PRIMARY's staged merge is stuck",
-              [s["branch"] for s in pr["staged_but_never_finalized"]], ["dean-9-p"])
+        real_since = wp.ARCHIVE_PROMOTED_SINCE
+        try:
+            # archived AFTER #1535 shipped: an unpromoted staged merge means the PR never landed
+            wp.ARCHIVE_PROMOTED_SINCE = datetime.fromtimestamp(old - 3600, timezone.utc)
+            pr = wp.audit_merges([repo], 24 * 30)["per_repo"][repo.name]
+            check("archived merge-info read", pr["archived_merge_info_dirs"], 1)
+            check("both re-merges seen",
+                  sorted(r["branch"] for r in pr["branches_merged_more_than_once"]),
+                  ["dean-1-x", "dean-9-p"])
+            check("a post-#1535 archived staged merge is stuck too",
+                  sorted(s["branch"] for s in pr["staged_but_never_finalized"]),
+                  ["dean-1-x", "dean-9-p"])
+            # archived BEFORE #1535 shipped: nothing can promote it, so it is never stuck
+            wp.ARCHIVE_PROMOTED_SINCE = datetime.fromtimestamp(old + 3600, timezone.utc)
+            pr = wp.audit_merges([repo], 24 * 30)["per_repo"][repo.name]
+            check("a pre-#1535 archived staged merge is legacy, not stuck",
+                  [s["branch"] for s in pr["staged_but_never_finalized"]], ["dean-9-p"])
+        finally:
+            wp.ARCHIVE_PROMOTED_SINCE = real_since
 
     # --- a repo with NO work-phases.log: wp-start-work in the transcript opens the cycle.
     with tempfile.TemporaryDirectory() as tmp:
