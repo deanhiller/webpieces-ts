@@ -147,7 +147,8 @@ def tok_cost(acc):
 # of magnitude, in the direction that flattered the conclusion. An invocation is the bin at a
 # COMMAND position: preceded by `pnpm`/`npx` (with only whitespace or quotes between, because
 # Codex wraps it as `{"cmd":"pnpm wp-..."}`), or at the very start of the string.
-WP_BINS = ("wp-start-upsert-pr", "wp-review-upsert-pr", "wp-finish-upsert-pr",
+WP_BINS = ("wp-start-work", "wp-review-design", "wp-finish-design",
+           "wp-start-upsert-pr", "wp-review-upsert-pr", "wp-finish-upsert-pr",
            "wp-land-pr", "wp-build", "wp-sync-main", "wp-cleanup")
 WP_INVOKE_RE = {b: re.compile(r'(?:(?:pnpm|npx)[\s"\']+|\A)' + re.escape(b)) for b in WP_BINS}
 
@@ -1192,19 +1193,48 @@ CT_WP_RE = re.compile(r"\bwp-[a-z][a-z0-9-]*\b")
 # Phase boundaries. Every one of these is a timestamped Bash call in the transcript, so the phase
 # timeline needs no instrumentation at all. Order matters when matching: `wp-start-upsert-pr` and
 # `wp-start-update` are different commands and only the first opens a cycle.
+#
+# The design phase (#1529) adds three: `wp-start-work` (the task STARTS — it creates the branch, so
+# it is matched before the raw `git checkout -b`), `wp-review-design` and `wp-finish-design`. Their
+# exact times come from `work-phases.log` (see `read_work_phases`); these transcript markers are the
+# FALLBACK for a repo whose log is missing.
+# The three design markers are matched only at a COMMAND position (WP_INVOKE_RE): their names are
+# what agents grep for while building them, and a `grep -rn wp-start-work` must not open a cycle.
 CT_MARKERS = (
+    ("work_start", WP_INVOKE_RE["wp-start-work"]),
+    ("design_review", WP_INVOKE_RE["wp-review-design"]),
+    ("design_finish", WP_INVOKE_RE["wp-finish-design"]),
     ("start", re.compile(r"wp-start-upsert-pr")),
     ("review", re.compile(r"wp-review-upsert-pr")),
     ("finish", re.compile(r"wp-finish-upsert-pr")),
     ("land", re.compile(r"wp-land-pr")),
     ("branch", re.compile(r"git\s+(?:checkout\s+-b|switch\s+-c)\b")),
 )
+# A `git commit` is not a phase boundary; it is COUNTED (commits after stage ②, the A/B report).
+CT_COMMIT_RE = re.compile(r"\bgit\s+commit\b")
+# Stages that keep their LAST timestamp in a cycle instead of the first: a red design round is
+# followed by another `wp-finish-design`, and only the last one ends the design review.
+CT_LAST_WINS = ("design_finish",)
+# The per-task phases (#1529): design, design review, implementation, PR review, land. Each bound is
+# a list of stages, and the FIRST one the cycle has is used — so a cycle with no design phase (a
+# repo with `maxDesignRounds: 0`, or no `work-phases.log` at all) still gets an implementation phase
+# opened by its `branch` stage, exactly as the old "1 branch->start" phase was.
+#   implement     the IMPLEMENT line (or START phase=IMPLEMENT, when no design was required)
+#   design_finish the LAST `wp-finish-design` call — transcript fallback only
 CT_PHASES = (
-    ("1 branch->start", "branch", "start"),
-    ("2 start->review", "start", "review"),
-    ("3 review->finish", "review", "finish"),
-    ("4 finish->land", "finish", "land"),
+    ("1 design", ("work_start",), ("design_review", "implement", "start")),
+    ("2 design review", ("design_review",), ("implement", "design_finish", "start")),
+    ("3 implementation", ("implement", "design_finish", "work_start", "branch"), ("start",)),
+    ("4 PR review", ("start",), ("finish",)),
+    ("5 land", ("finish",), ("land",)),
 )
+
+
+def ct_phase_bounds(stages, frm, to):
+    """(ta, tb) for one CT_PHASES row: the first stage of each list the cycle carries, or None."""
+    ta = next((stages[s] for s in frm if s in stages), None)
+    tb = next((stages[s] for s in to if s in stages), None)
+    return ta, tb
 
 # The Claude-API failure markers, kept NARROW on purpose. A `429` in some tool's output is that
 # tool's problem, not an outage of the model, so nothing here matches inside a tool_result — only
@@ -1318,12 +1348,23 @@ def ct_subagent_branch_marks(agent, first, session, marks):
             or not (agent.get("worktree") or agent.get("worktree_branch"))):
         return marks
     ordered = sorted(marks, key=lambda m: m["ts"])
-    first_other = next((m["ts"] for m in ordered if m["stage"] != "branch"), None)
+    first_other = next((m["ts"] for m in ordered if m["stage"] not in ("branch", "commit")), None)
     kept = [m for m in ordered
             if not (m["stage"] == "branch" and (first_other is None or m["ts"] < first_other))]
     spawn = {"ts": first.timestamp(), "stage": "branch", "session": session,
              "source": "subagent-spawn", "branch": agent.get("worktree_branch")}
     return [spawn] + kept
+
+
+def ct_branch_tokens(ct, repo, branch, ts, usage):
+    """Record one API call's tokens against the branch its transcript row ran on, so a task's
+    DESIGN tokens can be summed over its branches and its design window (#1529 A/B)."""
+    one = tok_new()
+    tok_add(one, usage)
+    n = tok_total(one)
+    if n:
+        ct.setdefault("branch_tokens", {}).setdefault(str(repo), {}).setdefault(
+            wp_base_branch(branch), []).append((ts, n))
 
 
 def _ct_close(ct, repo, session, harness, first, last, ct_iv, ct_marks):
@@ -1640,32 +1681,342 @@ def ct_percentiles(values, what):
     return row
 
 
-def ct_cycles(acc):
-    """Group the phase markers into branch->land cycles, per repo, in time order.
+# ---------------------------------------------------------------- work phases (#1529)
 
-    A cycle opens on a branch creation, or on a `wp-start-upsert-pr` when one is already open (a
-    second start means the first cycle never landed), and closes on `wp-land-pr`. Each stage keeps
-    its FIRST timestamp inside the cycle, so a stage re-run stays INSIDE its phase — a retried
-    review is a cost of that phase, not a new phase.
+# `wp-start-work` / `wp-review-design` / `wp-finish-design` append one line per transition to
+# `<tree>/.webpieces/logs/work-phases.log` (pr-gate `WorkPhaseLog`). The format is what that writer
+# RENDERS, not the issue's early example block — eight fixed `key=value` head fields, the EVENT,
+# then the event's own `key=value` detail:
+#
+#   t=<iso> ms=<epoch> ticket=gh-1529 branch=<b> kind=feature harness=claude agent=subagent
+#       cfg=rounds:1,minFiles:4,agents:1 START phase=DESIGN base=<sha> wp=<version> [adopted=true]
+#
+# Events that shipped (#1533): START (a new ticket record), JOIN (a second branch on a ticket that
+# already has one), DESIGN_REVIEW round=N briefed=a,b design=<hash>, DESIGN_VERDICTS round=N
+# <checklist>=<status>…, DESIGN_SKIPPED declared=N reason=…, IMPLEMENT via=skip|review rounds=N
+# from=<phase>. An empty field is written as `-`.
+WORK_PHASES_LOG = "work-phases.log"
+WORK_HEAD_KEYS = ("t", "ms", "ticket", "branch", "kind", "harness", "agent", "cfg")
+WORK_PHASE_EVENTS = ("START", "JOIN", "DESIGN_REVIEW", "DESIGN_VERDICTS", "DESIGN_SKIPPED",
+                     "IMPLEMENT")
+# webpieces' 3-point-merge rename trail: `<branch>wp<N>` and `<branch>Squash` are the SAME work
+# (pr-gate `BranchNaming.baseBranchName`), so every branch is joined on its base name.
+WP_GENERATION_RE = re.compile(r"^(.*)wp(\d+)$")
+
+
+def wp_base_branch(branch):
+    """`branch` without webpieces' `wp<N>` / `Squash` suffix. None and '' pass through."""
+    if not branch:
+        return branch
+    b = re.sub(r"Squash$", "", branch)
+    m = WP_GENERATION_RE.match(b)
+    return m.group(1) if m and m.group(1) else b
+
+
+def wp_feature_name(branch):
+    """The `pr-review/<feature>/` directory name stage ② uses for `branch`."""
+    return (wp_base_branch(branch) or "").replace("/", "-")
+
+
+def _dedup_paths(paths):
+    out, seen = [], set()
+    for p in paths:
+        real = os.path.realpath(p)
+        if real not in seen:
+            seen.add(real)
+            out.append(p)
+    return out
+
+
+def work_phase_files(repo: Path):
+    """Every `work-phases.log` of this repo: the primary's, each LIVE worktree's, each ARCHIVED one.
+
+    #1530: a live worktree writes `<tree>/.webpieces/logs/`; at the end of `wp-finish-upsert-pr` and
+    at reap that directory is MOVED to `<primary>/.webpieces/worktrees/<name>/logs/` (a collision
+    lands beside it as `logs-<iso>/`, a different branch's occupant is set aside as
+    `<name>.bak-<iso>/`). The glob covers all of those, as `guard_log_dirs` does.
+    """
+    cands = [repo / ".webpieces" / "logs" / WORK_PHASES_LOG]
+    cands += [t / ".webpieces" / "logs" / WORK_PHASES_LOG for t in live_worktrees(repo)]
+    wt = repo / ".webpieces" / "worktrees"
+    if wt.is_dir():
+        try:
+            cands += sorted(wt.glob("*/logs*/" + WORK_PHASES_LOG))
+        except OSError:
+            pass
+    return _dedup_paths([f for f in cands if f.is_file()])
+
+
+def parse_work_phase_line(line):
+    """One `work-phases.log` line as a dict, or None when it is not one."""
+    toks = line.split()
+    if len(toks) <= len(WORK_HEAD_KEYS):
+        return None
+    head = {}
+    for key, tok in zip(WORK_HEAD_KEYS, toks):
+        k, sep, v = tok.partition("=")
+        if not sep or k != key:
+            return None
+        head[k] = v
+    event = toks[len(WORK_HEAD_KEYS)]
+    if "=" in event:
+        return None
+    try:
+        ms = int(head["ms"])
+    except ValueError:
+        return None
+    pairs = []
+    for tok in toks[len(WORK_HEAD_KEYS) + 1:]:
+        k, sep, v = tok.partition("=")
+        if sep and k:
+            pairs.append((k, v))
+    detail = {}
+    for k, v in pairs:
+        detail.setdefault(k, v)
+    blank = lambda v: None if v in ("", "-") else v  # noqa: E731
+    return {"ts": ms / 1000.0, "ticket": blank(head["ticket"]), "branch": blank(head["branch"]),
+            "base_branch": wp_base_branch(blank(head["branch"])), "kind": blank(head["kind"]),
+            "harness": blank(head["harness"]), "agent": blank(head["agent"]),
+            "cfg": blank(head["cfg"]), "event": event, "detail": detail, "pairs": pairs}
+
+
+def read_work_phases(repo: Path, since=None):
+    """Every work-phase event of `repo` in the window, oldest first, each line counted ONCE.
+
+    A line can legitimately exist in two places — a cross-filesystem archive is copy-then-delete,
+    and a crash between the two leaves both — so lines are de-duplicated on their exact text, which
+    carries `ms=` and so never merges two real transitions.
+    """
+    stats = {"files": [], "lines": 0, "duplicates_dropped": 0, "unparsed": 0, "out_of_window": 0}
+    seen, events = set(), []
+    for f in work_phase_files(repo):
+        stats["files"].append(str(f))
+        try:
+            text = f.read_text(errors="replace")
+        except OSError:
+            continue
+        for raw in text.splitlines():
+            line = raw.strip()
+            if not line:
+                continue
+            if line in seen:
+                stats["duplicates_dropped"] += 1
+                continue
+            seen.add(line)
+            ev = parse_work_phase_line(line)
+            if ev is None:
+                stats["unparsed"] += 1
+                continue
+            dt = datetime.fromtimestamp(ev["ts"], timezone.utc)
+            if (since is not None and dt < since) or not in_window(dt):
+                stats["out_of_window"] += 1
+                continue
+            stats["lines"] += 1
+            events.append(ev)
+    events.sort(key=lambda e: e["ts"])
+    return events, stats
+
+
+REVIEW_VERDICT_RE = re.compile(r"^review-round(\d+)-(.+)\.json$")
+
+
+def pr_review_dirs(repo: Path):
+    """Every `pr-review/` holding stage ② verdicts: primary, live worktrees, archives (#1530 COPIES
+    them to `<primary>/.webpieces/worktrees/<name>/pr-review/` at finish)."""
+    cands = [repo / ".webpieces" / "pr-review"]
+    cands += [t / ".webpieces" / "pr-review" for t in live_worktrees(repo)]
+    wt = repo / ".webpieces" / "worktrees"
+    if wt.is_dir():
+        try:
+            cands += sorted(wt.glob("*/pr-review"))
+        except OSError:
+            pass
+    return _dedup_paths([d for d in cands if d.is_dir()])
+
+
+def read_pr_verdicts(repo: Path):
+    """`{feature: {"rounds": max round, "red": red verdicts, "verdicts": n}}` from the
+    `review-round<N>-<checklist>.json` files. The same file in two copies counts once."""
+    seen = {}
+    for base in pr_review_dirs(repo):
+        try:
+            features = [d for d in base.iterdir() if d.is_dir()]
+        except OSError:
+            continue
+        for fdir in features:
+            for f in fdir.glob("review-round*.json"):
+                m = REVIEW_VERDICT_RE.match(f.name)
+                if not m or f.name.endswith(".provenance.json"):
+                    continue
+                key = (int(m.group(1)), m.group(2))
+                bag = seen.setdefault(fdir.name, {})
+                if key in bag:
+                    continue
+                try:
+                    bag[key] = (json.loads(f.read_text(errors="replace")).get("status") or "?")
+                except Exception:
+                    bag[key] = "?"
+    return {feat: {"rounds": max(r for r, _ in bag), "verdicts": len(bag),
+                   "red": sum(1 for s in bag.values() if s == "red")}
+            for feat, bag in seen.items() if bag}
+
+
+def ct_add_work_phases(acc, repos, since):
+    """Load each repo's work-phase events and stage ② verdicts into the cycle-time accumulator."""
+    acc.setdefault("work", {})
+    acc.setdefault("work_sources", {})
+    acc.setdefault("pr_verdicts", {})
+    for repo in repos:
+        events, stats = read_work_phases(repo, since)
+        acc["work"][str(repo)] = events
+        acc["work_sources"][str(repo)] = stats
+        acc["pr_verdicts"][str(repo)] = read_pr_verdicts(repo)
+    return acc
+
+
+def _ct_new_cycle(repo, source, opened_by):
+    return {"repo": repo, "stages": {}, "landed": False, "source": source,
+            "opened_by": opened_by, "ticket": None, "branches": [], "cfg": None, "cfgs": [],
+            "kind": None, "counts": {}, "commits_after_review": 0, "joins": 0,
+            "design_rounds": 0, "design_verdicts": {}, "design_skipped": None}
+
+
+def _ct_stage(cyc, stage, ts):
+    if stage in CT_LAST_WINS:
+        cyc["stages"][stage] = max(ts, cyc["stages"].get(stage, ts))
+    else:
+        cyc["stages"].setdefault(stage, ts)
+    cyc["counts"][stage] = cyc["counts"].get(stage, 0) + 1
+
+
+def _ct_apply_event(cyc, ev):
+    """Fold one work-phases.log event into its ticket's cycle."""
+    name, ts, detail = ev["event"], ev["ts"], ev["detail"]
+    if ev["base_branch"] and ev["base_branch"] not in cyc["branches"]:
+        cyc["branches"].append(ev["base_branch"])
+    if ev["cfg"] and ev["cfg"] not in cyc["cfgs"]:
+        cyc["cfgs"].append(ev["cfg"])
+    if name == "START":
+        _ct_stage(cyc, "work_start", ts)
+        if detail.get("phase") == "IMPLEMENT":
+            _ct_stage(cyc, "implement", ts)
+        if detail.get("adopted") == "true":
+            cyc["adopted"] = True
+    elif name == "JOIN":
+        cyc["joins"] += 1
+    elif name == "DESIGN_REVIEW":
+        _ct_stage(cyc, "design_review", ts)
+        try:
+            cyc["design_rounds"] = max(cyc["design_rounds"], int(detail.get("round", 0)))
+        except ValueError:
+            pass
+    elif name == "DESIGN_VERDICTS":
+        for k, v in ev["pairs"]:
+            if k != "round":
+                cyc["design_verdicts"][v] = cyc["design_verdicts"].get(v, 0) + 1
+    elif name == "DESIGN_SKIPPED":
+        cyc["design_skipped"] = detail.get("reason") or "?"
+    elif name == "IMPLEMENT":
+        _ct_stage(cyc, "implement", ts)
+
+
+def ct_cycles(acc):
+    """Group a repo's phase evidence into start->land cycles, in time order.
+
+    Two sources, merged on one timeline per repo:
+
+    * `work-phases.log` (#1529). A `START` OPENS a cycle for its ticket; a `JOIN` attaches its
+      branch to that ticket's OPEN cycle (a helper subagent, a second branch), or — when the
+      ticket's last cycle already landed — opens the next one, because that is the next PR of a
+      multi-PR ticket starting. Transcript markers then join the cycle by BRANCH: every transcript
+      row carries the branch it ran on, and a branch is mapped to its ticket by the log.
+    * The old heuristic, for everything the log does not claim (a repo with no log, a Codex
+      session, a branch created without `wp-start-work`): a cycle opens on a branch creation, or on
+      a `wp-start-upsert-pr` when one is already open (a second start means the first cycle never
+      landed).
+
+    Either way a cycle closes on `wp-land-pr`, and each stage keeps its FIRST timestamp inside the
+    cycle (CT_LAST_WINS excepted), so a stage re-run stays INSIDE its phase — a retried review is a
+    cost of that phase, not a new phase.
     """
     out = []
-    for repo, marks in acc["markers"].items():
-        cur = None
-        for m in sorted(marks, key=lambda x: x["ts"]):
-            stage = m["stage"]
-            if stage == "branch" or (stage == "start" and cur and "start" in cur["stages"]):
-                if cur and len(cur["stages"]) > 1:
-                    out.append(cur)
-                cur = {"repo": repo, "stages": {}, "landed": False}
-            if cur is None:
-                cur = {"repo": repo, "stages": {}, "landed": False}
-            cur["stages"].setdefault(stage, m["ts"])
-            if stage == "land":
-                cur["landed"] = True
-                out.append(cur)
-                cur = None
-        if cur and len(cur["stages"]) > 1:
+    work = acc.get("work") or {}
+    for repo in sorted(set(acc["markers"]) | set(work)):
+        out.extend(_ct_repo_cycles(repo, acc["markers"].get(repo, []), work.get(repo, [])))
+    return out
+
+
+def _ct_repo_cycles(repo, marks, events):
+    items = [(e["ts"], 0, "log", e) for e in events if e["event"] in WORK_PHASE_EVENTS]
+    items += [(m["ts"], 1, "mark", m) for m in marks]
+    items.sort(key=lambda x: (x[0], x[1]))
+    has_log = any(e["event"] in ("START", "JOIN") for e in events)
+    out = []
+    by_ticket = {}      # ticket -> its OPEN cycle
+    by_branch = {}      # base branch -> ticket
+    cur = None          # the fallback heuristic's open cycle
+
+    def keep(c):
+        if c is not None and len(c["stages"]) > 1:
+            out.append(c)
+
+    def close_ticket(tk):
+        c = by_ticket.pop(tk, None)
+        for b in (c or {}).get("branches", []):
+            if by_branch.get(b) == tk:
+                del by_branch[b]
+        return c
+
+    for ts, _, kind, it in items:
+        if kind == "log":
+            tk = it["ticket"] or ("branch:" + (it["base_branch"] or "?"))
+            cyc = by_ticket.get(tk)
+            if it["event"] == "START" or cyc is None:
+                keep(close_ticket(tk))
+                cyc = _ct_new_cycle(repo, "work-phases", it["event"])
+                cyc.update(ticket=it["ticket"], cfg=it["cfg"], kind=it["kind"],
+                           harness=it["harness"], agent=it["agent"])
+                if it["event"] == "JOIN":
+                    _ct_stage(cyc, "work_start", ts)
+                by_ticket[tk] = cyc
+            if it["base_branch"]:
+                by_branch[it["base_branch"]] = tk
+            _ct_apply_event(cyc, it)
+            continue
+
+        st = it["stage"]
+        tk = by_branch.get(wp_base_branch(it.get("branch")) or "")
+        cyc = by_ticket.get(tk) if tk is not None else None
+        if cyc is not None:
+            if st == "commit":
+                if "review" in cyc["stages"]:
+                    cyc["commits_after_review"] += 1
+                continue
+            _ct_stage(cyc, st, ts)
+            if st == "land":
+                cyc["landed"] = True
+                out.append(close_ticket(tk))
+            continue
+
+        if st == "commit":
+            if cur is not None and "review" in cur["stages"]:
+                cur["commits_after_review"] += 1
+            continue
+        if has_log and st in ("work_start", "design_review", "design_finish"):
+            continue        # the log owns the design phases; its line is the exact one
+        if st in ("branch", "work_start") or (st == "start" and cur and "start" in cur["stages"]):
+            keep(cur)
+            cur = _ct_new_cycle(repo, "transcript", st)
+        if cur is None:
+            cur = _ct_new_cycle(repo, "transcript", st)
+        _ct_stage(cur, st, ts)
+        if st == "land":
+            cur["landed"] = True
             out.append(cur)
+            cur = None
+    keep(cur)
+    for tk in list(by_ticket):
+        keep(close_ticket(tk))
     return out
 
 
@@ -1677,6 +2028,8 @@ def ct_report(acc, repos, hours):
     sleep_ivs, sleep_meta = ct_sleep_intervals()
     build_by_repo, build_meta = ct_build_intervals(repos, since)
     ci_by_repo, ci_meta = ct_ci_intervals(repos, since)
+    if "work" not in acc:
+        ct_add_work_phases(acc, repos, since)
 
     def coverage(meta):
         """The fraction of the window this source could see at all. Blindness is not quiet."""
@@ -1769,7 +2122,7 @@ def ct_report(acc, repos, hours):
         bag = per_repo_segs.get(_ct_repo_key(c["repo"], repos))
         cw = cb = 0.0
         for name, a, b in CT_PHASES:
-            ta, tb = c["stages"].get(a), c["stages"].get(b)
+            ta, tb = ct_phase_bounds(c["stages"], a, b)
             if ta is None or tb is None or tb <= ta:
                 continue
             raw = {k: (bag.get(k) or []) for k in CT_MEASURED} if bag else {}
@@ -1805,8 +2158,8 @@ def ct_report(acc, repos, hours):
     percentiles = [ct_percentiles(per_phase[n]["wall"], n + " (wall)") for n, _, _ in CT_PHASES]
     percentiles += [ct_percentiles(per_phase[n]["blocking"], n + " (blocking)")
                     for n, _, _ in CT_PHASES]
-    percentiles.append(ct_percentiles(cycle_walls, "whole cycle branch->land (wall)"))
-    percentiles.append(ct_percentiles(cycle_blocking, "whole cycle branch->land (blocking)"))
+    percentiles.append(ct_percentiles(cycle_walls, "whole cycle start->land (wall)"))
+    percentiles.append(ct_percentiles(cycle_blocking, "whole cycle start->land (blocking)"))
 
     return {
         "window_hours": hours,
@@ -1825,6 +2178,11 @@ def ct_report(acc, repos, hours):
                       "the agent stops - that CI is wall-clock Dean is not paying for",
         "percentiles": percentiles,
         "cycles_complete": len(cycle_walls),
+        "work_phases": {Path(k).name: {kk: (len(vv) if kk == "files" else vv)
+                                       for kk, vv in v.items()}
+                        for k, v in (acc.get("work_sources") or {}).items()},
+        "work_phases_note": "cycles with source=work-phases open on wp-start-work's START line; "
+                            "the rest fall back to branch creation (no START line for them)",
         "phases_observed": len(phases),
         "worst_sessions": sorted(
             [{"repo": r["repo"], "session": r["session"],
@@ -1832,6 +2190,128 @@ def ct_report(acc, repos, hours):
               "top_bucket": max(r["buckets"].items(), key=lambda kv: kv[1])[0],
               "buckets_minutes": {k: round(v / 60, 1) for k, v in r["buckets"].items() if v > 60}}
              for r in resolved], key=lambda r: -r["wall_minutes"])[:12],
+    }
+
+
+# ---------------------------------------------------------------- A/B (#1529)
+
+# The report that answers "is the design phase worth it?": change ONE `commands.start-work` value
+# for a week, then compare that week with the one before. Two windows, chosen by date range or by
+# the `cfg=` stamp every work-phases.log line carries, side by side, per task.
+AB_METRICS = (
+    ("design_minutes", "design time (START -> IMPLEMENT), minutes"),
+    ("design_tokens", "design tokens (all sessions on the task's branches, START -> IMPLEMENT)"),
+    ("design_rounds", "design review rounds"),
+    ("pr_review_rounds", "PR reviewer rounds (stage 2)"),
+    ("red_pr_verdicts", "red PR verdicts"),
+    ("commits_after_review", "commits after stage 2"),
+    ("start_to_land_minutes", "total start -> land, minutes"),
+)
+
+
+def _ab_tokens(acc, cyc, lo, hi):
+    bag = (acc.get("branch_tokens") or {}).get(cyc["repo"]) or {}
+    return sum(n for b in cyc["branches"] for ts, n in bag.get(b, []) if lo <= ts < hi)
+
+
+def ab_task(acc, cyc):
+    """One task's A/B numbers. None means NOT MEASURABLE for this task, never zero."""
+    st = cyc["stages"]
+    opened = st.get("work_start")
+    if opened is None:
+        opened = next((st[s] for s in ("branch", "start") if s in st), min(st.values()))
+    impl = st.get("implement")
+    row = {"repo": Path(cyc["repo"]).name, "ticket": cyc.get("ticket"),
+           "branches": cyc.get("branches") or [], "cfg": cyc.get("cfg"),
+           "cfg_changed_mid_task": len(cyc.get("cfgs") or []) > 1,
+           "source": cyc.get("source"), "landed": cyc["landed"],
+           "opened_utc": datetime.fromtimestamp(opened, timezone.utc).isoformat(),
+           "design_skipped": cyc.get("design_skipped")}
+    has_design = "work_start" in st and impl is not None
+    row["design_minutes"] = round((impl - st["work_start"]) / 60.0, 1) if has_design else None
+    row["design_tokens"] = (_ab_tokens(acc, cyc, st["work_start"], impl)
+                            if has_design and cyc.get("branches") else None)
+    row["design_rounds"] = cyc.get("design_rounds") if cyc.get("source") == "work-phases" else None
+    row["design_red_verdicts"] = (cyc.get("design_verdicts") or {}).get("red", 0)
+    verdicts = (acc.get("pr_verdicts") or {}).get(cyc["repo"]) or {}
+    found = [verdicts[f] for f in {wp_feature_name(b) for b in row["branches"]} if f in verdicts]
+    if found:
+        row["pr_review_rounds"] = max(v["rounds"] for v in found)
+        row["red_pr_verdicts"] = sum(v["red"] for v in found)
+        row["pr_rounds_source"] = "review-round files"
+    else:
+        n = (cyc.get("counts") or {}).get("review")
+        row["pr_review_rounds"] = n
+        row["red_pr_verdicts"] = None
+        row["pr_rounds_source"] = "wp-review-upsert-pr calls" if n else None
+    row["commits_after_review"] = cyc.get("commits_after_review") if "review" in st else None
+    land = st.get("land")
+    row["start_to_land_minutes"] = (round((land - opened) / 60.0, 1)
+                                    if cyc["landed"] and land is not None else None)
+    return row
+
+
+def _ab_stats(values):
+    vals = [v for v in values if v is not None]
+    if not vals:
+        return {"n": 0}
+    return {"n": len(vals), "median": round(ct_pct(vals, 0.5), 1),
+            "mean": round(sum(vals) / len(vals), 1), "total": round(sum(vals), 1)}
+
+
+def ab_report(acc, spec):
+    """Side-by-side A/B over the cycles in `acc`.
+
+    `spec` is `{"mode": "date", "a": (lo, hi), "b": (lo, hi)}` with datetimes (a task belongs to the
+    window its START falls in), or `{"mode": "cfg", "a": "<stamp>", "b": "<stamp>"}` (a task belongs
+    to the stamp its START line carried).
+    """
+    tasks = [ab_task(acc, c) for c in ct_cycles(acc)]
+
+    def member(task, side):
+        if spec["mode"] == "cfg":
+            return task["cfg"] == spec[side]
+        lo, hi = spec[side]
+        t = datetime.fromisoformat(task["opened_utc"])
+        return lo <= t < hi
+
+    windows = {}
+    for side in ("a", "b"):
+        rows = sorted((t for t in tasks if member(t, side)), key=lambda t: t["opened_utc"])
+        sel = spec[side]
+        windows[side.upper()] = {
+            "selected_by": ("cfg=" + sel) if spec["mode"] == "cfg"
+            else "%s .. %s" % (sel[0].isoformat(), sel[1].isoformat()),
+            "tasks": len(rows), "landed": sum(1 for r in rows if r["landed"]),
+            "with_work_phases": sum(1 for r in rows if r["source"] == "work-phases"),
+            "metrics": {k: _ab_stats(r[k] for r in rows) for k, _ in AB_METRICS},
+            "per_task": rows,
+        }
+    delta = {}
+    for k, _ in AB_METRICS:
+        a, b = windows["A"]["metrics"][k], windows["B"]["metrics"][k]
+        if a.get("n") and b.get("n"):
+            d = round(b["median"] - a["median"], 1)
+            delta[k] = {"median_b_minus_a": d,
+                        "pct": round(100.0 * d / a["median"], 1) if a["median"] else None}
+        else:
+            delta[k] = {"median_b_minus_a": None, "why": "a window has no measurable task"}
+    unassigned = sum(1 for t in tasks if not member(t, "a") and not member(t, "b"))
+    return {
+        "mode": spec["mode"],
+        "metrics": [{"key": k, "what": w} for k, w in AB_METRICS],
+        "windows": windows,
+        "delta": delta,
+        "tasks_in_neither_window": unassigned,
+        "notes": [
+            "a task is one start->land cycle; tasks without a work-phases.log START (the old "
+            "branch-creation fallback) have no design numbers and no cfg=, so a cfg-mode A/B "
+            "never selects them",
+            "n is per metric: None means not measurable for that task, and is excluded, not "
+            "counted as zero",
+            "PR rounds/red verdicts come from review-round<N>-<checklist>.json; when none survive "
+            "for a branch, rounds fall back to the count of wp-review-upsert-pr calls",
+        ],
     }
 
 
@@ -2170,11 +2650,14 @@ def _scan_session(repo, d, path, since, tool_hist, blocked_rules, ret=None, ct=N
             if typ in ("assistant", "user"):
                 prev_type = typ
 
+            row_branch = row.get("gitBranch")
             if typ == "assistant":
                 u = msg.get("usage") or {}
                 out_tokens += u.get("output_tokens", 0) or 0
                 if in_token_window(ts):
                     tok_add(tokens, u)
+                    if ct is not None and ts and row_branch and u:
+                        ct_branch_tokens(ct, repo, row_branch, ts.timestamp(), u)
                 for c in msg.get("content") or []:
                     if not isinstance(c, dict) or c.get("type") != "tool_use":
                         continue
@@ -2187,10 +2670,14 @@ def _scan_session(repo, d, path, since, tool_hist, blocked_rules, ret=None, ct=N
                     pending[c.get("id")] = (ts, name, cmd if isinstance(cmd, str) else "")
 
                     if ct is not None and ts and name == "Bash" and isinstance(cmd, str):
+                        # The row's branch joins the mark to its ticket's cycle (#1529).
                         st = _ct_marker(cmd)
                         if st:
                             ct_marks.append({"ts": ts.timestamp(), "stage": st,
-                                             "session": path.stem})
+                                             "session": path.stem, "branch": row_branch})
+                        if CT_COMMIT_RE.search(cmd):
+                            ct_marks.append({"ts": ts.timestamp(), "stage": "commit",
+                                             "session": path.stem, "branch": row_branch})
 
                     if name == "Bash" and isinstance(cmd, str):
                         wp_calls.update(wp_invocations(cmd))
@@ -2417,6 +2904,9 @@ def _scan_codex_session(repo, path, since, tool_hist, blocked_rules, ret=None, c
                     st = _ct_marker(cmd)
                     if st:
                         ct_marks.append({"ts": ts.timestamp(), "stage": st, "session": session_id})
+                    if CT_COMMIT_RE.search(cmd):
+                        ct_marks.append({"ts": ts.timestamp(), "stage": "commit",
+                                         "session": session_id})
 
                 if BUILD_RE.search(cmd):
                     builds += 1
@@ -3233,61 +3723,119 @@ def audit_matrix(repos, hours):
 MERGE_STUCK_HOURS = 24
 
 
+def merge_info_dirs(repo: Path):
+    """`(dir, archived)` for every `merge-info/` of this repo: the primary's, then each ARCHIVED one.
+
+    #1530: a worktree's `merge-info/` is MOVED at the end of `wp-finish-upsert-pr` into
+    `<primary>/.webpieces/worktrees/<name>/merge-info/` (a collision lands beside it as
+    `merge-info-<iso>/`). Reading only the primary missed every worktree's merges.
+    """
+    out = [(repo / ".webpieces" / "merge-info", False)]
+    wt = repo / ".webpieces" / "worktrees"
+    if wt.is_dir():
+        try:
+            out += [(d, True) for d in sorted(wt.glob("*/merge-info*")) if d.is_dir()]
+        except OSError:
+            pass
+    return out
+
+
+def branch_mutation_logs(repo: Path):
+    """The primary's `branch-mutations.log`, each live worktree's, and each archived one."""
+    cands = [d / "branch-mutations.log" for d in
+             [repo / ".webpieces" / "logs"]
+             + [t / ".webpieces" / "logs" for t in live_worktrees(repo)]]
+    wt = repo / ".webpieces" / "worktrees"
+    if wt.is_dir():
+        try:
+            cands += sorted(wt.glob("*/logs*/branch-mutations.log"))
+        except OSError:
+            pass
+    return _dedup_paths([f for f in cands if f.is_file()])
+
+
 def audit_merges(repos, hours):
     since = cutoff(hours)
     out = {"window_hours": hours, "per_repo": {}, "findings": []}
 
     for repo in repos:
-        mi = repo / ".webpieces" / "merge-info"
-        idx_path = mi / "index.json"
-        idx = {}
-        if idx_path.is_file():
-            try:
-                idx = json.loads(idx_path.read_text(errors="replace"))
-            except Exception:
-                idx = {}
-
         remerged, conflicted, threeway = [], [], []
-        for bucket in ("merged", "staged"):
-            for branch, rec in (idx.get(bucket) or {}).items():
-                merges = rec.get("merges") or []
-                n = max([m.get("n", 1) for m in merges], default=0)
-                confs = sorted({c for m in merges for c in (m.get("conflicts") or [])})
-                if n >= 2:
-                    remerged.append({"bucket": bucket, "branch": branch, "merge_rounds": n,
-                                     "pr": rec.get("pr")})
-                if confs:
-                    conflicted.append({"bucket": bucket, "branch": branch,
-                                       "conflict_files": confs[:8], "pr": rec.get("pr")})
-                if any(m.get("threeWay") for m in merges):
-                    threeway.append({"bucket": bucket, "branch": branch, "pr": rec.get("pr")})
-
-        # A staged DIR is only a stuck merge if index.json still tracks it as staged.
-        # Dirs with no index entry are finished-merge litter — noisy, not broken.
         stuck, orphan_dirs = [], []
-        tracked_staged = set((idx.get("staged") or {}).keys())
-        staged_dir = mi / "staged"
-        if staged_dir.is_dir():
-            for d in staged_dir.iterdir():
-                if not d.is_dir():
-                    continue
+        seen = set()
+        merged_n = staged_n = 0
+        index_present = False
+        archived_dirs = 0
+        for mi, archived in merge_info_dirs(repo):
+            idx_path = mi / "index.json"
+            idx = {}
+            if idx_path.is_file():
+                index_present = True
+                archived_dirs += 1 if archived else 0
                 try:
-                    age_h = (datetime.now(timezone.utc)
-                             - datetime.fromtimestamp(d.stat().st_mtime, timezone.utc)).total_seconds() / 3600
-                except OSError:
-                    continue
-                if d.name in tracked_staged:
-                    if age_h >= MERGE_STUCK_HOURS:
-                        stuck.append({"branch": d.name, "age_hours": round(age_h, 1)})
-                else:
-                    orphan_dirs.append({"branch": d.name, "age_hours": round(age_h, 1)})
+                    idx = json.loads(idx_path.read_text(errors="replace"))
+                except Exception:
+                    idx = {}
+            where = "archive:" + mi.parent.name if archived else "primary"
 
-        # branch-mutations.log: conflicts that never reached FINALIZE
-        events = defaultdict(list)
+            for bucket in ("merged", "staged"):
+                for branch, rec in (idx.get(bucket) or {}).items():
+                    if (bucket, branch) in seen:
+                        continue
+                    seen.add((bucket, branch))
+                    if bucket == "merged" or archived:
+                        merged_n += 1     # an archived "staged" merge was posted (see below)
+                    else:
+                        staged_n += 1
+                    merges = rec.get("merges") or []
+                    n = max([m.get("n", 1) for m in merges], default=0)
+                    confs = sorted({c for m in merges for c in (m.get("conflicts") or [])})
+                    if n >= 2:
+                        remerged.append({"bucket": bucket, "branch": branch, "merge_rounds": n,
+                                         "pr": rec.get("pr"), "where": where})
+                    if confs:
+                        conflicted.append({"bucket": bucket, "branch": branch,
+                                           "conflict_files": confs[:8], "pr": rec.get("pr"),
+                                           "where": where})
+                    if any(m.get("threeWay") for m in merges):
+                        threeway.append({"bucket": bucket, "branch": branch, "pr": rec.get("pr"),
+                                         "where": where})
+
+            # An ARCHIVED merge-info is never judged stuck: `wp-land-pr` does not yet promote
+            # staged/ -> merged/ inside the archive, so every archived merge still reads as
+            # staged. Its conflicts are judged by the branch-mutations.log FINALIZE lines below.
+            if archived:
+                continue
+            # A staged DIR is only a stuck merge if index.json still tracks it as staged.
+            # Dirs with no index entry are finished-merge litter — noisy, not broken.
+            tracked_staged = set((idx.get("staged") or {}).keys())
+            staged_dir = mi / "staged"
+            if staged_dir.is_dir():
+                for d in staged_dir.iterdir():
+                    if not d.is_dir():
+                        continue
+                    try:
+                        age_h = (datetime.now(timezone.utc)
+                                 - datetime.fromtimestamp(d.stat().st_mtime, timezone.utc)
+                                 ).total_seconds() / 3600
+                    except OSError:
+                        continue
+                    if d.name in tracked_staged:
+                        if age_h >= MERGE_STUCK_HOURS:
+                            stuck.append({"branch": d.name, "age_hours": round(age_h, 1)})
+                    else:
+                        orphan_dirs.append({"branch": d.name, "age_hours": round(age_h, 1)})
+
+        # branch-mutations.log: conflicts that never reached FINALIZE. Judged PER LOG FILE — one
+        # tree's FINALIZE says nothing about another tree's CONFLICT.
         outcomes = Counter()
-        log = repo / ".webpieces" / "logs" / "branch-mutations.log"
-        if log.is_file():
+        unresolved = []
+        seen_lines = set()
+        for log in branch_mutation_logs(repo):
+            all_evs = []
             for line in log.read_text(errors="replace").splitlines():
+                if line in seen_lines:
+                    continue
+                seen_lines.add(line)
                 fields = tsv(line)
                 if len(fields) < 3:
                     continue
@@ -3296,27 +3844,25 @@ def audit_merges(repos, hours):
                     continue
                 tool, ev = fields[1], fields[2]
                 outcomes[f"{tool} {ev}"] += 1
-                m = re.search(r"(?:branch|from)=([^\s\t]+)", line)
-                events[m.group(1) if m else "-"].append((ts, tool, ev, line))
-
-        # CONFLICT rows have no branch= field, so per-branch grouping cannot see the
-        # FINALIZE that resolves them. Judge chronologically: is the LAST conflict
-        # followed by any finalize at all?
-        all_evs = sorted((e for evs in events.values() for e in evs), key=lambda e: e[0])
-        unresolved = []
-        conflicts = [e for e in all_evs if e[2] == "CONFLICT"]
-        if conflicts:
-            last_conf = conflicts[-1]
-            after = [e for e in all_evs if e[0] > last_conf[0] and e[2] in ("FINALIZE", "END")]
-            if not any(e[2] == "FINALIZE" for e in after):
-                unresolved.append({"at": last_conf[0].isoformat(),
-                                   "detail": last_conf[3][:200],
-                                   "events_after": [e[2] for e in after][:5]})
+                all_evs.append((ts, tool, ev, line))
+            # CONFLICT rows have no branch= field, so per-branch grouping cannot see the
+            # FINALIZE that resolves them. Judge chronologically: is the LAST conflict
+            # followed by any finalize at all?
+            all_evs.sort(key=lambda e: e[0])
+            conflicts = [e for e in all_evs if e[2] == "CONFLICT"]
+            if conflicts:
+                last_conf = conflicts[-1]
+                after = [e for e in all_evs if e[0] > last_conf[0] and e[2] in ("FINALIZE", "END")]
+                if not any(e[2] == "FINALIZE" for e in after):
+                    unresolved.append({"at": last_conf[0].isoformat(), "log": str(log),
+                                       "detail": last_conf[3][:200],
+                                       "events_after": [e[2] for e in after][:5]})
 
         out["per_repo"][repo.name] = {
-            "index_present": idx_path.is_file(),
-            "merged_branches": len(idx.get("merged") or {}),
-            "staged_branches": len(idx.get("staged") or {}),
+            "index_present": index_present,
+            "archived_merge_info_dirs": archived_dirs,
+            "merged_branches": merged_n,
+            "staged_branches": staged_n,
             "branches_merged_more_than_once": remerged[:10],
             "merges_with_conflicts": conflicted[:10],
             "three_way_merges": threeway[:10],
@@ -3368,7 +3914,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["guards", "isolation", "transcripts", "parity", "skew", "waits",
                                     "docdrift", "matrix", "merges", "retbytes", "cycletime",
-                                    "all"])
+                                    "ab", "all"])
     ap.add_argument("--repos", nargs="+", required=True)
     ap.add_argument("--since", default=None,
                     help="window START, ISO-8601 UTC. Overrides --hours. Preferred for reports.")
@@ -3378,6 +3924,14 @@ def main():
     ap.add_argument("--hours", type=float, default=168.0)
     ap.add_argument("--max-sessions", type=int, default=400)
     ap.add_argument("--no-npm", action="store_true")
+    ab = ap.add_argument_group("ab", "the A/B report (#1529): two windows by date OR by cfg= stamp")
+    ab.add_argument("--a-since", help="window A start, ISO-8601 UTC")
+    ab.add_argument("--a-until", help="window A end, ISO-8601 UTC")
+    ab.add_argument("--b-since", help="window B start, ISO-8601 UTC")
+    ab.add_argument("--b-until", help="window B end, ISO-8601 UTC (default now)")
+    ab.add_argument("--a-cfg", help="window A = tasks whose START carried this cfg= stamp, "
+                                    "e.g. rounds:1,minFiles:4,agents:1")
+    ab.add_argument("--b-cfg", help="window B = tasks whose START carried this cfg= stamp")
     args = ap.parse_args()
 
     global WINDOW_START, WINDOW_END
@@ -3390,6 +3944,23 @@ def main():
         WINDOW_START = _iso(args.since)
     if args.until:
         WINDOW_END = _iso(args.until)
+
+    ab_spec = None
+    if args.cmd == "ab":
+        if args.a_cfg or args.b_cfg:
+            if not (args.a_cfg and args.b_cfg):
+                ap.error("ab by cfg needs BOTH --a-cfg and --b-cfg")
+            ab_spec = {"mode": "cfg", "a": args.a_cfg, "b": args.b_cfg}
+        else:
+            if not (args.a_since and args.a_until and args.b_since):
+                ap.error("ab needs --a-since --a-until --b-since [--b-until], or --a-cfg --b-cfg")
+            now = datetime.now(timezone.utc)
+            a = (_iso(args.a_since), _iso(args.a_until))
+            b = (_iso(args.b_since), _iso(args.b_until) if args.b_until else now)
+            ab_spec = {"mode": "date", "a": a, "b": b}
+            # The scan window is the union of the two; every task is then placed by its START.
+            WINDOW_START = min(a[0], b[0])
+            WINDOW_END = max(a[1], b[1])
 
     repos = resolve_repos(args.repos)
     if not repos:
@@ -3419,6 +3990,11 @@ def main():
             res["retbytes"] = rb_report(ret, repos, args.hours)
         if ct is not None:
             res["cycletime"] = ct_report(ct, repos, args.hours)
+    if args.cmd == "ab":
+        ct = ct_new()
+        audit_transcripts(repos, args.hours, args.max_sessions, None, ct)
+        ct_add_work_phases(ct, repos, cutoff(args.hours))
+        res["ab"] = ab_report(ct, ab_spec)
     if args.cmd in ("parity", "all"):
         res["codex_parity"] = audit_parity(repos, args.hours)
     if args.cmd in ("skew", "all"):
