@@ -3721,6 +3721,10 @@ def audit_matrix(repos, hours):
 # ---------------------------------------------------------------- 3-point merges
 
 MERGE_STUCK_HOURS = 24
+# #1535 (webpieces 0.4.1048): `wp-land-pr` now promotes staged/ -> merged/ INSIDE an archived
+# worktree merge-info. A staged dir archived BEFORE that release can never be promoted, so it is
+# legacy (counted as merged, never judged stuck); one archived after it is judged like the primary's.
+ARCHIVE_PROMOTED_SINCE = datetime(2026, 12, 10, 5, 12, tzinfo=timezone.utc)
 
 
 def merge_info_dirs(repo: Path):
@@ -3738,6 +3742,15 @@ def merge_info_dirs(repo: Path):
         except OSError:
             pass
     return out
+
+
+def _legacy_archived_staged(mi: Path, branch: str) -> bool:
+    """True when an archived `staged/<branch>` predates #1535, so no `wp-land-pr` can promote it."""
+    try:
+        mtime = (mi / "staged" / branch).stat().st_mtime
+    except OSError:
+        return True
+    return datetime.fromtimestamp(mtime, timezone.utc) < ARCHIVE_PROMOTED_SINCE
 
 
 def branch_mutation_logs(repo: Path):
@@ -3782,8 +3795,8 @@ def audit_merges(repos, hours):
                     if (bucket, branch) in seen:
                         continue
                     seen.add((bucket, branch))
-                    if bucket == "merged" or archived:
-                        merged_n += 1     # an archived "staged" merge was posted (see below)
+                    if bucket == "merged" or (archived and _legacy_archived_staged(mi, branch)):
+                        merged_n += 1     # archived before #1535: posted, never promotable
                     else:
                         staged_n += 1
                     merges = rec.get("merges") or []
@@ -3800,11 +3813,9 @@ def audit_merges(repos, hours):
                         threeway.append({"bucket": bucket, "branch": branch, "pr": rec.get("pr"),
                                          "where": where})
 
-            # An ARCHIVED merge-info is never judged stuck: `wp-land-pr` does not yet promote
-            # staged/ -> merged/ inside the archive, so every archived merge still reads as
-            # staged. Its conflicts are judged by the branch-mutations.log FINALIZE lines below.
-            if archived:
-                continue
+            # An ARCHIVED staged dir is judged like the primary's, because `wp-land-pr` promotes it
+            # to merged/ inside the archive (#1535) - except one archived before that release,
+            # which nothing can promote any more (see ARCHIVE_PROMOTED_SINCE).
             # A staged DIR is only a stuck merge if index.json still tracks it as staged.
             # Dirs with no index entry are finished-merge litter — noisy, not broken.
             tracked_staged = set((idx.get("staged") or {}).keys())
@@ -3819,9 +3830,12 @@ def audit_merges(repos, hours):
                                  ).total_seconds() / 3600
                     except OSError:
                         continue
+                    if archived and _legacy_archived_staged(mi, d.name):
+                        continue
                     if d.name in tracked_staged:
                         if age_h >= MERGE_STUCK_HOURS:
-                            stuck.append({"branch": d.name, "age_hours": round(age_h, 1)})
+                            stuck.append({"branch": d.name, "age_hours": round(age_h, 1),
+                                          "where": where})
                     else:
                         orphan_dirs.append({"branch": d.name, "age_hours": round(age_h, 1)})
 
@@ -3875,8 +3889,10 @@ def audit_merges(repos, hours):
             out["findings"].append({
                 "severity": "MAJOR", "repo": repo.name,
                 "what": f"staged 3-point merge never finalized (>{MERGE_STUCK_HOURS}h)",
-                "detail": "wp-start-upsert-pr staged a merge that no wp-finish/review ever completed. "
-                          "The branch keeps drifting from main while guards treat it as mid-merge.",
+                "detail": "wp-start-upsert-pr staged a merge that no wp-finish/review ever completed "
+                          "(where=primary), or a posted worktree PR whose merge wp-land-pr never "
+                          "promoted (where=archive:<name>: the PR was never landed). The branch keeps "
+                          "drifting from main while guards treat it as mid-merge.",
                 "items": stuck[:8],
             })
         if unresolved:
