@@ -419,12 +419,12 @@ export class LandPrCommand {
      * thrown: the PR has already merged, and bookkeeping must never turn a landed PR into a failed command.
      */
     private promoteMergeInfo(landedTree: string, feature: string, record: ArchiveRecord): string {
-        // webpieces-disable catch-must-propagate -- the PR is already merged; a bookkeeping failure is printed in the recap, never thrown over a landed PR
         // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
         try {
             const root = this.mergeInfoLocator.locate(landedTree, feature);
             if (root === null || !this.mergeInfoIndex.promoteToMerged(root, feature, record)) return '';
             return `   merge-info: staged/${feature} → merged/${feature} in ${root} (index.json rebuilt)\n`;
+        // webpieces-disable catch-must-propagate -- the PR is already merged; a bookkeeping failure is printed in the recap, never thrown over a landed PR
         } catch (err: unknown) {
             const error = toError(err);
             return `   ⚠️  Could not promote merge-info for ${feature}: ${error.message} — it stays under staged/.\n`;
