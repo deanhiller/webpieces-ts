@@ -23,7 +23,7 @@ function stageMerge(feature: string, n: number, conflicts: string[] | null): voi
 }
 
 function readIndex(): MergeInfoIndexFile {
-    return JSON.parse(fs.readFileSync(index.indexPath(repo), 'utf8')) as MergeInfoIndexFile;
+    return JSON.parse(fs.readFileSync(index.indexPath(mergeState.mergeInfoRoot(repo)), 'utf8')) as MergeInfoIndexFile;
 }
 
 describe('promoteToMerged — staged/ self-cleans on land (Part 3)', () => {
@@ -31,7 +31,7 @@ describe('promoteToMerged — staged/ self-cleans on land (Part 3)', () => {
         stageMerge('feat', 1, null);
 
         const promoted = index.promoteToMerged(
-            repo, 'feat', new ArchiveRecord('archive/2026-07-30/feat', 'tip1', 'base1', 375, '2026-07-30T00:00:00Z'));
+            mergeState.mergeInfoRoot(repo), 'feat', new ArchiveRecord('archive/2026-07-30/feat', 'tip1', 'base1', 375, '2026-07-30T00:00:00Z'));
 
         expect(promoted).toBe(true);
         expect(fs.existsSync(mergeState.stagedDirFor(repo, 'feat'))).toBe(false);
@@ -43,7 +43,7 @@ describe('promoteToMerged — staged/ self-cleans on land (Part 3)', () => {
     });
 
     it('reports false, and still writes an index, when the branch never synced from main', () => {
-        expect(index.promoteToMerged(repo, 'feat', new ArchiveRecord('t', 's', 'b', 1, 'now'))).toBe(false);
+        expect(index.promoteToMerged(mergeState.mergeInfoRoot(repo), 'feat', new ArchiveRecord('t', 's', 'b', 1, 'now'))).toBe(false);
         expect(readIndex().merged).toEqual({});
     });
 });
@@ -60,7 +60,7 @@ describe('index.json — because branches ALTERNATE (Part 4)', () => {
         stageMerge('feature-ONE-webpieces-0-3-375', 3, null);
         stageMerge('feature-ONE-webpieces-0-3-375', 4, ['src/c.ts']);
 
-        index.promoteToMerged(repo, 'feature-ONE-webpieces-0-3-375', new ArchiveRecord(
+        index.promoteToMerged(mergeState.mergeInfoRoot(repo), 'feature-ONE-webpieces-0-3-375', new ArchiveRecord(
             'archive/2026-07-30/feature/ONE-webpieces-0-3-375', 'tip', 'base', 375, '2026-07-30T00:00:00Z'));
 
         const entry = readIndex().merged['feature-ONE-webpieces-0-3-375'];
@@ -78,9 +78,9 @@ describe('index.json — because branches ALTERNATE (Part 4)', () => {
     it('lets one pass list every 3-point merge across every branch', () => {
         stageMerge('branch-a', 1, ['a.ts']);
         stageMerge('branch-a', 2, null);
-        index.promoteToMerged(repo, 'branch-a', new ArchiveRecord('tag-a', 's', 'b', 1, 'now'));
+        index.promoteToMerged(mergeState.mergeInfoRoot(repo), 'branch-a', new ArchiveRecord('tag-a', 's', 'b', 1, 'now'));
         stageMerge('branch-b', 1, null);
-        index.promoteToMerged(repo, 'branch-b', new ArchiveRecord('tag-b', 's', 'b', 2, 'now'));
+        index.promoteToMerged(mergeState.mergeInfoRoot(repo), 'branch-b', new ArchiveRecord('tag-b', 's', 'b', 2, 'now'));
 
         const threeWay: string[] = [];
         const merged = readIndex().merged;
@@ -96,11 +96,11 @@ describe('index.json — because branches ALTERNATE (Part 4)', () => {
     // A pure projection of the directories: delete the index and it comes back identical.
     it('is derivable — rebuilding from disk reproduces it exactly', () => {
         stageMerge('feat', 1, ['x.ts']);
-        index.promoteToMerged(repo, 'feat', new ArchiveRecord('tag', 'tip', 'base', 9, 'now'));
+        index.promoteToMerged(mergeState.mergeInfoRoot(repo), 'feat', new ArchiveRecord('tag', 'tip', 'base', 9, 'now'));
         const before = readIndex();
 
-        fs.rmSync(index.indexPath(repo));
-        index.rebuildIndex(repo);
+        fs.rmSync(index.indexPath(mergeState.mergeInfoRoot(repo)));
+        index.rebuildIndex(mergeState.mergeInfoRoot(repo));
 
         expect(readIndex()).toEqual(before);
     });
@@ -108,9 +108,9 @@ describe('index.json — because branches ALTERNATE (Part 4)', () => {
     // The same branch name landing twice must not silently destroy the first PR's audit trail.
     it('preserves an earlier merged/<feature> record when the branch name lands again', () => {
         stageMerge('feat', 1, null);
-        index.promoteToMerged(repo, 'feat', new ArchiveRecord('tag1', 's', 'b', 1, 'now'));
+        index.promoteToMerged(mergeState.mergeInfoRoot(repo), 'feat', new ArchiveRecord('tag1', 's', 'b', 1, 'now'));
         stageMerge('feat', 1, ['x.ts']);
-        index.promoteToMerged(repo, 'feat', new ArchiveRecord('tag2', 's', 'b', 2, 'now'));
+        index.promoteToMerged(mergeState.mergeInfoRoot(repo), 'feat', new ArchiveRecord('tag2', 's', 'b', 2, 'now'));
 
         const mergedRoot = path.join(repo, '.webpieces', 'merge-info', 'merged');
         const kept = fs.readdirSync(mergedRoot).filter((entry: string): boolean => entry.startsWith('feat-prev-'));
@@ -134,7 +134,7 @@ describe('legacy migration reaches the index without data loss', () => {
 
         // First access migrates it in place.
         mergeState.mergeDirFor(repo, 'legacy-feat');
-        index.promoteToMerged(repo, 'legacy-feat', new ArchiveRecord('archive/x/legacy-feat', 'tip', 'base', 7, 'now'));
+        index.promoteToMerged(mergeState.mergeInfoRoot(repo), 'legacy-feat', new ArchiveRecord('archive/x/legacy-feat', 'tip', 'base', 7, 'now'));
 
         const entry = readIndex().merged['legacy-feat'];
         expect(entry.pr).toBe(7);

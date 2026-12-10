@@ -3,13 +3,13 @@ import { toError } from '@webpieces/tooling-common/to-error';
 import { RepoRootFinder, MERGE_MODE_AUTO, loadAndValidate } from '@webpieces/rules-config';
 import { BranchArchiver, BRANCH_RETENTION_ARCHIVE_TAG, BRANCH_RETENTION_KEEP } from '@webpieces/repo-workflow-core';
 import { injectable, bindingScopeValues } from 'inversify';
-import { AiBranchName } from '../workflow/git-readAiBranchName';
 import { BranchNaming } from '../workflow/branch-naming';
 import { LandedTicketResolver } from '../workflow/landed-ticket-resolver';
 import { LandedTree, LandedTreeResolver, LANDED_TREE_ABSENT } from '../workflow/landed-tree-resolver';
 import { LandedWorktreeReaper, WorktreeReapHandoff } from '../workflow/landed-worktree-reaper';
 import { MergeBodyTempFile } from '../workflow/merge-body-temp-file';
 import { ArchiveRecord, MergeInfoIndex } from '../workflow/merge-info-index';
+import { MergeInfoLocator } from '../workflow/merge-info-locator';
 import { MergeIntent, PrMerger } from '../workflow/pr-merger';
 import { TicketReminder } from '../workflow/ticket-reminder';
 
@@ -70,7 +70,7 @@ export class LandPrCommand {
     // eslint-disable-next-line @typescript-eslint/max-params
     constructor(
         private readonly repoRootFinder: RepoRootFinder,
-        private readonly aiBranchName: AiBranchName,
+        private readonly mergeInfoLocator: MergeInfoLocator,
         private readonly branchNaming: BranchNaming,
         private readonly prMerger: PrMerger,
         private readonly archiver: BranchArchiver,
@@ -325,7 +325,7 @@ export class LandPrCommand {
         repoRoot: string, base: string, ref: PrIdentity, tree: LandedTree, retention: string, cwd: string,
     ): Promise<string> {
         if (!tree.bookkeepingAllowed) return this.notTheLandedTipNotice(base, tree, ref);
-        return await this.archiveAndPromote(repoRoot, base, ref, retention)
+        return await this.archiveAndPromote(repoRoot, base, ref, retention, this.summaryTree(repoRoot, tree))
             + await this.nextStep(repoRoot, tree, cwd);
     }
 
@@ -380,12 +380,15 @@ export class LandPrCommand {
      *     costing one ref, so the branch itself no longer has to survive as a `*PreMerge` husk that
      *     counts toward the branch cap. See BranchArchiver for why a tag beats a patch or the reflog.
      *  2. PROMOTE `merge-info/staged/<feature>/` to `merge-info/merged/<feature>/` and rebuild
-     *     `index.json`, so `staged/` holds only branches that are still in flight.
+     *     `index.json`, so `staged/` holds only branches that are still in flight — see promoteMergeInfo.
      *
      * Never throws: the PR is already merged by the time we get here, and failing the command after a
      * successful merge would report a landed PR as a failure. Problems are reported in the recap.
      */
-    private async archiveAndPromote(repoRoot: string, base: string, ref: PrIdentity, retention: string): Promise<string> {
+    // eslint-disable-next-line @typescript-eslint/max-params
+    private async archiveAndPromote(
+        repoRoot: string, base: string, ref: PrIdentity, retention: string, landedTree: string,
+    ): Promise<string> {
         if (retention === BRANCH_RETENTION_KEEP) return '   Branch retention is "keep" — nothing archived.\n';
 
         let line = '';
@@ -398,15 +401,34 @@ export class LandPrCommand {
                 : `   ⚠️  Could not archive ${base}: ${archive.error} — the branch was left alone.\n`;
         }
 
-        const feature = await this.aiBranchName.getFeatureName();
         const record = new ArchiveRecord(
             tag, await this.revParse(repoRoot, base), await this.revParse(repoRoot, 'origin/main'),
             Number(ref.number), new Date().toISOString(),
         );
-        if (this.mergeInfoIndex.promoteToMerged(repoRoot, feature, record)) {
-            line += `   merge-info: staged/${feature} → merged/${feature} (index.json rebuilt)\n`;
+        return line + this.promoteMergeInfo(landedTree, this.featureName(base), record);
+    }
+
+    /**
+     * Promote the landed feature's merge history WHERE IT IS (issue #1535): the landed tree's own
+     * `merge-info/` first, else the copy `wp-finish-upsert-pr` moved into that tree's archive under
+     * `<primary>/.webpieces/worktrees/<name>/` (#1530) — see MergeInfoLocator. The feature name is the
+     * PR's head branch in merge-info's directory form, never the branch of whatever directory pnpm
+     * hoisted this process into.
+     *
+     * Nothing found is today's silent skip. A filesystem failure is REPORTED in the recap rather than
+     * thrown: the PR has already merged, and bookkeeping must never turn a landed PR into a failed command.
+     */
+    private promoteMergeInfo(landedTree: string, feature: string, record: ArchiveRecord): string {
+        // webpieces-disable catch-must-propagate -- the PR is already merged; a bookkeeping failure is printed in the recap, never thrown over a landed PR
+        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
+        try {
+            const root = this.mergeInfoLocator.locate(landedTree, feature);
+            if (root === null || !this.mergeInfoIndex.promoteToMerged(root, feature, record)) return '';
+            return `   merge-info: staged/${feature} → merged/${feature} in ${root} (index.json rebuilt)\n`;
+        } catch (err: unknown) {
+            const error = toError(err);
+            return `   ⚠️  Could not promote merge-info for ${feature}: ${error.message} — it stays under staged/.\n`;
         }
-        return line;
     }
 
     // Best-effort sha of a ref — '' when it cannot resolve. Recorded in archive.json for provenance.

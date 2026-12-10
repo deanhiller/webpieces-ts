@@ -4,7 +4,7 @@ import { AtomicFile } from '@webpieces/tooling-common';
 import { toError } from '@webpieces/tooling-common/to-error';
 import { injectable, bindingScopeValues } from 'inversify';
 
-import { ARCHIVE_RECORD_FILE, MERGED_DIR, MERGE_INDEX_FILE, MergeState } from './merge-state';
+import { ARCHIVE_RECORD_FILE, MERGED_DIR, MERGE_INDEX_FILE, MergeState, STAGED_DIR } from './merge-state';
 
 /**
  * `.webpieces/merge-info/index.json` — the one answer to "which merges, across ALL branches, were
@@ -95,8 +95,15 @@ export class MergeInfoIndex {
         private readonly atomicFile: AtomicFile = new AtomicFile(),
     ) {}
 
-    indexPath(repoRoot: string): string {
-        return path.join(this.mergeState.mergeInfoRoot(repoRoot), MERGE_INDEX_FILE);
+    /**
+     * Every method below takes a MERGE-INFO ROOT — the directory holding `staged/`, `merged/` and
+     * `index.json` — never a repo root. There are two kinds of root since issue #1530: a tree's own
+     * `<tree>/.webpieces/merge-info/` ({@link MergeState.mergeInfoRoot}), and the copy
+     * `wp-finish-upsert-pr` MOVED into `<primary>/.webpieces/worktrees/<name>/merge-info*` when it posted
+     * a worktree's PR. `wp-land-pr` promotes in whichever one holds the feature (MergeInfoLocator).
+     */
+    indexPath(mergeInfoRoot: string): string {
+        return path.join(mergeInfoRoot, MERGE_INDEX_FILE);
     }
 
     /**
@@ -107,11 +114,11 @@ export class MergeInfoIndex {
      * Returns false when there was nothing staged to promote (a branch that landed without ever syncing
      * from main), which is a normal outcome and not an error.
      */
-    promoteToMerged(repoRoot: string, featureName: string, archive: ArchiveRecord): boolean {
-        const staged = this.mergeState.stagedDirFor(repoRoot, featureName);
-        const merged = this.mergeState.mergedDirFor(repoRoot, featureName);
+    promoteToMerged(mergeInfoRoot: string, featureName: string, archive: ArchiveRecord): boolean {
+        const staged = path.join(mergeInfoRoot, STAGED_DIR, featureName);
+        const merged = path.join(mergeInfoRoot, MERGED_DIR, featureName);
         if (!fs.existsSync(staged)) {
-            this.rebuildIndex(repoRoot);
+            this.rebuildIndex(mergeInfoRoot);
             return false;
         }
         fs.mkdirSync(path.dirname(merged), { recursive: true });
@@ -120,13 +127,13 @@ export class MergeInfoIndex {
         if (fs.existsSync(merged)) fs.renameSync(merged, `${merged}-prev-${String(Date.now())}`);
         fs.renameSync(staged, merged);
         fs.writeFileSync(path.join(merged, ARCHIVE_RECORD_FILE), JSON.stringify(archive, null, 2) + '\n');
-        this.rebuildIndex(repoRoot);
+        this.rebuildIndex(mergeInfoRoot);
         return true;
     }
 
     /** Rebuild `index.json` by scanning `merged/` from scratch. Pure projection of what is on disk. */
-    rebuildIndex(repoRoot: string): MergeInfoIndexFile {
-        const mergedRoot = path.join(this.mergeState.mergeInfoRoot(repoRoot), MERGED_DIR);
+    rebuildIndex(mergeInfoRoot: string): MergeInfoIndexFile {
+        const mergedRoot = path.join(mergeInfoRoot, MERGED_DIR);
         const entries: Record<string, MergedBranchEntry> = {};
         if (fs.existsSync(mergedRoot)) {
             for (const feature of fs.readdirSync(mergedRoot)) {
@@ -141,7 +148,7 @@ export class MergeInfoIndex {
         // branches at once can overlap here. Temp + rename means a reader never sees it torn. (It is a
         // pure projection of `merged/` on disk, so a lost update self-heals on the next rebuild — this
         // is not, and must not be assumed to be, a transaction.)
-        this.atomicFile.writeJsonAtomic(this.indexPath(repoRoot), index);
+        this.atomicFile.writeJsonAtomic(this.indexPath(mergeInfoRoot), index);
         return index;
     }
 
