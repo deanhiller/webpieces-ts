@@ -102,7 +102,7 @@ one append-only file:
 QUEUED        id=<uuid>  t=<iso>  ms=<epoch>  by=…  kind=…  weight=<n>  priority=<NORMAL|HIGH|EMERGENCY>  [attested=human]  repo=…  tree=…  branch=…  ticket=<tracker-number|none>  position=<n>  length=<n>  pid=…
 START         id=<uuid>  t=<iso>  ms=<epoch>  by=<build|review|finish|…>  kind=…  weight=<n>  priority=<NORMAL|HIGH|EMERGENCY>  [attested=human]  repo=…  tree=…  cwd=…  branch=…  ticket=<tracker-number|none>  pid=…  wp=<version>  waited=<ms>
 DONE-SUCCESS  id=<uuid>  …  took=<ms>  pid=…  total=<ms>  peakMb=<n>
-DONE-FAIL     id=<uuid>  …  took=<ms>  exit=<n>  signal=<name>  reason=<why>  pid=…  total=<ms>  peakMb=<n>
+DONE-FAIL     id=<uuid>  …  took=<ms>  exit=<n>  rawExit=<n>  signal=<name>  reason=<why>  pid=…  total=<ms>  peakMb=<n>
 MEM           t=<iso>  ms=<epoch>  running=<n>  queued=<n>  max=<n>  band=<OPEN|COOLING|REFUSING|KILLING|UNKNOWN>  refuseMb=<n>  resumeMb=<n>  killMb=<n>  totalMb=…  usedMb=…  availMb=…  swapUsedMb=…  swapOutMbps=<n|unknown>  swapInMbps=<n|unknown>  compressorMb=<n|unknown>  pressure=<NORMAL|WARN|CRITICAL|UNKNOWN>  pid=…  builds=<id8:mb,…>
 ```
 
@@ -129,14 +129,18 @@ it (nx, its workers, vitest/tsc/eslint), as the daemon's one sampler saw it ever
 maximum is kept. It is missing when no sample was taken — a build shorter than ten seconds, or a machine
 whose `ps` gave no answer. RSS counts shared pages once per process, so it reads high.
 
-**`exit=` is the build process's raw exit code, and it does NOT tell you whether the build was
-interrupted.** A `released` or `client-gone` row has NO `exit=` at all: nobody saw how that process ended. Read `reason=` for that. `nx` exits **130** — the shell's "terminated by SIGINT" number —
-on an ordinary red build whenever a failed task leaves a dependent task unrun, and `pnpm` and `sh` pass
-that 130 through unchanged. So `exit=130` alone means nothing was necessarily killed:
+**`exit=` is the build's exit code; `reason=` is what says whether it was interrupted.** A `released` or
+`client-gone` row has NO `exit=` at all: nobody saw how that process ended. A `reason=tasks-failed` row
+always says `exit=1`. `nx` exits **130** — the shell's "terminated by SIGINT" number — on an ordinary red
+build whenever a failed task leaves a dependent task unrun, and `pnpm` and `sh` pass it through, so webpieces
+records that failed check as `exit=1` and keeps nx's own code only as `rawExit=130`. **`rawExit=` is a
+diagnostic, NOT a signal and NOT an interruption**; it appears only on a `tasks-failed` row whose child did
+not return 1. A `DONE-FAIL exit=130 reason=tasks-failed` row was written by a release older than #1541 and
+is the same failed check:
 
 | `reason=` | meaning |
 |---|---|
-| `tasks-failed` | a check FAILED: non-zero exit, no signal, and the build log has nx's `Failed tasks:` block. Not an interrupt, whatever `exit=` says. |
+| `tasks-failed` | a check FAILED: non-zero exit, no signal, and the build log has nx's `Failed tasks:` block. `exit=1`; nx's own code, when it was not 1, is in `rawExit=`. Never an interrupt. |
 | `signal` | the build process was ENDED by a signal, named in `signal=` (`SIGINT` is a Ctrl-C, `SIGTERM` a kill). The only reason that means interrupted. |
 | `preempted` | the build daemon stopped it because used memory reached the kill mark. It is re-run automatically, first in line, under a NEW id — that later START/DONE pair is its real result. |
 | `not-started` | the build command never ran — it could not be spawned, the daemon could not be reached, or the gate failed before launching it. |
@@ -145,7 +149,8 @@ that 130 through unchanged. So `exit=130` alone means nothing was necessarily ki
 | `client-gone` | not written by the build: the build daemon saw the build's `wp-*` process disconnect mid-build with no DONE row (a killed process group) and wrote it — no `exit=` (nobody saw how it ended), `took=` runs from admission, `peakMb=` is the daemon's own sample. |
 | `rejected-while-waiting` | a NORMAL deploy that had already QUEUED was rejected by the build daemon because used memory was at or above the deploy admit mark on a later tick — `deployAdmitMarkGb` was lowered, or memory rose, while it waited. It did NOT run; the next deploy carries its changes. |
 
-`signal=` appears only when a signal ended the process; `reason=` appears on every `DONE-FAIL`.
+`signal=` appears only when a signal ended the process; `rawExit=` only on a `tasks-failed` row whose child
+did not return 1; `reason=` appears on every `DONE-FAIL`.
 
 ## Grep recipes
 

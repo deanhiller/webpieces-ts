@@ -194,23 +194,39 @@ describe('the machine ledger tells a failed check from an interrupt', () => {
         'Tasks not run because their dependencies failed or --nx-bail=true:\n\n- b:ci\n\n' +
         'Failed tasks:\n\n- a:ci\n';
 
-    it('records nx exiting 130 on a failed task as reason=tasks-failed, with no signal', async () => {
+    /**
+     * #1541, the third recurrence: #1480 added `reason=tasks-failed` but every surface still PRINTED 130, and
+     * the number won. Now no surface the gate writes may show 130 (or an interruption) for a failed check:
+     * the CLI's exit status, the `Build Failed:` banner, the console, the FullLog and the ledger row all read
+     * 1. nx's own 130 survives only as the ledger's `rawExit=` diagnostic.
+     */
+    it('renders nx exiting 130 on a failed task as a FAILED build with code 1 on every surface', async () => {
         const dir = repoWithBuild('pnpm wp-ci', feature.processes.exited(130, NX_RED_SUMMARY));
         const err = await runExpectingFailure(gate(), dir);
-        // The gate still fails with the build's own code — only the EXPLANATION is new.
-        expect(err.exitCode).toBe(130);
-        expect(err.message).toContain('Build process termination: exit code 130; signal none; reason tasks-failed.');
+        expect(err.exitCode).toBe(1);
+        expect(err.message).toContain('Build Failed: pnpm wp-ci');
+        expect(err.message).toContain('Build process termination: exit code 1; signal none; reason tasks-failed.');
+        const fullLog = fs.readFileSync(await buildLog().existingLogFor(dir, REVIEW_STAGE), 'utf8');
         const row = doneRow();
         expect(row[0]).toBe('DONE-FAIL');
-        expect(row).toEqual(expect.arrayContaining(['exit=130', 'reason=tasks-failed']));
+        expect(row).toEqual(expect.arrayContaining(['exit=1', 'rawExit=130', 'reason=tasks-failed']));
         expect(row.some((field: string): boolean => field.startsWith('signal='))).toBe(false);
+        // The only 130 anywhere is the explicitly-named diagnostic field.
+        const ledgerWithoutDiagnostic = row.filter((field: string): boolean => field !== 'rawExit=130').join('\t');
+        for (const surface of [err.message, written, fullLog, ledgerWithoutDiagnostic]) {
+            expect(surface).not.toMatch(/\b130\b/);
+            expect(surface).not.toMatch(/interrupt|killed|cancel|SIGINT/i);
+        }
     });
 
-    it('still records a real SIGINT as signal=SIGINT, reason=signal', async () => {
+    it('still records a real SIGINT as interrupted: signal=SIGINT, reason=signal, no rawExit', async () => {
         const dir = repoWithBuild('pnpm wp-ci', feature.processes.killed('SIGINT'));
         const err = await runExpectingFailure(gate(), dir);
         expect(err.exitCode).toBe(1);
-        expect(doneRow()).toEqual(expect.arrayContaining(['DONE-FAIL', 'exit=null', 'signal=SIGINT', 'reason=signal']));
+        expect(err.message).toContain('Build process termination: exit code null; signal SIGINT; reason signal.');
+        const row = doneRow();
+        expect(row).toEqual(expect.arrayContaining(['DONE-FAIL', 'exit=null', 'signal=SIGINT', 'reason=signal']));
+        expect(row.some((field: string): boolean => field.startsWith('rawExit='))).toBe(false);
     });
 
     it('does not claim a failed check when the log has no Failed tasks block', async () => {
