@@ -143,6 +143,7 @@ that 130 through unchanged. So `exit=130` alone means nothing was necessarily ki
 | `exit-code` | non-zero exit with no signal and no `Failed tasks:` block; only the code is known. Read the build's own log. |
 | `released` | not written by the build: `pnpm wp-build-queue --release <id>` closed a build that died without its DONE row. No `exit=`: nobody saw how it ended. |
 | `client-gone` | not written by the build: the build daemon saw the build's `wp-*` process disconnect mid-build with no DONE row (a killed process group) and wrote it — no `exit=` (nobody saw how it ended), `took=` runs from admission, `peakMb=` is the daemon's own sample. |
+| `rejected-while-waiting` | a NORMAL deploy that had already QUEUED was rejected by the build daemon because used memory was at or above the deploy admit mark on a later tick — `deployAdmitMarkGb` was lowered, or memory rose, while it waited. It did NOT run; the next deploy carries its changes. |
 
 `signal=` appears only when a signal ended the process; `reason=` appears on every `DONE-FAIL`.
 
@@ -198,7 +199,10 @@ A machine at 50 GB that never reached 56 GB admits freely; one that reached 56 G
 - **A deploy is admitted only while used memory is BELOW the deploy admit mark** (`deployAdmitMarkGb`, default
   the resume mark, 45 GB on a 64 GB box). At or above it a NORMAL deploy is REJECTED at once, naming used
   memory and the mark — retry later; the next deploy carries the same changes too. Below it the deploy queues
-  like anything else (2 slots, never pre-empted). Terraform work is never rejected: it always queues.
+  like anything else (2 slots, never pre-empted). A NORMAL deploy already WAITING is held to the same mark on
+  every tick (~10 s): lower `deployAdmitMarkGb` (`1` stops every NORMAL deploy) and the waiting ones are
+  rejected too, with the same text, their DONE-FAIL rows saying `reason=rejected-while-waiting`. Running work
+  and HIGH or EMERGENCY deploys are never touched. Terraform work is never rejected: it always queues.
 - **The waiting line** is: `HIGH` work, then pre-empted builds, then hotfixes (`wp-upsert-hotfix-pr`), then by
   `kindPriority` (default builds, then terraform, then deploys), then `priorityRepos` within a kind, then
   everyone else — first-come first-served within each. Order never pre-empts anything and never bypasses the

@@ -411,6 +411,56 @@ describe('builds are never refused; a deploy is admitted only below the deploy a
         expect(late.error?.message).toContain('used memory 51.0 GB is at or above the 50 GB deploy admit mark');
         expect(await queueText()).toContain('a NORMAL deploy is admitted only below 50 GB (deploy admit)');
     });
+
+    it('(#1539) lowering deployAdmitMarkGb rejects a NORMAL deploy already WAITING on the next tick; builds, HIGH and running work are untouched', async () => {
+        homeConfig({ maxConcurrentBuilds: 4 });
+        memory(40);
+        const running = new HeldWork(WORK_KIND_DEPLOY, 'running');
+        await running.done;
+        const a = new HeldBuild('a');
+        await settle();
+        const b = new HeldBuild('b');
+        await settle();
+        const c = new HeldBuild('c');
+        await settle();
+        const high = new HeldWork(WORK_KIND_DEPLOY, 'high', QueuePriority.HIGH);
+        await settle();
+        const normal = new HeldWork(WORK_KIND_DEPLOY, 'normal');
+        await settle();
+        expect(normal.error).toBeNull();
+        expect(await section('Waiting')).toHaveLength(3);
+
+        homeConfig({ maxConcurrentBuilds: 4, deployAdmitMarkGb: 1 });
+        await tick();
+        expect(normal.work).toBeNull();
+        expect(normal.error).toBeInstanceOf(CliExitError);
+        expect(normal.error?.message).toContain('this deploy was REJECTED — used memory 40.0 GB is at or above the ' +
+            '1 GB deploy admit mark');
+        expect(normal.error?.message).toContain('Retry later — the next deploy will carry these changes too');
+        expect(normal.error?.message).toContain('It did NOT run');
+        const waiting = await section('Waiting');
+        expect(waiting).toHaveLength(2);
+        expect(waiting.some((l: string): boolean => l.includes('branch=dean/normal '))).toBe(false);
+        expect(waiting[0]).toMatch(/branch=dean\/high .*\[HIGH\]/);
+        expect(waiting[1]).toMatch(/branch=dean\/c /);
+        expect((await section('Running')).some((l: string): boolean => l.includes('branch=dean/running '))).toBe(true);
+        const rejected = ledger('DONE-FAIL').filter((r: string): boolean => r.includes('\treason=rejected-while-waiting'));
+        expect(rejected).toHaveLength(1);
+        expect(ledger('QUEUED').filter((r: string): boolean => r.includes('\tkind=deploy\t'))).toHaveLength(2);
+        expect(ledger('START').filter((r: string): boolean => r.includes('\tkind=deploy\t'))).toHaveLength(1);
+
+        await running.end();
+        await high.done;
+        expect(high.error).toBeNull();
+        expect(high.work).not.toBeNull();
+        await high.end();
+        await a.end();
+        await b.end();
+        await settle();
+        await c.end();
+        expect([a, b, c].map((h: HeldBuild): Error | null => h.error)).toEqual([null, null, null]);
+        expect([a, b, c].map((h: HeldBuild): number => h.runs())).toEqual([1, 1, 1]);
+    });
 });
 
 describe('the waiting line: builds first by default, kindPriority to change it', () => {
