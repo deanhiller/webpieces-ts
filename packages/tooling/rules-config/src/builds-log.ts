@@ -69,6 +69,9 @@ export const BUILD_DONE_FAIL = 'DONE-FAIL';
  *   - `client-gone`  — not written by the build either: the build daemon (#1506) saw the admitted client's
  *                      connection close while its build still ran and no DONE row existed (a SIGKILLed
  *                      process group), so it wrote the row itself. No `exit=` here either (#1508).
+ *   - `rejected-while-waiting` — a NORMAL deploy that had already QUEUED was rejected by the build daemon
+ *                      (#1539) because used memory was at or above the deploy admit mark on a later tick
+ *                      (`deployAdmitMarkGb` lowered, or memory rose, while it waited). It never ran.
  */
 export const REASON_SUCCESS = 'success';
 export const REASON_TASKS_FAILED = 'tasks-failed';
@@ -76,6 +79,7 @@ export const REASON_SIGNAL = 'signal';
 export const REASON_NOT_STARTED = 'not-started';
 export const REASON_EXIT_CODE = 'exit-code';
 export const REASON_PREEMPTED = 'preempted';
+export const REASON_REJECTED_WHILE_WAITING = 'rejected-while-waiting';
 /** Only on a row `BuildsLog.release` writes — never a `BuildTermination` reason, since no build reported it. */
 export const REASON_RELEASED = 'released';
 /** Only on a row `BuildsLog.clientGone` writes for the build daemon (#1506) — no build reported it either. */
@@ -86,7 +90,8 @@ export type TerminationReason =
     | typeof REASON_SIGNAL
     | typeof REASON_NOT_STARTED
     | typeof REASON_EXIT_CODE
-    | typeof REASON_PREEMPTED;
+    | typeof REASON_PREEMPTED
+    | typeof REASON_REJECTED_WHILE_WAITING;
 /**
  * Written when a build had to WAIT for the build daemon (#1495): it joined the queue, BEFORE its START. One
  * `grep id=<x>` then shows QUEUED → START (`waited=`) → DONE (`took=` build only, `total=`).

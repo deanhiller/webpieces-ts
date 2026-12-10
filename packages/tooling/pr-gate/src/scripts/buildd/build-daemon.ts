@@ -48,7 +48,8 @@ const MB_PER_GB = 1024;
  *   • SLOTS AND KINDS (#1504): `max` counts slots — a deploy occupies 2. Only a BUILD is ever pre-empted.
  *   • BUILDS ARE NEVER REFUSED (#1508): they wait for memory and slots, nothing else. A NORMAL DEPLOY joining while
  *     used memory is at or above the deploy admit mark gets `reject` — the next deploy carries its changes too.
- *     Terraform always queues.
+ *     A NORMAL deploy already WAITING is held to the same mark on every decision (#1539), so lowering
+ *     `deployAdmitMarkGb` rejects the waiting ones too, within one tick. Terraform always queues.
  *   • PRIORITY LEVELS (#1508): HIGH waits at the front of the line; EMERGENCY is admitted at once past the band
  *     and the slots, is never pre-empted, and raises a desktop alert naming who escalated it and what it bypassed.
  *   • THE POLICY is `BuildDaemonPolicy`'s three used-memory marks (#1511): refuse (builds wait), resume (after a
@@ -242,6 +243,19 @@ export class BuildDaemon {
         return this.policy.deployRejection(this.usedMb(), this.limits());
     }
 
+    // (#1539) Every WAITING entry a first join would be rejected for now — a NORMAL deploy from a client that
+    // understands `reject`, at or above the deploy admit mark as ~/.webpieces/config.json says it NOW — gets the same
+    // `reject` and leaves the line. Running work, HIGH and EMERGENCY, builds and terraform are never touched.
+    private rejectWaitingDeploys(): void {
+        for (const entry of this.waiting()) {
+            const refusal = this.deployRefusal(entry);
+            if (refusal === '') continue;
+            this.entries.delete(entry.id);
+            entry.connection.send(new RejectMessage(entry.id, refusal));
+            this.log(`reject-while-waiting ${entry.id} ${entry.announced.repo} stage=${entry.announced.stage}: ${refusal}`);
+        }
+    }
+
     // (#1508) Re-level ONE waiting entry by hand. Running work is never touched — EMERGENCY admits on the next decision.
     private prioritize(m: PrioritizeMessage): PrioritizeMessage {
         const level = new QueuePriorityReader().parse(m.level);
@@ -294,6 +308,7 @@ export class BuildDaemon {
     // Admit whoever the band allows, tell every waiter where it stands, and rewrite the status file.
     private reconcile(): void {
         if (this.stopping) return;
+        this.rejectWaitingDeploys();
         const limits = this.limits();
         const decision = this.policy.admit(this.usedMb(), limits, this.cooling, this.runningSlots(), this.waiting());
         for (const entry of decision.admit) {
