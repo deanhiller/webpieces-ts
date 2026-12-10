@@ -50,7 +50,23 @@ specific number — never `cat` it.
 Timing: ~3s per repo. `--no-npm` skips the one network call. `--max-sessions N` caps transcript scan.
 
 Subcommands exist individually (`guards`, `isolation`, `transcripts`, `parity`, `skew`, `docdrift`,
-`matrix`, `merges`, `retbytes`, `cycletime`, `waits`) when Dean asks about one area only. `retbytes` and
+`matrix`, `merges`, `retbytes`, `cycletime`, `waits`, `ab`) when Dean asks about one area only.
+
+**The design A/B (`ab`, issue #1529)** answers "is the design phase worth it": Dean changes one
+`commands.start-work` value for a week, then compares that week with the one before. Pick the two
+windows by date, or by the `cfg=` stamp (`rounds:<maxDesignRounds>,minFiles:<designReviewMinFiles>,agents:<n>`):
+
+```bash
+python3 $SK/wp_audit.py ab --repos <repo> --a-since 2026-12-01T00:00Z --a-until 2026-12-08T00:00Z \
+        --b-since 2026-12-08T00:00Z --b-until 2026-12-15T00:00Z > $OUT/ab.json
+python3 $SK/wp_audit.py ab --repos <repo> --since 2026-12-01T00:00Z \
+        --a-cfg rounds:0,minFiles:4,agents:1 --b-cfg rounds:2,minFiles:4,agents:1 > $OUT/ab.json
+python3 $SK/digest.py $OUT/ab.json
+```
+
+A task lands in the window its START falls in (date mode) or whose `cfg=` its START carried (cfg
+mode). A metric that cannot be measured for a task is left out of that metric's `n`, never counted
+as zero; a task with no START line has no design numbers and no `cfg=` at all. `retbytes` and
 `cycletime` ride on the SAME
 transcript pass as `transcripts` — asking for all four, or for `all`, still opens every session
 once. **`cycletime` additionally shells out to `pmset -g log` and to `gh` (one `pr list` per repo,
@@ -119,8 +135,12 @@ Two further sources, both already covered by `wp_audit.py` but worth naming beca
 "what was this agent doing between builds":
 
 - **3-point merge activity** — `<repo>/.webpieces/merge-info/index.json` (which branches are staged
-  vs finalized) and `<repo>/.webpieces/logs/branch-mutations.log` (the rename/update trail). The
-  `merges` subcommand parses both. Note branch-mutation rows are thin: a `wpN`→`wpN+1` rename is
+  vs finalized) plus every ARCHIVED worktree copy, `<repo>/.webpieces/worktrees/*/merge-info*/`
+  (#1530 moves a worktree's `merge-info/` there when its PR is posted), and every
+  `branch-mutations.log` (primary, live worktrees, `worktrees/*/logs*/`) — the rename/update trail.
+  The `merges` subcommand parses all of them. An archived merge is never reported as "staged but
+  never finalized": `wp-land-pr` does not yet promote `staged/` → `merged/` inside an archive, so
+  archived conflicts are judged only by the FINALIZE lines of their own `branch-mutations.log`. Note branch-mutation rows are thin: a `wpN`→`wpN+1` rename is
   recorded with no reason, so a mid-work conflict is not distinguishable from a routine update.
 - **Per-agent time** — `<repo>/.webpieces/logs/L0-shim/`, `L1-location/`, `L2-decisions/` join to
   `<config root>/projects/<sanitized-repo>/<sessionId>.jsonl` on session id (guard filenames are
@@ -141,9 +161,10 @@ Two further sources, both already covered by `wp_audit.py` but worth naming beca
 | Version skew | pin vs installed per tree, worktree installs vs primary, npm latest | `pnpm-workspace.yaml`, `node_modules/@webpieces/nx-webpieces-rules` |
 | Matrix conformance | logged `layer=`/`row=`/`fault=` vs the **normative** table in `webpieces.branch-state-matrix.md` (L2) and `webpieces.guard-matrix.md` (L0): decision disagrees with the row's `act`, row cited that the matrix does not define, undocumented fault code, layer that logs rows with no matrix table, rows never exercised | `.webpieces/instruct-ai/*.md` + guard logs |
 | Build ledger | **killed-and-re-run builds**, **overlapping builds** (max concurrent, overlapped minutes), orphaned STARTs with a dead pid, repeat builds of one repo+branch, duration outliers, ad-hoc vs gate `by=` split | `~/.webpieces/builds.log` (+ rotated `.1`…`.5`) — MACHINE-wide, not per repo |
-| 3-point merges | branches re-merged 3+ times, merges staged in `index.json` but never finalized, CONFLICT with no later FINALIZE, conflict files, orphan `staged/` dirs | `.webpieces/merge-info/index.json`, `logs/branch-mutations.log` |
+| 3-point merges | branches re-merged 3+ times, merges staged in `index.json` but never finalized (primary only), CONFLICT with no later FINALIZE (judged per log file), conflict files, orphan `staged/` dirs | `.webpieces/merge-info/index.json` and `.webpieces/worktrees/*/merge-info*/index.json`; `logs/branch-mutations.log` in the primary, each live worktree and `.webpieces/worktrees/*/logs*/` |
 | Return-byte cost | what every tool result POURS INTO CONTEXT: `by_tool` chars/calls/avg, `by_emitter` (payload signature with paths, shas, uuids, timestamps and digits MASKED, so one message against two paths is ONE row), `webpieces_authored` and its share, `always_loaded_md` (the fixed per-repo-per-session tax), `worst_sessions`. Every row carries `repeat_chars` — the chars from emissions AFTER the first of an identical payload in the SAME session | the transcripts themselves. They already hold every byte verbatim, so nothing is instrumented, it works RETROACTIVELY, and it sees hook blocks, MCP servers and raw Bash — surfaces a `wp-*`-side length counter could never log, because there `wp-*` never runs |
-| Cycle time | **where the WALL CLOCK went**: every second of every session attributed to exactly one of `HUMAN` / `MACHINE_ASLEEP` / `CI` / `LOCAL_BUILD` / `REVIEWER` / `WEBPIECES_TOOLING` / `CLAUDE_OUTAGE`, with **`AI` as the residual**. Plus the phase timeline (branch → `wp-start-upsert-pr` → `wp-review-upsert-pr` → `wp-finish-upsert-pr` → `wp-land-pr`; "branch" is a main session's `git checkout -b` / `git switch -c`, or for a worktree subagent — whose branch the harness creates — its transcript's first row, joined via `agent-<id>.meta.json` `worktreePath`/`worktreeBranch`) in **wall-clock AND blocking** time with per-phase bucket attribution, p50/p75/p95/p99 with `n`, and a `reconciliation` verdict asserting `sum(buckets) == wall_clock` | the transcripts' assistant→user boundaries and tool_use/tool_result pairs; `pmset -g log` (Sleep→Wake, a rolling buffer of days-to-weeks, so **report the coverage fraction**); `gh pr checks` `startedAt`/`completedAt`; `~/.webpieces/builds.log` via `builds_ledger.py` |
+| Cycle time | **where the WALL CLOCK went**: every second of every session attributed to exactly one of `HUMAN` / `MACHINE_ASLEEP` / `CI` / `LOCAL_BUILD` / `REVIEWER` / `WEBPIECES_TOOLING` / `CLAUDE_OUTAGE`, with **`AI` as the residual**. Plus the per-task phase timeline — **1 design** (START → first `wp-review-design`, or IMPLEMENT when the review was skipped), **2 design review** (→ IMPLEMENT), **3 implementation** (IMPLEMENT → `wp-start-upsert-pr`), **4 PR review** (→ `wp-finish-upsert-pr`), **5 land** (→ `wp-land-pr`). A cycle OPENS on a `work-phases.log` START line (`wp-start-work`); a JOIN attaches its branch to the ticket's open cycle, and transcript markers join a cycle by the branch their row ran on. With no START line it falls back to the old opener: a main session's `git checkout -b` / `git switch -c`, or for a worktree subagent — whose branch the harness creates — its transcript's first row, joined via `agent-<id>.meta.json` `worktreePath`/`worktreeBranch`; such a cycle has no design phases and its implementation phase opens at that branch creation. in **wall-clock AND blocking** time with per-phase bucket attribution, p50/p75/p95/p99 with `n`, and a `reconciliation` verdict asserting `sum(buckets) == wall_clock` | the transcripts' assistant→user boundaries and tool_use/tool_result pairs; `pmset -g log` (Sleep→Wake, a rolling buffer of days-to-weeks, so **report the coverage fraction**); `gh pr checks` `startedAt`/`completedAt`; `~/.webpieces/builds.log` via `builds_ledger.py`; `work-phases.log` in `<repo>/.webpieces/logs/`, each live worktree's `.webpieces/logs/`, and every archive `<repo>/.webpieces/worktrees/*/logs*/` (each line counted once) |
+| Design A/B (`ab`) | two windows side by side — by date range or by the `cfg=` stamp every `work-phases.log` line carries — with, per window and per task: design time and design tokens (START → IMPLEMENT, every session on the task's branches), design rounds, PR reviewer rounds, red PR verdicts, commits after stage ②, and total start → land; medians, means, `n` per metric, and the B−A delta | `work-phases.log` (as above); transcripts (branch per row, token usage, `git commit` calls); `review-round<N>-<checklist>.json` in every `pr-review/` (primary, live worktrees, `worktrees/*/pr-review/`) |
 | Waiting cost | `noop_turns` / `poll_turns` and their token share, plus **`wp_await_calls`** — the ADOPTION counter. A run that waits should show `await_calls > 0` and `noop_turns == 0`; the reverse is the defect. Run the same window before and after a fix; the ratio is the answer. Baseline to compare against: **18.3% of fleet tokens in the 24h to 2026-09-07**, and **1.44% in the 24h to 2026-09-08T09:00Z** | the transcripts' Bash commands |
 | Doc drift | paths quoted in CLAUDE.md / `.webpieces/instruct-ai/*.md` / `.claude/**/*.md` / user skills that **do not exist**, with a dedicated `build.log` path check | filesystem |
 
