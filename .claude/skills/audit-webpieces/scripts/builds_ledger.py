@@ -11,10 +11,12 @@ Rows are TSV, `<KIND>\t<k>=<v>\t...`:
 
   START         id t ms by repo tree cwd branch pid wp
   DONE-SUCCESS  id t ms by repo took pid
-  DONE-FAIL     id t ms by repo took exit [signal] pid
+  DONE-FAIL     id t ms by repo took exit [rawExit] [signal] reason pid
 
 `signal=<name>` is written ONLY when Node observed the build die on a real signal (its exit code is
-then `null`). It is the ledger's one trustworthy kill marker — see KILL_EXITS below.
+then `null`). It is the ledger's one trustworthy kill marker — see KILL_EXITS below. `reason=tasks-failed`
+is a failed check: its exit reads 1 here whatever the row says (see done_exit), and `rawExit=` is nx's own
+code, a diagnostic that is never a signal.
 
 `by` is the build's CALLER — `build` (ad-hoc `pnpm wp-build`), `review` (stage 2) or `finish`
 (stage 3). `t`/`ms` are UTC. The file rotates at 1 MB into `builds.log.1` ... `.5`, oldest
@@ -137,10 +139,23 @@ def build_records(rows, since_ms):
             "end_ms": r["_ms"] + took if took is not None else None,
             "took_ms": took,
             "outcome": None if d is None else ("success" if d["kind"] == DONE_SUCCESS else "fail"),
-            "exit": None if d is None else d.get("exit"),
+            "exit": None if d is None else done_exit(d),
             "signal": None if d is None else d.get("signal"),
+            "reason": None if d is None else d.get("reason"),
         })
     return builds
+
+
+def done_exit(done):
+    """The DONE row's exit code, with a failed check always reading "1" (issue #1541).
+
+    From #1541 on, the ledger itself writes `exit=1 rawExit=130 reason=tasks-failed`. Rows written by an
+    older release say `exit=130 reason=tasks-failed` — nx's incomplete-run code beside a failed check, NOT a
+    Ctrl-C (see KILL_EXITS) — so they are normalised here, and this report never prints 130 for one.
+    """
+    if done.get("reason") == "tasks-failed" and not done.get("signal"):
+        return "1"
+    return done.get("exit")
 
 
 def wasted(builds):

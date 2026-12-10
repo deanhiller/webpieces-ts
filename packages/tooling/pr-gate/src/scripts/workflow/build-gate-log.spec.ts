@@ -227,12 +227,15 @@ describe('BuildGateLog capture', () => {
 
     // #1480: nx's own exit code for a red run is 130 whenever a dependent task went unrun — the log's
     // `Failed tasks:` block is what says it was a failed check and not an interrupt.
-    it('classifies a non-zero exit whose log has nx\'s Failed tasks block as tasks-failed', async () => {
+    // #1541: and its code is 1 — nx's 130 is kept only as rawExit, never as the build's exit code.
+    it('classifies a non-zero exit whose log has nx\'s Failed tasks block as tasks-failed, code 1', async () => {
         const dir = repo('dean/x');
         const log = newLog();
         const p = await log.pathFor(dir, BUILD_STAGE);
         build('pnpm build', feature.processes.exited(130, ' NX   Running target ci failed\n\nFailed tasks:\n\n- a:ci\n'));
-        expect(await log.run(dir, 'pnpm build', p, '', process.env)).toEqual(new BuildTermination(130, null, REASON_TASKS_FAILED));
+        const termination = await log.run(dir, 'pnpm build', p, '', process.env);
+        expect([termination.code, termination.rawExit, termination.signal, termination.reason])
+            .toEqual([1, 130, null, REASON_TASKS_FAILED]);
     });
 
     it('leaves no side files beside the log', async () => {

@@ -87,8 +87,13 @@ contending with, never mind the other repos on the disk.
 START         id=<uuid> t=<iso> ms=<epoch> by=<build|review|finish> repo=<path> tree=<name> \
               cwd=<path> branch=<b> pid=<n> wp=<version>
 DONE-SUCCESS  id=<uuid> t=<iso> ms=<epoch> by=<caller> repo=<path> took=<ms> pid=<n>
-DONE-FAIL     id=<uuid> t=<iso> ms=<epoch> by=<caller> repo=<path> took=<ms> exit=<n> pid=<n>
+DONE-FAIL     id=<uuid> t=<iso> ms=<epoch> by=<caller> repo=<path> took=<ms> exit=<n> \
+              [rawExit=<n>] [signal=<name>] reason=<why> pid=<n>
 ```
+
+A `reason=tasks-failed` row is a FAILED CHECK, never a kill: from issue #1541 it says `exit=1` and keeps
+nx's own code only as the diagnostic `rawExit=130`; an older row may say `exit=130 reason=tasks-failed`,
+which `builds_ledger.py` renders as exit 1. Never report either as cancelled, killed or interrupted.
 
 `t`/`ms` are **UTC** — convert Dean's local window before filtering. `by` is the CALLER: `build` is
 an ad-hoc `pnpm wp-build`; `review` and `finish` are the gate's stages 2 and 3. The file **rotates

@@ -55,7 +55,8 @@ export const BUILD_DONE_FAIL = 'DONE-FAIL';
  * infer it from a number:
  *   - `success`      — exit 0, no signal.
  *   - `tasks-failed` — non-zero exit, no signal, and the build log carries nx's `Failed tasks:` block.
- *                      A real check failed; the exit code (often 1, sometimes 130) is nx's, not an interrupt.
+ *                      A real check failed. `exit=` is always 1 (#1541); when the child returned something
+ *                      else (nx's 130) the row also carries `rawExit=<n>`, which is NOT a signal.
  *   - `signal`       — the build process was ENDED by a signal; the row also carries `signal=<name>`. This
  *                      is the only reason that means "killed/interrupted".
  *   - `not-started`  — the build command never ran (spawn failure, or the gate failed before launching it).
@@ -196,16 +197,31 @@ export class MemoryReading {
 /**
  * How the build process ended. Node reports a null code when a signal ended the process, so collapsing
  * this to a number would discard the only useful explanation for an otherwise silent build failure.
- * Data-only: the PR gate decides which CLI exit code to return, while the ledger records these raw facts.
+ * Data-only: the PR gate decides which CLI exit code to return, while the ledger records these facts.
+ *
+ * THE ONE NORMALISATION POINT (#1541). A task failure with no delivered signal has `code` 1, whatever the
+ * child process returned. nx exits 130 — `signalToCode('SIGINT')` — whenever a failed task leaves a
+ * dependent unrun, and 130 is the shell's "killed by Ctrl-C" number, so every surface that printed the raw
+ * code (`exit=130` in the ledger, `exit code 130` in the `Build Failed:` banner, the CLI's own exit status)
+ * read as an interruption beside `reason=tasks-failed` (#1043, #1480). Normalising HERE means everything
+ * downstream reads 1. The child's own code survives only in `rawExit`.
  */
 export class BuildTermination {
     code: number | null;
     signal: string | null;
     /** Why it ended — see REASON_TASKS_FAILED and its siblings. Decided by the gate, which can read the log. */
     reason: TerminationReason;
+    /**
+     * Diagnostic only: the child's own exit code when it differs from `code` — set solely for a
+     * `tasks-failed` ending whose child did not return 1. nx reports 130 when a failed task leaves
+     * dependents unrun; it is NOT a signal. null whenever `code` is already the child's code.
+     */
+    rawExit: number | null;
 
     constructor(code: number | null, signal: string | null, reason: TerminationReason) {
-        this.code = code;
+        const taskFailure = reason === REASON_TASKS_FAILED && signal === null && code !== null && code !== 1;
+        this.code = taskFailure ? 1 : code;
+        this.rawExit = taskFailure ? code : null;
         this.signal = signal;
         this.reason = reason;
     }
@@ -400,9 +416,9 @@ export class BuildsLog {
 
     /**
      * Record that the build behind `ticket` has ended. Only code 0 with no signal writes `DONE-SUCCESS`;
-     * anything else writes `DONE-FAIL` carrying the raw code and signal, so a killed build does not become
-     * an unexplained generic exit 1 in the machine record — plus `reason=`, so a failed CHECK whose code
-     * happens to be 130 is never read as an interrupt (#1480).
+     * anything else writes `DONE-FAIL` carrying the code and signal, so a killed build does not become
+     * an unexplained generic exit 1 in the machine record — plus `reason=` (#1480). A failed CHECK writes
+     * `exit=1` whatever nx returned, with nx's own code only as `rawExit=` (#1541).
      *
      * Writes NOTHING when the build already has a DONE row (#1506): the build daemon writes
      * `reason=client-gone` for a client whose connection closed mid-build, and a client that outlived that
@@ -640,9 +656,10 @@ export class BuildsLog {
             `took=${String(now - ticket.startedMs)}`,
         ];
         if (!success) fields.push(`exit=${termination.code === null ? 'null' : String(termination.code)}`);
+        // A task failure's exit= is already 1 (#1541, normalised in BuildTermination); nx's own 130 is kept
+        // here under a name no reader mistakes for the build's exit status.
+        if (termination.rawExit !== null) fields.push(`rawExit=${String(termination.rawExit)}`);
         if (termination.signal !== null) fields.push(`signal=${this.clip(termination.signal)}`);
-        // Right after exit=, so `exit=130 reason=tasks-failed` reads as one fact: a check failed, nobody
-        // pressed Ctrl-C (#1480).
         if (!success) fields.push(`reason=${termination.reason}`);
         fields.push(`pid=${String(this.machine.pid())}`);
         // A queued build's wall time from joining the queue to its end; `took=` above stays build-only.
