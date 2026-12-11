@@ -1,4 +1,7 @@
 import * as fs from 'fs';
+import { VisualReviewContract, VISUAL_RESOLVED_FILE } from '@webpieces/rules-config';
+import { WorkRecordReader } from '@webpieces/repo-workflow-core';
+import { gitCheckout } from '@webpieces/tooling-common';
 import * as path from 'path';
 import { BriefedFile, ContextEntry, DESIGN_STAGE, PrGateConfig, RequiredChecklist, ReviewerBriefing, ReviewJsonService } from '@webpieces/rules-config';
 import { toError } from '@webpieces/tooling-common/to-error';
@@ -42,6 +45,8 @@ export class ReviewerBriefingBuilder {
         return checklists.map((req: RequiredChecklist): ReviewerBriefing => {
             const b = new ReviewerBriefing(req.reviewer.agentName, req.id, repoRoot);
             b.stage = DESIGN_STAGE;
+            b.evidenceContract = req.evidenceContract;
+            if (b.evidenceContract !== undefined) b.hashFeatureHead = new VisualReviewContract().artifactIdentity(designPath).sha256;
             b.designPath = designPath;
             b.docPath = req.doc.trim() === '' ? '' : path.resolve(repoRoot, req.doc);
             b.myFiles = req.matchedFiles.map((declared: string): BriefedFile => {
@@ -61,6 +66,8 @@ export class ReviewerBriefingBuilder {
         entryByFile: Map<string, DiffManifestEntry>, diffDir: string, shared: ContextEntry[], manifest: DiffManifest,
     ): ReviewerBriefing {
         const b = new ReviewerBriefing(req.reviewer.agentName, req.id, repoRoot);
+        b.evidenceContract = req.evidenceContract;
+        this.designScope(repoRoot, b);
         b.docPath = req.doc.trim() === '' ? '' : path.resolve(repoRoot, req.doc);
         b.diffDir = diffDir;
         b.allDiffPath = diffDir === '' ? '' : path.join(diffDir, 'ALL.diff');
@@ -82,6 +89,19 @@ export class ReviewerBriefingBuilder {
      * identical affordance: when the diff was an absolute path and the source was a parent directory, four of
      * four reviewers read the diff and none opened a source file.
      */
+    private designScope(repoRoot: string, b: ReviewerBriefing): void {
+        if (b.evidenceContract === undefined || b.stage === DESIGN_STAGE) return;
+        const branch = gitCheckout.branch(repoRoot);
+        if (branch === null) return;
+        const record = new WorkRecordReader().forBranch(repoRoot, branch);
+        if (record === null) return;
+        const resolved = path.join(record.designDir, VISUAL_RESOLVED_FILE);
+        if (!fs.existsSync(resolved)) return;
+        b.visualDesignResolution = resolved;
+        b.visualScopeSource = resolved;
+        b.designPath = record.designPath();
+    }
+
     private briefedFile(repoRoot: string, file: string, entryByFile: Map<string, DiffManifestEntry>): BriefedFile {
         const e = entryByFile.get(file);
         if (e === undefined) return new BriefedFile(file, '', path.resolve(repoRoot, file));

@@ -14,6 +14,8 @@ Shared tooling configuration: validates webpieces.config.json, discovers owner-p
 - Cross-cutting helpers reused by both edit-time and build-time engines: path exclusion, diff/changed-line scoping, disable-directive constants, template loading.
 - Structured rule failures (`RuleFailError`), section/hook-guard metadata, PR-gate config and review state, match-rule and controller-naming config.
 
+- The optional explicit `evidenceContract: "visual-v1"` checklist contract, public visual data models and `VisualReviewContract` completeness validation. `new ReviewVerdictHash().canonical` is the single evidence-inclusive hash for submission, provenance and external snapshot/recovery consumers. It does not judge pixels or the legitimacy of human approval.
+
 ## Out of Scope
 
 - Actually running rules at edit time (belongs in ai-hook-rules) or at build time (belongs in code-rules).

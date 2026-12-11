@@ -22,6 +22,7 @@ export class ReviewRecoveryFiles {
         for (const name of fs.readdirSync(source)) {
             if (
                 /^review-round\d+-(?:[\w-]+)(?:\.provenance)?\.json$/.test(name) ||
+                /^visual-round\d+-[\w-]+\.json$/.test(name) ||
                 [
                     'review-stage.json',
                     'pr-context.json',

@@ -125,6 +125,7 @@ export class ReviewUpsertPrCommand {
             receipt.optionalBriefed = briefings.filter((b: ReviewerBriefing): boolean => !b.required).map((b: ReviewerBriefing): string => b.checklistId);
             // A global round begins only when a non-empty fixed roster is actually briefed.
             receipt.round = recordedReviewers.length === 0 ? 0 : plan.round;
+            for (const req of scan.applicable) if (req.evidenceContract !== undefined) receipt.evidenceContracts[req.id] = req.evidenceContract;
             receipt.maxReviewerRounds = plan.maxRounds;
             this.receipts.write(repoRoot, featureName, receipt);
         } else if (previousReceipt !== null) {

@@ -23,6 +23,8 @@ Standalone CLIs for the gated PR workflow — start/finish-upsert-pr, start/fini
 
 - `wp-recover-review`: validates and restores published historical reviews from an explicit original directory after checkout consolidation. Preserves immutable verdict/provenance bytes, roster/budget and author fixes, audits relocation and requires a fresh normal build. Never creates reviewer verdicts or spends another review round.
 
+- Explicit visual-v1 checklist evidence: freeze captured live issue body/comments and expected page/reference inventory; validate independent design and paired implementation render metadata; carry the resolved design hash into implementation briefings. Preserve round caps and disclose author-only changes. See `docs/visual-review-evidence.md`.
+
 ## Out of Scope
 
 - The actual code-quality gates being counted/rendered — implemented as ESLint rules in `eslint-rules` and Nx `validate-*` executors in `nx-webpieces-rules`.

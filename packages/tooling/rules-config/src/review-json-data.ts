@@ -7,6 +7,7 @@
  * `from '@webpieces/rules-config'` keep resolving exactly as before and no consumer changes.
  */
 
+import { VisualReviewEvidence } from './visual-review-data';
 import { ReviewerAgentPolicy } from './checklist-config';
 import { ChecklistOverride } from './checklist-override';
 
@@ -46,6 +47,7 @@ export const VERDICT_STATUSES = [VERDICT_GREEN, VERDICT_YELLOW, VERDICT_ORANGE, 
 // ChecklistOverride. A verdict file still carrying an `override` key is reported through `problem` with the
 // destination named, exactly as the removed `success` field is. Data-only (per CLAUDE.md).
 export class ChecklistResult {
+    visualEvidence?: VisualReviewEvidence;
     agent: string;
     model: string;
     id: string;
@@ -100,6 +102,7 @@ export class ChecklistResult {
  * Whether the reviewer must actually run is the {@link RequiredChecklist.required} field below.
  */
 export class RequiredChecklist {
+    evidenceContract?: 'visual-v1';
     id: string; // the checklist's name; keys review-round<N>-<id>.json and its instructions file
     reviewer: ReviewerAgentPolicy; // the agent type to spawn (agentType the harness stamps) + the round cap
     doc: string; // REPO-RELATIVE guidance doc the reviewer reads ('' → it just reads the diff)

@@ -23,6 +23,7 @@ export class VerdictSchemaRenderer {
             `${indent}{ "id": "${id}", "status": "${VERDICT_GREEN} | ${VERDICT_YELLOW} | ${VERDICT_ORANGE} | ${VERDICT_RED}", ` +
             `"agent": "claude | codex | unknown", "model": "opus | sonnet | actual readable model name | unknown", ` +
             `"output": "what you checked / found" }`,
+            `${indent}When the generated briefing selects visual-v1, visualEvidence is REQUIRED for green/yellow; follow its frozen expected scope and structured schema.`,
             `${indent}Identity fields are REQUIRED non-empty strings. Use your own harness and model, never the parent's.`,
             `${indent}Use the literal "unknown" when unavailable; never guess. These are self-reported, not provenance.`,
             `${indent}  ${VERDICT_GREEN}  → passes, nothing to flag`,

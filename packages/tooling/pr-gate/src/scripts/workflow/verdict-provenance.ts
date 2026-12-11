@@ -1,4 +1,4 @@
-import * as crypto from 'crypto';
+import { ReviewVerdictHash, VisualReviewEvidence } from '@webpieces/rules-config';
 import * as fs from 'fs';
 import * as path from 'path';
 import { AtomicFile } from '@webpieces/tooling-common';
@@ -17,8 +17,9 @@ const WHAT_THIS_IS =
     'wp-finish-upsert-pr rejects a verdict with no provenance, or one edited after submission. Do not ' +
     'hand-edit or copy it: that is forging a review. For authentic published-state relocation, use the validated tool-owned wp-recover-review command; do not copy it yourself.';
 
-/** A verdict exactly as `wp-write-review` accepts it — the five fields and nothing else. Data-only. */
+/** A verdict exactly as `wp-write-review` accepts it — identity/output plus explicitly selected structured evidence. Data-only. */
 export class SubmittedVerdict {
+    visualEvidence?: VisualReviewEvidence;
     id: string;
     status: string;
     agent: string;
@@ -51,7 +52,7 @@ export class VerdictProvenance {
     headSha: string;         // the commit stage ② briefed this reviewer on
     scopeHash: string;       // ChecklistScopeHasher's hash of this checklist's in-scope diff at that commit
     status: string;          // the status as submitted
-    verdictHash: string;     // VerdictProvenanceService.canonicalHash of the verdict as submitted
+    verdictHash: string;     // ReviewVerdictHash.canonical of the verdict as submitted
     writtenAt: string;
     round: number;           // the N of review-round<N>-<id>.json — which review round this verdict belongs to
 
@@ -130,19 +131,14 @@ export class VerdictProvenanceService {
     }
 
     /**
-     * sha256 over the five fields in a FIXED order, so formatting, key order and whitespace outside the
+     * sha256 over identity/output plus structured evidence in a FIXED canonical order, so formatting, key order and whitespace outside the
      * values cannot move it — only a change to what the verdict SAYS can.
      */
-    canonicalHash(verdict: SubmittedVerdict): string {
-        const canonical = JSON.stringify([verdict.id, verdict.status, verdict.agent, verdict.model, verdict.output]);
-        return crypto.createHash('sha256').update(canonical).digest('hex');
-    }
-
     /** Write the verdict, then its provenance, both for `provenance.round`. Returns the verdict path. */
     write(summaryPath: string, verdict: SubmittedVerdict, provenance: VerdictProvenance): string {
         const verdictPath = this.reviewJsonService.checklistResultPath(summaryPath, verdict.id, provenance.round);
         provenance.status = verdict.status;
-        provenance.verdictHash = this.canonicalHash(verdict);
+        provenance.verdictHash = new ReviewVerdictHash().canonical(verdict);
         provenance.writtenAt = new Date().toISOString();
         this.atomicFile.writeJsonAtomic(verdictPath, verdict);
         this.atomicFile.writeJsonAtomic(this.provenancePath(summaryPath, verdict.id, provenance.round), provenance);
@@ -197,7 +193,8 @@ export class VerdictProvenanceService {
             return reject(`${verdictFile} was submitted by the coordinating agent, not a reviewer subagent`);
         }
         const submitted = new SubmittedVerdict(id, result.status, result.agent, result.model, result.output);
-        if (this.canonicalHash(submitted) !== record.verdictHash) {
+        submitted.visualEvidence = result.visualEvidence;
+        if (new ReviewVerdictHash().canonical(submitted) !== record.verdictHash) {
             return reject(`${verdictFile} was EDITED after ${WRITE_REVIEW_BIN} wrote it — a verdict is the reviewer's words, not a draft`);
         }
         if (currentScopeHash !== '' && record.scopeHash !== currentScopeHash) {

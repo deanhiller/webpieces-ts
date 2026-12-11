@@ -305,6 +305,9 @@ export {
     formatFileList,
 } from './checklist-config';
 export type { RawChecklistItem } from './checklist-config';
+export * from './visual-review-data';
+export * from './visual-review-contract';
+export * from './review-verdict-hash';
 export { ChecklistValidator } from './checklist-validator';
 export { ChecklistInstructionsService } from './checklist-instructions';
 export {

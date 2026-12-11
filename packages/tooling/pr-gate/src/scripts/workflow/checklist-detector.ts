@@ -107,8 +107,10 @@ export class ChecklistDetector {
     // Flatten matched checklists into the RequiredChecklist shape that summary.json enforcement + the hint
     // consume.
     toRequired(triggered: readonly TriggeredChecklist[]): RequiredChecklist[] {
-        return triggered.map((t: TriggeredChecklist): RequiredChecklist =>
-            new RequiredChecklist(
-                t.def.id, t.def.reviewer, t.def.doc, t.matchedFiles, t.matchedPatterns, t.def.required));
+        return triggered.map((t: TriggeredChecklist): RequiredChecklist => {
+            const result = new RequiredChecklist(t.def.id, t.def.reviewer, t.def.doc, t.matchedFiles, t.matchedPatterns, t.def.required);
+            result.evidenceContract = t.def.evidenceContract;
+            return result;
+        });
     }
 }

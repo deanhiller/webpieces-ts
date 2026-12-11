@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { injectable, bindingScopeValues } from 'inversify';
-import { StartWorkConfig } from '@webpieces/rules-config';
+import { StartWorkConfig, VisualReviewContract } from '@webpieces/rules-config';
 import { PHASE_IMPLEMENT, WorkRecordService } from '@webpieces/repo-workflow-core';
 import { DesignDoc } from './design-doc';
 import { DesignLocation } from './design-locator';
@@ -35,7 +35,8 @@ export class DesignPhase {
     async toImplement(loc: DesignLocation, startWork: StartWorkConfig, doc: DesignDoc, verdicts: readonly DesignVerdict[], via: string): Promise<string> {
         const designMd = path.join(loc.designDir, DESIGN_MD);
         fs.mkdirSync(loc.designDir, { recursive: true });
-        fs.writeFileSync(designMd, this.markdown.render(loc.record.ticket, doc, verdicts));
+        const visual = new VisualReviewContract().resolveDesign(loc.designPath, verdicts);
+        fs.writeFileSync(designMd, this.markdown.render(loc.record.ticket, doc, verdicts) + visual);
         await this.records.setPhase(loc.tree, loc.record.ticket, PHASE_IMPLEMENT);
         this.log(loc, startWork, PHASE_IMPLEMENT, `via=${via} from=${loc.record.phase}`);
         return designMd;

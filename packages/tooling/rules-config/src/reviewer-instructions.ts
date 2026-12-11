@@ -1,4 +1,6 @@
 import * as path from 'path';
+import { FrozenVisualReview, VISUAL_CONTRACT } from './visual-review-data';
+import { VisualReviewContract } from './visual-review-contract';
 import { injectable, bindingScopeValues } from 'inversify';
 import { ReviewJsonService } from './review-json';
 import { WRITE_REVIEW_BIN } from '@webpieces/repo-workflow-core';
@@ -52,6 +54,9 @@ export class BriefedFile {
  * remove. Data-only.
  */
 export class ReviewerBriefing {
+    evidenceContract?: 'visual-v1';
+    visualDesignResolution = '';
+    visualScopeSource = '';
     agentName: string;            // the agent type the subagent is spawned as (webpieces-reviewer, or the override)
     docPath: string;              // the checklist's guidance doc ('' when the checklist has none)
     repoRoot: string;
@@ -177,13 +182,15 @@ export class ReviewerInstructionsService {
     }
 
     render(briefing: ReviewerBriefing): string {
-        if (briefing.stage === DESIGN_STAGE) return this.renderDesign(briefing);
+        const visual = this.visualSection(briefing);
+        if (briefing.stage === DESIGN_STAGE) return this.renderDesign(briefing) + visual.join('\n');
         return [
             ...this.identity(briefing),
             ...this.checklistSection(briefing),
             ...this.diffSection(briefing),
             ...this.sourceSection(briefing),
             ...this.contextSection(briefing),
+            ...visual,
             ...this.verdictSection(briefing),
             ...this.budgetSection(),
         ].join('\n') + '\n';
@@ -194,6 +201,18 @@ export class ReviewerInstructionsService {
      * review, over a design.json that names the files the work will touch — not a diff, because no code
      * has been written yet. Every command carries `--stage design`, so the verdict lands beside the design.
      */
+    private visualSection(b: ReviewerBriefing): string[] {
+        if (b.evidenceContract !== VISUAL_CONTRACT) return [];
+        const contract = new VisualReviewContract();
+        const frozen = new FrozenVisualReview();
+        frozen.stage = b.stage;
+        frozen.headSha = b.hashFeatureHead;
+        frozen.dirty = b.dirty;
+        if (b.visualDesignResolution !== '') frozen.designResolution = contract.artifactIdentity(b.visualDesignResolution);
+        const file = contract.freeze(b.verdictPath, b.checklistId, b.round, frozen, b.visualScopeSource);
+        return contract.instructions(file, b.stage);
+    }
+
     private renderDesign(b: ReviewerBriefing): string {
         return [
             ...this.finalRoundHeader(b),

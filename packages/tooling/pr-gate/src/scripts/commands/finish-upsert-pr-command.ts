@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { loadAndValidate, prDirFor, summaryJsonPath, PrSummary, AddressedIssue, RequiredChecklist, ChecklistVerdict, writeTemplate, RepoRootFinder, ReviewJsonService, GateTokenService, TICKET_ARGS } from '@webpieces/rules-config';
+import { loadAndValidate, prDirFor, summaryJsonPath, PrSummary, AddressedIssue, RequiredChecklist, ChecklistVerdict, writeTemplate, RepoRootFinder, ReviewJsonService, GateTokenService, VisualReviewContract, TICKET_ARGS } from '@webpieces/rules-config';
 import { GitProcessApi, InformAiError, NativeProcessApi } from '@webpieces/tooling-common';
 import { toError } from '@webpieces/tooling-common/to-error';
 import { injectable, bindingScopeValues } from 'inversify';
@@ -258,9 +258,11 @@ export class FinishUpsertPrCommand {
     private applyRoundAudits(review: PrSummary, scan: ChecklistScan, maxReviewerRounds: number): void {
         for (const result of review.results) {
             const trail = this.rounds.auditTrail(scan.summaryPath, result.id, maxReviewerRounds);
-            if (trail === '') continue;
-            result.output = trail;
-            if (result.remediation !== '') result.remediation = `${trail}\n\n#### Final state\n${result.remediation}`;
+            const visual = new VisualReviewContract().publication(scan.summaryPath, result.id, result.round, result.visualEvidence, scan.basis.headSha);
+            if (trail !== '') result.output = trail;
+            result.output += visual;
+            if (result.remediation !== '' && trail !== '') result.remediation = `${trail}\n\n#### Final state\n${result.remediation}`;
+            if (result.remediation !== '') result.remediation += visual;
         }
     }
 
