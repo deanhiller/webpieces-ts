@@ -185,7 +185,7 @@ export class PackPolicyFiles {
         }
         if (errors.length) {
             throw new ConfigRepairError(
-                formatConfigErrorsBanner(errors).replace(
+                formatConfigErrorsBanner(errors, path.join(root, CONFIG_FILENAME)).replace(
                     'THE FIX: edit webpieces.config.json',
                     'THE FIX: edit the declared owner config files named above',
                 ) +

@@ -35,9 +35,21 @@ A rejected config is always repairable from inside the failure:
 
 ## What to do when the config fails to load
 
-**Edit `webpieces.config.json` and apply every error literally. That is the whole procedure.** Each error
-names the exact change to make, and editing this file is always allowed — including right now, while it is
-invalid.
+Confirm the repository targeted by the command before changing policy. A validation refusal's
+absolute target repository and config path identify only that checkout; another repository's valid
+configuration is unaffected. If the target is unintended, return to the intended checkout instead of
+editing its config. If it is stale, current main may already contain the policy: use the supported
+repository recovery/synchronization workflow before inventing another config change. Validation
+remains enforced; recovery is not a bypass.
+
+Choose policy in the target repository's owning primary checkout. A worktree agent coordinates policy
+changes with its owning coordinator. Do not copy another repository's policy or disable design review
+automatically. Client design review uses the client's installed Webpieces tooling and its own config;
+it requires no upstream Webpieces source checkout.
+
+For an intended, current target, **edit the config files named by the errors and apply every error
+literally.** Editing `webpieces.config.json` and declared files under `.webpieces-config/` is always
+allowed, including while the config is invalid.
 
 - **An UNKNOWN key: delete it.** A key the running validator has no schema for controls nothing — every
   code path that would read it is keyed off that schema — so leaving it is dead config that reads as live
