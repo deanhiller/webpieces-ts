@@ -777,7 +777,8 @@ describe('target-scoped configuration diagnostics', () => {
         let refusal: ConfigRepairError | undefined;
         try {
             loadAndValidate(nested);
-        } catch (error) {
+        } catch (err: unknown) {
+            const error = toError(err);
             expect(error).toBeInstanceOf(ConfigRepairError);
             refusal = error as ConfigRepairError;
         }
