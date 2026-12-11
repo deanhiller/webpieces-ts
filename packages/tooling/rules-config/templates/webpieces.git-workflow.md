@@ -240,6 +240,12 @@ snapshots are never loaded as active summaries; a new PR requires its own author
 
 ## Commands
 
+Client design review runs in the client repository with its installed Webpieces tooling and its own
+config; it requires no upstream Webpieces source checkout. On a config refusal, confirm the absolute
+target and config path before editing. An unintended target calls for returning to the intended
+checkout; a stale target may already have the policy on current main. Follow supported repository
+recovery/synchronization and coordinate policy changes in the owning primary checkout.
+
 **Starting work: `pnpm wp-start-work <tracker> <number> --branch <name> --kind bug|feature`.** It creates
 the branch off a freshly fetched `origin/main` (uncommitted work comes along), or renames a harness
 `worktree-agent-*` branch in place, records the work against its ticket in `.git/config`, and prints this

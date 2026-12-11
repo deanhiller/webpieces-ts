@@ -348,7 +348,7 @@ describe('the linked policy doc agrees with the banner', () => {
     const doc = loadTemplate(CONFIG_POLICY_DOC);
 
     it('is the document the banner actually links to', () => {
-        expect(formatConfigErrorsBanner(['x'])).toContain(CONFIG_POLICY_DOC);
+        expect(formatConfigErrorsBanner(['x'], '/target/webpieces.config.json')).toContain(CONFIG_POLICY_DOC);
     });
 
     it('no longer carries the delete-last / install-first advice the banner removed', () => {
@@ -394,7 +394,7 @@ describe('the linked policy doc agrees with the banner', () => {
 describe('case 5 — the output never contradicts itself about `pnpm install`', () => {
     /** The complete thing a reader sees: the errors, rendered inside the banner. */
     function fullOutput(rawRules: Record<string, Record<string, unknown>>): string {
-        return formatConfigErrorsBanner(validateWebpiecesConfig(rawRules, fixtureRuleRegistry));
+        return formatConfigErrorsBanner(validateWebpiecesConfig(rawRules, fixtureRuleRegistry), '/target/webpieces.config.json');
     }
 
     const outputs: ReadonlyArray<readonly [string, string]> = [
@@ -403,7 +403,7 @@ describe('case 5 — the output never contradicts itself about `pnpm install`', 
         ['retired rename', fullOutput({ 'main-stale-guard': { mode: 'ON' } })],
         [
             'a single retired-key error',
-            formatConfigErrorsBanner([retiredKeyError(RETIRED_CONFIG_KEYS[0])]),
+            formatConfigErrorsBanner([retiredKeyError(RETIRED_CONFIG_KEYS[0])], '/target/webpieces.config.json'),
         ],
     ];
 
