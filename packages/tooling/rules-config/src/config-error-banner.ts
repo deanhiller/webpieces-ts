@@ -26,8 +26,8 @@ export const RETIRED_TOP_LEVEL_MARKER = 'block is RETIRED';
 /**
  * Assemble a target-scoped diagnostic, validation errors and repair guidance.
  */
-// webpieces-disable no-function-outside-class -- sibling string builder in this module
 // webpieces-disable max-lines-new-methods -- one contiguous string literal; splitting it hides the message
+// webpieces-disable no-function-outside-class -- public pure banner formatter shared by validators
 export function formatConfigErrorsBanner(errors: readonly string[], configPath: string): string {
     const file = path.resolve(configPath),
         root = path.dirname(file);
