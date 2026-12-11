@@ -20,7 +20,7 @@ import { RetiredConfigKey } from '@webpieces/rules-sdk';
  * node_modules already agree — and whose later steps were filler and a competing command.
  */
 describe('config-error banner — one cure, stated once', () => {
-    const banner = formatConfigErrorsBanner(['[some-rule] Unknown rule — no schema for it.']);
+    const banner = formatConfigErrorsBanner(['[some-rule] Unknown rule — no schema for it.'], '/target/webpieces.config.json');
 
     it('tells the reader to edit webpieces.config.json, and that editing it is always allowed', () => {
         expect(banner).toContain('edit webpieces.config.json');
@@ -66,14 +66,15 @@ describe('config-error banner — one cure, stated once', () => {
         expect(banner).not.toContain('FIX ORDER');
     });
 
-    // "There is no other step" is the load-bearing clause: without it the reader treats the two DO-NOTs
-    // as a list they are still expected to work through.
-    it('says outright that there is no step beyond the edit', () => {
-        expect(banner).toContain('There is no other step');
+    it('confirms the target and offers stale-checkout recovery before policy edits', () => {
+        expect(banner).not.toContain('There is no other step');
+        expect(banner).toContain('Confirm this is the intended repository');
+        expect(banner).toContain('current main may already contain the policy');
+        expect(banner).toContain('requires no upstream Webpieces source checkout');
     });
 
     it('counts the errors and prints each as a bullet', () => {
-        const two = formatConfigErrorsBanner(['first error', 'second error']);
+        const two = formatConfigErrorsBanner(['first error', 'second error'], '/target/webpieces.config.json');
         expect(two).toContain('has 2 validation error(s)');
         expect(two).toContain('  • first error');
         expect(two).toContain('  • second error');
@@ -90,7 +91,7 @@ describe('config-error banner — one cure, stated once', () => {
  */
 describe('config-error banner — never names an installer command', () => {
     it('omits it for a SINGLE retired key', () => {
-        const banner = formatConfigErrorsBanner([retiredKeyError(RETIRED_CONFIG_KEYS[0])]);
+        const banner = formatConfigErrorsBanner([retiredKeyError(RETIRED_CONFIG_KEYS[0])], '/target/webpieces.config.json');
         expect(banner).not.toContain('wp-install-ai-hooks');
         expect(banner).not.toContain('OPTIONAL');
     });
@@ -99,15 +100,15 @@ describe('config-error banner — never names an installer command', () => {
         const banner = formatConfigErrorsBanner([
             retiredKeyError(RETIRED_CONFIG_KEYS[0]),
             retiredKeyError(RETIRED_CONFIG_KEYS[1]),
-        ]);
+        ], '/target/webpieces.config.json');
         expect(banner).not.toContain('wp-install-ai-hooks');
         expect(banner).not.toContain('OPTIONAL');
     });
 
     // The two banners differ ONLY in the bullets, which is the whole claim: nothing is conditional.
     it('says the same thing either way, bullets aside', () => {
-        const one = formatConfigErrorsBanner(['first error']);
-        const two = formatConfigErrorsBanner(['first error', 'second error']);
+        const one = formatConfigErrorsBanner(['first error'], '/target/webpieces.config.json');
+        const two = formatConfigErrorsBanner(['first error', 'second error'], '/target/webpieces.config.json');
         expect(two.replace('  • second error\n', '').replace('has 2 validation', 'has 1 validation'))
             .toBe(one);
     });

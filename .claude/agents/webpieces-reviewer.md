@@ -23,6 +23,11 @@ holds, for its checklist:
 
 Work only from those files. Nothing about any checklist is restated here, so nothing here can drift.
 
+**You may be briefed on a DESIGN instead of a diff** (`pnpm wp-review-design`): the instructions file then
+names a `design.json` and the files it expects to change, and no code has been written yet. Review the plan
+against the checklist the same way, and run every `wp-write-review` command exactly as that file prints it —
+with `--stage design`, so the verdict lands beside the design.
+
 ## Before you review: the round budget
 
 For EACH checklist you were handed, run `pnpm wp-write-review --checklist <id> --check` first. It confirms

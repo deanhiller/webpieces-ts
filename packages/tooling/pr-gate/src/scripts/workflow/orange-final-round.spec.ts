@@ -2,9 +2,12 @@ import { specTempDirs } from '@webpieces/tooling-testkit';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { AtomicFile } from '@webpieces/tooling-common';
+import { AtomicFile, gitCheckout } from '@webpieces/tooling-common';
+import { WorkRecordReader } from '@webpieces/repo-workflow-core';
+import { DesignLocator } from './design-locator';
+import { DesignDocReader } from './design-doc';
 import { toError } from '@webpieces/tooling-common/to-error';
-import { CK_ORANGE_FIXED, CK_OVERRIDDEN, ChecklistDefinition, ChecklistInstructionsService, DiffScope, REVIEWER_AGENTS_PLACEHOLDER, RepoRootFinder, RequiredChecklist, ReviewJsonService, ReviewerAgentPolicy, toChecklist } from '@webpieces/rules-config';
+import { PR_STAGE, CK_ORANGE_FIXED, CK_OVERRIDDEN, ChecklistDefinition, ChecklistInstructionsService, DiffScope, REVIEWER_AGENTS_PLACEHOLDER, RepoRootFinder, RequiredChecklist, ReviewJsonService, ReviewerAgentPolicy, toChecklist } from '@webpieces/rules-config';
 import { AiBranchName } from './git-readAiBranchName';
 import { BranchNaming } from './branch-naming';
 import { ChecklistDetector } from './checklist-detector';
@@ -128,12 +131,12 @@ async function record(dir: string, ids: string[]): Promise<void> {
         agent: 'claude', model: 'opus',
         responses: ids.map((id: string): Record<string, unknown> => ({ checklistId: id, resolution: `fixed ${id}: corrupt JSON now throws`, files: ['store.ts'] })),
     });
-    const cmd = new WriteReviewFixesCommand(new RepoRootFinder(), new FixedBranchName(), receipts, rounds);
+    const cmd = new WriteReviewFixesCommand(new RepoRootFinder(), new FixedBranchName(), receipts, rounds, new DesignLocator(gitCheckout, new WorkRecordReader()), new DesignDocReader());
     const out = vi.spyOn(process.stdout, 'write').mockImplementation((): boolean => true);
     // webpieces-disable no-unmanaged-exceptions -- restore stdout whatever the command does; the caller asserts on the outcome
     // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
     try {
-        await cmd.run(new WriteReviewFixesOptions(json, dir));
+        await cmd.run(new WriteReviewFixesOptions(json, dir, PR_STAGE));
     } finally {
         out.mockRestore();
     }

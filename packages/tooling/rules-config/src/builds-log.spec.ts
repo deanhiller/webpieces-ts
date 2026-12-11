@@ -103,15 +103,27 @@ describe('BuildsLog — START/DONE pairing by uuid', () => {
         expect(done).toContain('reason=signal');
     });
 
-    // #1480: nx exits 130 on an ordinary failed task. The row keeps that raw code, and says WHY beside it.
-    it('records a failed check that exited 130 as reason=tasks-failed, with no signal field', () => {
+    // #1480/#1541: nx exits 130 on an ordinary failed task. The row says exit=1 — a failed check, never the
+    // shell's Ctrl-C number — and keeps nx's 130 only as the named diagnostic rawExit=.
+    it('records a failed check that exited 130 as exit=1 reason=tasks-failed, nx code only as rawExit', () => {
         const home = fakeHome();
         const log = ledger();
         const ticket = log.start('review', process.cwd(), 'gh-1491', home);
         log.finish(ticket, new BuildTermination(130, null, REASON_TASKS_FAILED), home);
         const done = readLog(home).find((line: string): boolean => line.startsWith('DONE-FAIL\t')) ?? '';
-        expect(done.split('\t')).toEqual(expect.arrayContaining(['exit=130', 'reason=tasks-failed']));
+        expect(done.split('\t')).toEqual(expect.arrayContaining(['exit=1', 'rawExit=130', 'reason=tasks-failed']));
+        expect(done).not.toContain('exit=130');
         expect(done).not.toContain('signal=');
+    });
+
+    // A failed check that nx already reported as 1 needs no diagnostic.
+    it('writes no rawExit when a failed check already exited 1', () => {
+        const home = fakeHome();
+        const log = ledger();
+        log.finish(log.start('review', process.cwd(), 'gh-1491', home), new BuildTermination(1, null, REASON_TASKS_FAILED), home);
+        const done = readLog(home).find((line: string): boolean => line.startsWith('DONE-FAIL\t')) ?? '';
+        expect(done.split('\t')).toEqual(expect.arrayContaining(['exit=1', 'reason=tasks-failed']));
+        expect(done).not.toContain('rawExit=');
     });
 
     it('writes no reason on a DONE-SUCCESS row', () => {

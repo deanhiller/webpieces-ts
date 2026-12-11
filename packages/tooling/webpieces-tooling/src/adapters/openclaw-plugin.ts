@@ -89,7 +89,8 @@ export default async function handler(
         if (!wsRoot) return undefined;
 
         const loaded = loadAndValidate(wsRoot);
-        const source = new SourceHookRules().load(loaded);
+        // OpenClaw is not Codex: its workspace root is already the file's own tree (findWorkspaceRoot).
+        const source = new SourceHookRules().load(loaded, null);
         const guards = new WorkflowHookRules().load(loaded);
         const result = new HookFileEvaluation().evaluate(
             toolKind,

@@ -5,7 +5,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { DotWebpieces, WORKTREE_STATE_DIR } from '@webpieces/tooling-common';
+import { DotWebpieces, LOGS_STATE_DIR, WORKTREE_STATE_DIR } from '@webpieces/tooling-common';
 
 
 import { renderShim, SHIM_LOG_MAX_BYTES, SHIM_LOG_FAULTS, SHIM_LOG_VERDICTS, ShimLogVerdict, RESOLVE_LOG_DIR_SH } from './shim';
@@ -76,7 +76,7 @@ export class ShTree {
  * directory and half in another — with nothing to notice it. So the lock is here, driving the real sh.
  */
 describe('sh ↔ TS twin: the worktree name and the state dir must be the SAME answer', () => {
-    it('agrees with dotWebpieces.worktreeName()/logs() from a linked worktree AND from the primary', () => {
+    it('agrees with dotWebpieces.worktreeName()/tree() from a linked worktree AND from the primary', () => {
         const repo = new TwoTreeRepo('wt-feature');
         // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
         try {
@@ -85,15 +85,15 @@ describe('sh ↔ TS twin: the worktree name and the state dir must be the SAME a
             const fromWorktree = shResolve(repo.worktree);
             expect(dot.worktreeName(repo.worktree)).toBe('wt-feature');
             expect(fromWorktree.tree).toBe(dot.worktreeName(repo.worktree));
-            expect(fromWorktree.logDir).toBe(path.join(repo.primary, '.webpieces', WORKTREE_STATE_DIR, 'wt-feature', 'logs'));
-            expect(fromWorktree.logDir).toBe(dot.logs(repo.worktree));
+            expect(fromWorktree.logDir).toBe(path.join(repo.worktree, '.webpieces', 'logs'));
+            expect(fromWorktree.logDir).toBe(dot.treeFile(repo.worktree, LOGS_STATE_DIR));
 
             const fromPrimary = shResolve(repo.primary);
             // TS spells "not a worktree" as an empty name; sh spells it `primary` because the value is
             // going straight into a log field where an empty column would read as a missing value.
             expect(dot.worktreeName(repo.primary)).toBe('');
             expect(fromPrimary.tree).toBe('primary');
-            expect(fromPrimary.logDir).toBe(dot.logs(repo.primary));
+            expect(fromPrimary.logDir).toBe(dot.treeFile(repo.primary, LOGS_STATE_DIR));
         } finally {
             repo.cleanup();
         }
@@ -106,7 +106,7 @@ describe('sh ↔ TS twin: the worktree name and the state dir must be the SAME a
             const dot = new DotWebpieces();
             const deep = path.join(repo.worktree, 'packages', 'deep');
             fs.mkdirSync(deep, { recursive: true });
-            expect(shResolve(deep).logDir).toBe(dot.logs(deep));
+            expect(shResolve(deep).logDir).toBe(dot.treeFile(deep, LOGS_STATE_DIR));
             expect(shResolve(deep).tree).toBe(dot.worktreeName(deep));
         } finally {
             repo.cleanup();
@@ -151,17 +151,17 @@ function installBin(root: string, exitCode: number): void {
  * history piled into one flat file while the L1 binary had been per-worktree since the state-dir
  * split. These assert the two halves finally agree.
  */
-describe('L0 audit log routing — per worktree, centralized under the primary', () => {
-    it('writes a call made in a LINKED WORKTREE under worktrees/<name>/logs/', () => {
+describe('L0 audit log routing — per worktree, in the worktree\'s own .webpieces (#1530)', () => {
+    it('writes a call made in a LINKED WORKTREE under <worktree>/.webpieces/logs/', () => {
         const repo = new TwoTreeRepo('wt-feature');
         // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
         try {
             installBin(repo.worktree, 0);
             kit.runShim(repo.worktree, 'wp-ai-guards-hook', bashPayloadFrom(repo.worktree, 'pnpm build'));
-            // Centralized in the PRIMARY on purpose: removing the worktree must not take its log with it.
-            const logDir = path.join(repo.primary, '.webpieces', WORKTREE_STATE_DIR, 'wt-feature', 'logs');
+            // In the TREE, like every other piece of its state: the reaper archives it before removal.
+            const logDir = path.join(repo.worktree, '.webpieces', 'logs');
             expect(readLog(logDir)).toContain('tree=wt-feature');
-            expect(fs.existsSync(path.join(repo.worktree, '.webpieces', 'logs'))).toBe(false);
+            expect(fs.existsSync(path.join(repo.primary, '.webpieces', WORKTREE_STATE_DIR))).toBe(false);
         } finally {
             repo.cleanup();
         }
@@ -188,7 +188,7 @@ describe('L0 audit log routing — per worktree, centralized under the primary',
             // the CALL was in — otherwise a worktree's whole L0 history lands in the primary's file.
             installBin(repo.primary, 0);
             kit.runShim(repo.primary, 'wp-ai-guards-hook', bashPayloadFrom(repo.worktree, 'pnpm build'));
-            const logDir = path.join(repo.primary, '.webpieces', WORKTREE_STATE_DIR, 'wt-feature', 'logs');
+            const logDir = path.join(repo.worktree, '.webpieces', 'logs');
             expect(readLog(logDir)).toContain('tree=wt-feature');
             expect(fs.existsSync(path.join(repo.primary, '.webpieces', 'logs', L0_SHIM_STREAM))).toBe(false);
         } finally {
@@ -487,7 +487,8 @@ describe('L0 audit log line format', () => {
 
     it('renders the log path from the shared state-dir constants, never a hardcoded hooks/', () => {
         const shim = renderShim();
-        expect(shim).toContain('/.webpieces/worktrees/$WP_TREE/logs');
+        expect(shim).toContain('$_wp_top/.webpieces/logs');
+        expect(shim).not.toContain('.webpieces/worktrees/');
         expect(shim).not.toContain('.webpieces/hooks');
     });
 });

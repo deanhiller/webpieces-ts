@@ -1,6 +1,6 @@
 import { gitCheckout } from '@webpieces/tooling-common';
 
-import { Option } from '@webpieces/rules-config';
+import { Option, StartWorkConfig } from '@webpieces/rules-config';
 import { BRANCH_STATE_GUARD_KEY } from '../../policy-keys';
 import { BranchStateGuardConfig } from "../../configs/main-sync-guard-configs";
 import { BranchIdentity, DEFAULT_HANG_TIMEOUT_MINUTES, readMainSyncStatus, MainSyncStatus } from '@webpieces/repo-workflow-core';
@@ -17,6 +17,7 @@ import { L0_FAULT_NONE } from '@webpieces/rules-config';
 import { CommandScanner } from '@webpieces/hook-runtime';
 import { MergedBranchMessage } from './merged-branch-message';
 import { TreeRecovery } from './tree-recovery';
+import { BranchStartCure } from './branch-start-cure';
 import { RecoveryAllowlist } from './recovery-allowlist';
 
 /**
@@ -49,7 +50,12 @@ import { RecoveryAllowlist } from './recovery-allowlist';
  * which violates the fail-open principle every one of these guards is built on. Not worth it.
  */
 export class MergedBranchBashGuardRule extends BashRuleBase<BranchStateGuardConfig> {
-    constructor(config: BranchStateGuardConfig) { super(config, 'merged-branch-bash-guard', BRANCH_STATE_GUARD_KEY); }
+    constructor(config: BranchStateGuardConfig, startWork: StartWorkConfig) {
+        super(config, 'merged-branch-bash-guard', BRANCH_STATE_GUARD_KEY);
+        this.cure = new BranchStartCure(startWork);
+    }
+    // How a new branch is started — raw `checkout -b` when commands.start-work is OFF, wp-start-work when ON.
+    private readonly cure: BranchStartCure;
 
     private readonly scanner = new CommandScanner();
     // ROW 4, the skip list — shared with stale-main-bash-guard so the two states cannot drift apart
@@ -63,15 +69,19 @@ export class MergedBranchBashGuardRule extends BashRuleBase<BranchStateGuardConf
     override readonly defaultOptions = {
         hangTimeoutMinutes: DEFAULT_HANG_TIMEOUT_MINUTES,
     };
-    readonly fixHint = new FixHint(
+    get fixHint(): FixHint {
+        return new FixHint(
         'This branch is already merged into main — do not keep working here.',
         'Get onto a fresh branch off origin/main, then retry:',
         [
-            new Option('git fetch origin main && git checkout -b <new-branch> origin/main (in a worktree: git worktree add ../<dir> -b <new> origin/main). Then re-run your command.', true),
+            new Option(this.cure.enabled
+                ? `${this.cure.branch('')} (in a worktree: ${this.cure.worktree('', '<absolute-dir>', '<new>')}). Then re-run your command.`
+                : 'git fetch origin main && git checkout -b <new-branch> origin/main (in a worktree: git worktree add ../<dir> -b <new> origin/main). Then re-run your command.', true),
             new Option('Still allowed here: recovery/cleanup git, read-only git status|log|diff|show|branch, gh GENERALLY (it talks to GitHub, not to this tree — but not gh repo clone / pr checkout / run download, which write local files), curl/wget without -o/-O or a > redirect, switching branches/worktrees, pnpm wp-sync-main and pnpm wp-cleanup, and installs/upgrades.'),
             new Option('Disable in webpieces.config.json under hookGuards → branch-state-guard (mode OFF) if intentional — that one key governs the Write, Read and Bash halves of this policy together.'),
         ],
-    );
+        );
+    }
 
     check(ctx: BashContext): readonly Violation[] {
         const branch = this.currentBranch(ctx.workspaceRoot);
@@ -122,7 +132,7 @@ export class MergedBranchBashGuardRule extends BashRuleBase<BranchStateGuardConf
     }
 
     private mergedMessage(workspaceRoot: string, branch: string, mergedPr: string): string {
-        return new MergedBranchMessage(workspaceRoot).forBash(
+        return new MergedBranchMessage(workspaceRoot, this.cure).forBash(
             branch, mergedPr, new TreeRecovery().kindOf(workspaceRoot), workspaceRoot,
         );
     }

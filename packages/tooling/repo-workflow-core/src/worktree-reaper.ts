@@ -11,6 +11,7 @@ import {
 import { BranchMutationEvent, BranchMutationLog, MutationVerb } from './branch-mutation-log';
 import { CLASSIFICATION_PRUNABLE, DeletableWorktree } from './merged-branch-verdicts';
 import { Worktree, WorktreeService } from './worktrees';
+import { WorktreeStateArchiver } from './worktree-state-archiver';
 
 /**
  * The EXECUTOR for the dead-WORKTREE verdicts that merged-branches.ts has been computing all along.
@@ -117,6 +118,7 @@ export class WorktreeReaper {
         private readonly mutationLog: BranchMutationLog = new BranchMutationLog(),
         private readonly archiver: BranchArchiver = new BranchArchiver(),
         private readonly git: GitProcessApi = new GitProcessClient(),
+        private readonly stateArchiver: WorktreeStateArchiver = new WorktreeStateArchiver(),
     ) {}
 
     /**
@@ -249,6 +251,14 @@ export class WorktreeReaper {
         // follows fails with git's own words, which is the message a human can actually act on.
         const unlockedOk = target.unlockBeforeRemove && target.classification !== CLASSIFICATION_PRUNABLE
             && (await this.capture(repoRoot, ['worktree', 'unlock', target.path])).ok;
+
+        // The tree's `.webpieces` goes to `<primary>/.webpieces/worktrees/<name>/` FIRST: `git worktree
+        // remove` deletes the ignored files with the directory, and that state — logs written after the
+        // PR went up, or a tree that never reached one — is what an audit needs afterwards (#1530). A
+        // prunable tree's directory is already gone, so there is nothing left to carry.
+        if (target.classification !== CLASSIFICATION_PRUNABLE) {
+            this.stateArchiver.archiveLeftovers(target.path, target.branch, verb);
+        }
 
         const removed = target.classification === CLASSIFICATION_PRUNABLE
             ? await this.capture(repoRoot, ['worktree', 'prune'])

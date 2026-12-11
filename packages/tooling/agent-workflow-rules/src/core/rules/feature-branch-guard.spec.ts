@@ -43,6 +43,11 @@ vi.mock('@webpieces/repo-workflow-core', async (importActual: () => Promise<Rule
 vi.mock('../main-sync-refresh', () => ({ triggerMainSyncRefresh: (): void => undefined }));
 
 import { FeatureBranchGuardRule } from './feature-branch-guard';
+import { buildStartWorkConfig } from '@webpieces/rules-config';
+const START_WORK_OFF = buildStartWorkConfig({ maxDesignRounds: 0 }, 'webpieces-reviewer');
+const START_WORK_ON = buildStartWorkConfig({
+    maxDesignRounds: 1, designReviewMinFiles: 4, reviewerAgents: 1, prompts: { common: 'c', bug: 'b', feature: 'f' },
+}, 'webpieces-reviewer');
 
 // `filePath` is REQUIRED here now, not decoration: the guard resolves WHICH TREE it is judging from the
 // target path (issue #851), so a context without one is a context the guard cannot classify. `/tmp/x`
@@ -61,7 +66,7 @@ function ctx(relativePath: string = 'src/a.ts'): FileContext {
 function rule(): FeatureBranchGuardRule {
     const cfg = new BranchStateGuardConfig();
     cfg.mode = 'ON';
-    return new FeatureBranchGuardRule(cfg);
+    return new FeatureBranchGuardRule(cfg, START_WORK_OFF);
 }
 
 function status(over: Partial<MainSyncStatus>): MainSyncStatus {
@@ -100,6 +105,15 @@ describe('feature-branch-guard', () => {
         // there. `checkout -b` carries the work onto the new branch instead.
         expect(message).toContain('git fetch origin main && git checkout -b <new-branch> origin/main');
         expect(message).not.toContain('Do a `git pull origin main`');
+    });
+
+    it('commands.start-work ON: the on-main cure is wp-start-work, and no raw checkout -b is printed (#1529)', () => {
+        state.branch = 'main';
+        const cfg = new BranchStateGuardConfig();
+        cfg.mode = 'ON';
+        const message = new FeatureBranchGuardRule(cfg, START_WORK_ON).check(ctx())[0].message;
+        expect(message).toContain('pnpm wp-start-work <tracker> <number> --branch <new-branch> --kind bug|feature');
+        expect(message).not.toContain('git checkout -b');
     });
 
     it('allows when no cache exists yet (fail-open)', () => {

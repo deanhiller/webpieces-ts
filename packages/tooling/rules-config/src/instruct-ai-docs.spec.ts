@@ -9,7 +9,7 @@ import { loadTemplate, writeTemplate, writeTemplateIfMissing } from './load-temp
 import { MERGE_PROCESS_DOC } from './merge-process-doc';
 import { BUILD_LOG_DOC } from './build-log-doc';
 import {
-    REASON_CLIENT_GONE, REASON_EXIT_CODE, REASON_NOT_STARTED, REASON_PREEMPTED, REASON_RELEASED, REASON_SIGNAL,
+    REASON_CLIENT_GONE, REASON_EXIT_CODE, REASON_NOT_STARTED, REASON_PREEMPTED, REASON_REJECTED_WHILE_WAITING, REASON_RELEASED, REASON_SIGNAL,
     REASON_TASKS_FAILED,
 } from './builds-log';
 
@@ -134,7 +134,7 @@ describe('instruct-ai docs — the build-log doc\'s reason= table', () => {
         writeTemplate(root, GIT_WORKFLOW_DOC);
         const delivered = fs.readFileSync(path.join(deliveredDir(root), BUILD_LOG_DOC), 'utf8');
         const reasons = [REASON_TASKS_FAILED, REASON_SIGNAL, REASON_PREEMPTED, REASON_NOT_STARTED, REASON_EXIT_CODE,
-            REASON_RELEASED, REASON_CLIENT_GONE];
+            REASON_RELEASED, REASON_CLIENT_GONE, REASON_REJECTED_WHILE_WAITING];
         const missing = reasons.filter((reason: string): boolean => !delivered.includes(`| \`${reason}\` |`));
         expect(missing).toEqual([]);
     });

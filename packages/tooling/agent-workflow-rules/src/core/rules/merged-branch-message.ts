@@ -1,3 +1,4 @@
+import { BranchStartCure } from './branch-start-cure';
 import { TreeRecovery, TreeKind } from './tree-recovery';
 
 /**
@@ -31,7 +32,7 @@ export class MergedBranchMessage {
      * RESETS a cwd that left the workspace, so an agent in a linked worktree is back in the primary
      * clone by the time it runs the cure, and a bare `git checkout -b` would branch the WRONG tree.
      */
-    constructor(private readonly treeRoot: string = '') {
+    constructor(private readonly treeRoot: string, private readonly cure: BranchStartCure) {
         this.recovery = new TreeRecovery(treeRoot);
     }
 
@@ -80,7 +81,7 @@ export class MergedBranchMessage {
             ...(this.treeRoot !== '' ? [`Evaluated against: ${this.treeRoot}  (branch ${branch})`] : []),
             'Your work is in main — do NOT keep working here (you will reconflict with main).',
             '',
-            ...this.recovery.freshStartSteps(kind, '<new-feature-branch>'),
+            ...this.recovery.freshStartSteps(kind, this.cure, '<new-feature-branch>'),
         ];
 
         // Only when we KNOW we are in a dead worktree: the branch cure alone leaves the worktree

@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { BranchIdentity } from '@webpieces/repo-workflow-core';
-import { ChecklistInstructionsService, RequiredChecklist, ReviewerAgentPolicy, ReviewerBriefing, ReviewerInstructionsService, ReviewJsonService } from '@webpieces/rules-config';
+import { BranchIdentity, WorkRecord } from '@webpieces/repo-workflow-core';
+import { DesignLocation } from './design-locator';
+import { DesignReviewReport, DesignVerdict } from './design-review-report';
+import { ChecklistInstructionsService, DESIGN_STAGE, RequiredChecklist, ReviewerAgentPolicy, ReviewerBriefing, ReviewerInstructionsService, ReviewJsonService } from '@webpieces/rules-config';
 import { MEMORY_PRESSURE_WARN, MemorySampleDto } from '@webpieces/tooling-common';
 import { DaemonBuildRequest, DaemonLease } from '../buildd/build-daemon-client';
 import { DaemonConnection } from '../buildd/build-daemon-host-api';
@@ -14,6 +16,12 @@ import { STANDING_CURRENT, STANDING_REJECTED, STANDING_STALE, VerdictStanding } 
 import { FinishBanner, FinishBannerInput } from './finish-banner';
 import { LandedTickets, TicketLink, TicketReminder, TICKET_SOURCE_NONE, TICKET_SOURCE_PR_BODY, TICKET_SOURCE_SUMMARY } from './ticket-reminder';
 import { HotfixRedirect } from './hotfix-redirect';
+import { checkoutLayout, specTempDirs } from '@webpieces/tooling-testkit';
+import { validateStartWorkSection } from '@webpieces/rules-config';
+import { PrGateFeature } from '../../__tests__/feature-harness';
+import { RepoConfigFixture } from './repo-config-testkit';
+import { StartWorkCommand, StartWorkOptions } from '../commands/start-work-command';
+import { WorkTicket } from './work-ticket';
 import {
     MergeOutcome, MERGE_RESULT_MERGED, MERGE_RESULT_AUTO_QUEUED, MERGE_RESULT_LEFT_TO_HUMAN,
     MERGE_RESULT_BEHIND_CLEAN, MERGE_RESULT_BEHIND_CONFLICTING, MERGE_RESULT_BEHIND_UNKNOWN,
@@ -78,8 +86,34 @@ const owedReviewer = (): ReviewerBriefing => {
     return briefing;
 };
 
+/** Every block the design phase (#1529) prints at an agent, keyed by the situation that produces it. */
+const renderEveryDesignBlock = (): Map<string, string> => {
+    const out = new Map<string, string>();
+    const instructions = new ReviewerInstructionsService(new ReviewJsonService());
+    const design = new DesignReviewReport(instructions, new ChecklistInstructionsService(new ReviewJsonService()));
+    const loc = new DesignLocation('/repo', 'dean/1529-x',
+        new WorkRecord('gh-1529', 'DESIGN', 'feature', '2026-12-09T00:00:00Z', '/repo/.webpieces/design-review/dean-1529-x'));
+    const briefing = new ReviewerBriefing('webpieces-reviewer', 'design-compat', '/repo');
+    briefing.stage = DESIGN_STAGE;
+    briefing.designPath = loc.designPath;
+    const policy = new ReviewerAgentPolicy('webpieces-reviewer', 2);
+    out.set('design: skipped', design.skipped('gh 1529', 'the design declares 1 path(s)', '/repo/design.md'));
+    out.set('design: briefed', design.briefed(loc, 'gh 1529', [briefing, briefing], policy, 1, 2));
+    out.set('design: briefed final round', design.briefed(loc, 'gh 1529', [briefing], policy, 2, 2));
+    out.set('design: pending', design.pending(loc, 'gh 1529', ['design-compat'], 1, 2));
+    out.set('design: fix first (unrevised)', design.fixFirst(loc, 'gh 1529', ['design-compat'], 1, false));
+    out.set('design: fix first (record fixes)', design.fixFirst(loc, 'gh 1529', ['design-compat'], 1, true));
+    out.set('design: ready to finish', design.readyToFinish('gh 1529', 1));
+    out.set('design: implement', design.implement('gh 1529', '/repo/design.md', [new DesignVerdict('design-compat', 2, 'orange', 'fix it')]));
+    out.set('design: reviewer instructions', instructions.render(briefing));
+    briefing.round = 2;
+    briefing.maxRounds = 2;
+    out.set('design: reviewer instructions, final round', instructions.render(briefing));
+    return out;
+};
+
 /** Every user-facing block these two stages can print, keyed by the situation that produces it. */
-const emitted = (): Map<string, string> => {
+const prFlowBlocks = (): Map<string, string> => {
     const rendered = new Map<string, string>();
     for (const [name, outcome] of OUTCOMES) {
         rendered.set(`finish-banner: ${name}`, banner.render(input(outcome)));
@@ -141,7 +175,7 @@ const emitted = (): Map<string, string> => {
         id, '/repo', 'gh 1495', 1, 'build', 'primary', 'dean/a', false, 0, running, running ? 1_000 : 0, 0, 'build', 1, true, ''),
     null as unknown as DaemonConnection);
     const snapshot = new DaemonSnapshot(60_000, '0.4.1030', 42,
-        new MemorySampleDto(65_536, 6_144, 0, 0, MEMORY_PRESSURE_WARN), BAND_REFUSING,
+        new MemorySampleDto(65_536, 6_144, 0, 0, MEMORY_PRESSURE_WARN, null, null, null), BAND_REFUSING,
         'used 58.0 GB ≥ 56 GB refuse mark — not admitting until it cools to 45 GB',
         new DaemonLimits(20, 57_344, 46_080, 63_488, 1, ''), [entry('r1', true)], [entry('w1', false)],
         'used 58.0 GB ≥ 56 GB refuse mark — not admitting until it cools to 45 GB', ['Google Chrome 9.1 GB']);
@@ -150,10 +184,14 @@ const emitted = (): Map<string, string> => {
     return rendered;
 };
 
+/** Everything either flow prints: the PR flow and build daemon, plus the design phase (#1529). */
+const emitted = (): Map<string, string> => new Map([...prFlowBlocks(), ...renderEveryDesignBlock()]);
+
 describe('no string the gate prints tells an AI to end its turn', () => {
     it('renders something for every case, so an empty map cannot pass this file', () => {
         const rendered = emitted();
-        expect(rendered.size).toBe(OUTCOMES.size * 2 + 17);
+        // 17 PR-flow and build-daemon blocks, plus the design phase's 10 (#1529).
+        expect(rendered.size).toBe(OUTCOMES.size * 2 + 17 + 10);
         expect([...rendered.values()].filter((text: string): boolean => text.length > 0).length)
             .toBeGreaterThan(OUTCOMES.size);
     });
@@ -186,5 +224,36 @@ describe('no string the gate prints tells an AI to end its turn', () => {
         expect(text).toContain('pnpm wp-await-checks --pr <n>');
         expect(text).toContain('Do not send status checks every few seconds');
         expect(text).toContain('never `echo` to keep a turn alive');
+    });
+
+    /**
+     * #1529: wp-start-work's printout (the DESIGN-phase one, with the prompts and the design path) and the
+     * commands.start-work config errors are strings an agent reads at the start of every task.
+     */
+    it('never prescribes ending the turn in wp-start-work output or the commands.start-work config errors', async () => {
+        const texts: string[] = [...validateStartWorkSection(undefined), ...validateStartWorkSection({ maxDesignRounds: 1 })];
+        const primary = specTempDirs.makeReal('wp-turn-startwork-');
+        checkoutLayout.primary(primary, 'main');
+        const fixture = new RepoConfigFixture();
+        const config = fixture.load();
+        // webpieces-disable no-any-unknown -- narrowing one nested section of the opaque config document
+        (config['commands'] as Record<string, unknown>)['start-work'] = {
+            maxDesignRounds: 1, designReviewMinFiles: 4, reviewerAgents: 1, prompts: { common: 'c', bug: 'b', feature: 'f' },
+        };
+        fixture.writeTo(primary, config);
+        const feature = await PrGateFeature.create();
+        feature.git.respondToPrefix(['check-ref-format'], feature.git.ok());
+        feature.git.respondToPrefix(['show-ref'], feature.git.fail(1));
+        feature.git.respondToPrefix(['fetch'], feature.git.ok());
+        feature.git.respondToPrefix(['checkout'], feature.git.ok());
+        feature.git.respondToPrefix(['rev-parse'], feature.git.ok('abc\n'));
+        feature.git.respondToPrefix(['config'], feature.git.ok());
+        let out = '';
+        await feature.container.get(StartWorkCommand).run(
+            new StartWorkOptions(new WorkTicket('gh', '1529'), 'dean/x', 'feature', false, '', primary),
+            (text: string): void => { out += text; });
+        expect(out).toContain('design.json');
+        texts.push(out);
+        for (const text of texts) expect(offends(text), text.slice(0, 120)).toBe(false);
     });
 });

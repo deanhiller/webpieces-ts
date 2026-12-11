@@ -1,6 +1,7 @@
 import { Container, injectable, bindingScopeValues } from 'inversify';
 import {
-    BuildsLog, BuildTermination, BuildTicket, QueuedPlacement, REASON_EXIT_CODE, REASON_NOT_STARTED, REASON_SUCCESS,
+    BuildsLog, BuildTermination, BuildTicket, QueuedPlacement, REASON_EXIT_CODE, REASON_NOT_STARTED, REASON_REJECTED_WHILE_WAITING,
+    REASON_SUCCESS,
     WorkSize,
 } from '@webpieces/rules-config';
 
@@ -98,7 +99,8 @@ export class BuildDaemonQueue {
         } finally {
             if (waitedMs === null) {
                 await this.daemon.release(lease);
-                this.buildsLog.finish(ticket, new BuildTermination(1, null, REASON_NOT_STARTED));
+                this.buildsLog.finish(ticket, new BuildTermination(1, null,
+                    lease.rejectedWhileWaiting ? REASON_REJECTED_WHILE_WAITING : REASON_NOT_STARTED));
             }
         }
         this.buildsLog.startAfterWait(ticket, request.checkout, waitedMs);

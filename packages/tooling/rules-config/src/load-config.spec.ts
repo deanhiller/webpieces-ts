@@ -12,6 +12,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import { CONFIG_FILENAME } from './config-file';
+import { ConfigRepairError } from './config-repair-error';
 import { loadAndValidate } from './load-config';
 import { RETIRED_SCOPE_RULE } from './retired-config-keys';
 import { RetiredConfigKey } from '@webpieces/rules-sdk';
@@ -215,7 +216,7 @@ function writeConfig(sections: Record<string, unknown>, prGate: unknown = validP
     return mktmp({
         [CONFIG_FILENAME]: JSON.stringify({
             ...sections,
-            commands: { 'pr-gate': prGate },
+            commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': prGate },
             excludePaths: validExcludePaths(),
         }),
     });
@@ -294,7 +295,7 @@ describe('loadAndValidate', () => {
         const dir = mktmp({
             [CONFIG_FILENAME]: JSON.stringify({
                 rules: {},
-                commands: { 'pr-gate': validPrGate() },
+                commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': validPrGate() },
             }),
         });
         expect(() => loadAndValidate(dir)).toThrow('Not configured in webpieces.config.json');
@@ -309,7 +310,7 @@ describe('loadAndValidate', () => {
         const dir = mktmp({
             [CONFIG_FILENAME]: JSON.stringify({
                 ...allRulesOff(),
-                commands: { 'pr-gate': validPrGate() },
+                commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': validPrGate() },
             }),
         });
         expect(() => loadAndValidate(dir)).toThrow('[excludePaths] Not configured');
@@ -319,7 +320,7 @@ describe('loadAndValidate', () => {
         const dir = mktmp({
             [CONFIG_FILENAME]: JSON.stringify({
                 ...allRulesOff(),
-                commands: { 'pr-gate': validPrGate() },
+                commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': validPrGate() },
                 excludePaths: ['repositories/**', 'vendor/**'],
             }),
         });
@@ -332,7 +333,7 @@ describe('loadAndValidate', () => {
         const dir = mktmp({
             [CONFIG_FILENAME]: JSON.stringify({
                 ...allRulesOff(),
-                commands: { 'pr-gate': validPrGate() },
+                commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': validPrGate() },
                 excludePaths: { rules: ['repositories/**'], guards: ['vendor/**'] },
             }),
         });
@@ -398,7 +399,7 @@ describe('loadAndValidate — sections & commands', () => {
         const dir = mktmp({
             [CONFIG_FILENAME]: JSON.stringify({
                 ...sections,
-                commands: { 'pr-gate': validPrGate(), upsertPr: 'pnpm my-upsert' },
+                commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': validPrGate(), upsertPr: 'pnpm my-upsert' },
                 excludePaths: validExcludePaths(),
             }),
         });
@@ -412,6 +413,7 @@ describe('loadAndValidate — sections & commands', () => {
             [CONFIG_FILENAME]: JSON.stringify({
                 ...sections,
                 commands: {
+                    'start-work': { maxDesignRounds: 0 },
                     'pr-gate': validPrGate(),
                     guardHints: {
                         prCreationOrPush: 'pnpm gh-upsert',
@@ -443,6 +445,7 @@ describe('loadAndValidate — sections & commands', () => {
             [CONFIG_FILENAME]: JSON.stringify({
                 ...sections,
                 commands: {
+                    'start-work': { maxDesignRounds: 0 },
                     'pr-gate': validPrGate(),
                     guardHints: { prCreationOrPush: 'pnpm canonical' },
                     upsertPr: 'pnpm legacy',
@@ -459,6 +462,7 @@ describe('loadAndValidate — sections & commands', () => {
             [CONFIG_FILENAME]: JSON.stringify({
                 ...sections,
                 commands: {
+                    'start-work': { maxDesignRounds: 0 },
                     'pr-gate': validPrGate(),
                     guardHints: { prCreationOrPush: 'pnpm canonical' },
                 },
@@ -613,6 +617,7 @@ describe('loadAndValidate — every retired key fails the load', () => {
                 JSON.stringify({
                     ...sections,
                     commands: {
+                        'start-work': { maxDesignRounds: 0 },
                         'pr-gate': {
                             ...validPrGate(),
                             checklists: [
@@ -629,7 +634,7 @@ describe('loadAndValidate — every retired key fails the load', () => {
             return mktmp({
                 [CONFIG_FILENAME]: JSON.stringify({
                     ...sections,
-                    commands: { 'pr-gate': validPrGate() },
+                    commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': validPrGate() },
                     excludePaths: { rules: [], guards: [] },
                 }),
             });
@@ -637,7 +642,7 @@ describe('loadAndValidate — every retired key fails the load', () => {
         return mktmp({
             [CONFIG_FILENAME]: JSON.stringify({
                 ...sections,
-                commands: { 'pr-gate': validPrGate(), [entry.key]: 'pnpm something' },
+                commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': validPrGate(), [entry.key]: 'pnpm something' },
                 excludePaths: validExcludePaths(),
             }),
         });
@@ -737,5 +742,65 @@ describe('config documentation delivery', () => {
         const guide = fs.readFileSync(path.join(root, '.webpieces/instruct-ai/webpieces.config-policy.md'), 'utf8');
         expect(guide).toContain('Documentation lives outside JSON');
         expect(guide).toContain('$full-cycle');
+        expect(guide).toContain('Confirm the repository targeted by the command');
+        expect(guide).toContain('current main may already contain the policy');
+        expect(guide).toContain('it requires no upstream Webpieces source checkout');
+        expect(guide).not.toContain('That is the whole procedure');
+    });
+});
+
+
+describe('target-scoped configuration diagnostics', () => {
+    it('isolates two sequential explicit targets and leaves the valid client policy intact', () => {
+        const client = writeConfig(allRulesOff());
+        const upstream = writeConfig(allRulesOff());
+        const clientFile = path.join(client, CONFIG_FILENAME);
+        const upstreamFile = path.join(upstream, CONFIG_FILENAME);
+        const clientDocument = JSON.parse(fs.readFileSync(clientFile, 'utf8'));
+        clientDocument.commands['start-work'] = {
+            maxDesignRounds: 1,
+            designReviewMinFiles: 4,
+            reviewerAgents: 1,
+            prompts: { common: 'Read responsibilities', bug: 'Reproduce', feature: 'Describe behaviour' },
+            checklists: [],
+        };
+        fs.writeFileSync(clientFile, JSON.stringify(clientDocument));
+        const document = JSON.parse(fs.readFileSync(upstreamFile, 'utf8'));
+        delete document.commands['start-work'];
+        fs.writeFileSync(upstreamFile, JSON.stringify(document));
+        const before = fs.readFileSync(clientFile, 'utf8');
+        const nested = path.join(upstream, 'nested');
+        fs.mkdirSync(nested);
+
+        // Same public singleton, separate explicit workdirs: the second load must not retain the first.
+        expect(loadAndValidate(client).commands.startWork.maxDesignRounds).toBe(1);
+        let refusal: ConfigRepairError | undefined;
+        try {
+            loadAndValidate(nested);
+        } catch (err: unknown) {
+            const error = toError(err);
+            expect(error).toBeInstanceOf(ConfigRepairError);
+            refusal = error as ConfigRepairError;
+        }
+        expect(refusal).toBeDefined();
+        const message = refusal!.message;
+        expect(message.startsWith(
+            `Blocked: invalid configuration for the repository targeted by this command.\n` +
+            `Target repository: ${upstream}\nConfig file: ${upstreamFile}\n`,
+        )).toBe(true);
+        expect(message).toContain('[start-work] Not configured');
+        expect(message).not.toContain(client);
+        expect(message).toContain('current main may already contain the policy');
+        expect(message).toContain('requires no upstream Webpieces source checkout');
+        expect(refusal!.cures[0].editFile).toBe(upstreamFile);
+        expect(fs.readFileSync(clientFile, 'utf8')).toBe(before);
+        expect(loadAndValidate(client).commands.startWork.maxDesignRounds).toBe(1);
+
+        // Reverse the targets to prove that both context and missing-policy errors follow each load.
+        fs.writeFileSync(clientFile, JSON.stringify(document));
+        fs.writeFileSync(upstreamFile, JSON.stringify(clientDocument));
+        expect(loadAndValidate(nested).commands.startWork.maxDesignRounds).toBe(1);
+        expect(() => loadAndValidate(client)).toThrow(`Target repository: ${client}`);
+        expect(() => loadAndValidate(client)).toThrow(`Config file: ${clientFile}`);
     });
 });

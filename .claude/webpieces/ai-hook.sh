@@ -263,7 +263,11 @@ wp_resolve_log_dir() {
     # git's OWN name for the worktree (the basename of <primary>/.git/worktrees/<name>), not the
     # directory's basename — two worktrees under different parents may share a directory name.
     WP_TREE="${_wp_gd##*/}"
-    WP_LOG_DIR="$_wp_primary/.webpieces/worktrees/$WP_TREE/logs"
+    # The WORKTREE's own root — the directory whose `.git` FILE the walk stopped at — exactly as
+    # DotWebpieces.tree() resolves it: a live worktree keeps every log in its own .webpieces (#1530).
+    _wp_top="$_wp_d"
+    case "$_wp_top" in /*) : ;; *) _wp_top="$WP_CWD/$_wp_top" ;; esac
+    WP_LOG_DIR="$_wp_top/.webpieces/logs"
   fi
 }
 wp_clean() {                 # one path segment from an UNTRUSTED payload id — twin of LogStream's segment()

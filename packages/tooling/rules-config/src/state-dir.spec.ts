@@ -51,51 +51,57 @@ function cleanupRepo(): void {
     fs.rmSync(tmp, { recursive: true, force: true });
 }
 
-describe('DotWebpieces.local()/shared() over a real linked worktree', () => {
+describe('DotWebpieces.tree()/shared() over a real linked worktree', () => {
     beforeEach(() => { makeRepoWithWorktree('dotwp-', 'wt-feature'); });
     afterEach(cleanupRepo);
 
-    it('local() in a LINKED worktree resolves under the primary clone worktrees/<name>/ namespace', () => {
-        // git names the worktree after its directory, and that name is the namespace key.
+    /**
+     * Issue #1530: while a tree is alive, ALL of its state is in its own `.webpieces` — inside the only
+     * directory a worktree-isolated agent may write and read. The primary's `worktrees/<name>/` is an
+     * ARCHIVE that WorktreeStateArchiver fills, never a live scope.
+     */
+    it('tree() in a LINKED worktree resolves INSIDE the worktree, never under the primary clone', () => {
         expect(dot.gitDirs(worktree)?.isLinkedWorktree).toBe(true);
         expect(dot.worktreeName(worktree)).toBe('wt-feature');
-        expect(dot.local(worktree)).toBe(
-            path.join(primary, '.webpieces', WORKTREE_STATE_DIR, 'wt-feature'));
+        expect(dot.tree(worktree)).toBe(path.join(worktree, '.webpieces'));
+        expect(dot.tree(worktree).startsWith(dot.shared(worktree))).toBe(false);
     });
 
-    it('local() in the PRIMARY clone is unchanged — still <primary>/.webpieces, no namespace', () => {
+    it('tree() in the PRIMARY clone is <primary>/.webpieces — the same dir as shared()', () => {
         expect(dot.gitDirs(primary)?.isLinkedWorktree).toBe(false);
         expect(dot.worktreeName(primary)).toBe('');
-        expect(dot.local(primary)).toBe(path.join(primary, '.webpieces'));
+        expect(dot.tree(primary)).toBe(path.join(primary, '.webpieces'));
+        expect(dot.tree(primary)).toBe(dot.shared(primary));
     });
 
     it('shared() is the SAME path from the worktree and from the primary clone', () => {
         const expected = path.join(primary, '.webpieces');
         expect(dot.shared(worktree)).toBe(expected);
         expect(dot.shared(primary)).toBe(expected);
-        // …and it is NOT under the worktree namespace: an atomic rename() into it must land on a real
-        // directory in the primary clone, never on anything worktree-scoped.
         expect(dot.shared(worktree).includes(WORKTREE_STATE_DIR)).toBe(false);
     });
 
+    it('treeFile() joins beneath it', () => {
+        expect(dot.treeFile(worktree, 'pr-review', 'feature'))
+            .toBe(path.join(worktree, '.webpieces', 'pr-review', 'feature'));
+    });
 });
 
 describe('DotWebpieces resolution edge cases', () => {
     beforeEach(() => { makeRepoWithWorktree('dotwp-edge-', 'wt-feature'); });
     afterEach(cleanupRepo);
 
-    it('resolves identically from a SUBDIRECTORY of the worktree (the hook is often run from one)', () => {
+    it('resolves from a SUBDIRECTORY to the worktree ROOT (the hook is often run from one)', () => {
         const subdir = path.join(worktree, 'packages', 'deep');
         fs.mkdirSync(subdir, { recursive: true });
         expect(dot.shared(subdir)).toBe(path.join(primary, '.webpieces'));
-        expect(dot.local(subdir)).toBe(
-            path.join(primary, '.webpieces', WORKTREE_STATE_DIR, 'wt-feature'));
+        expect(dot.tree(subdir)).toBe(path.join(worktree, '.webpieces'));
     });
 
-    it('two worktrees get DISJOINT local() dirs and the SAME shared() dir', () => {
+    it('two worktrees get DISJOINT tree() dirs and the SAME shared() dir', () => {
         const second = path.join(tmp, 'wt-other');
         checkoutLayout.linkedWorktree(primary, second, 'other');
-        expect(dot.local(worktree)).not.toBe(dot.local(second));
+        expect(dot.tree(worktree)).not.toBe(dot.tree(second));
         expect(dot.shared(worktree)).toBe(dot.shared(second));
     });
 
@@ -103,51 +109,12 @@ describe('DotWebpieces resolution edge cases', () => {
         const notARepo = path.join(tmp, 'loose');
         fs.mkdirSync(notARepo);
         expect(dot.shared(notARepo)).toBe(path.join(notARepo, '.webpieces'));
-        expect(dot.local(notARepo)).toBe(path.join(notARepo, '.webpieces'));
-        expect(dot.aiFacing(notARepo)).toBe(path.join(notARepo, '.webpieces'));
+        expect(dot.tree(notARepo)).toBe(path.join(notARepo, '.webpieces'));
     });
 
-});
-
-/**
- * aiFacing() exists for ONE constraint that no amount of path design can negotiate with: a
- * worktree-isolated coding agent's file-write tool refuses every path under the shared checkout. So the
- * state the flow ASKS AN AGENT TO WRITE (summary.json, and each reviewer subagent's review-<id>.json)
- * must resolve inside the worktree, while everything the TOOLING writes stays on local().
- */
-describe('DotWebpieces.aiFacing() — the scope an isolated agent can actually write', () => {
-    beforeEach(() => { makeRepoWithWorktree('dotwp-aiw-', 'wt-feature'); });
-    afterEach(cleanupRepo);
-
-    it('resolves INSIDE the linked worktree, never under the primary clone', () => {
-        expect(dot.aiFacing(worktree)).toBe(path.join(worktree, '.webpieces'));
-        // The whole point: not a subpath of the shared checkout's state dir.
-        expect(dot.aiFacing(worktree).startsWith(dot.shared(worktree))).toBe(false);
-        expect(dot.aiFacing(worktree)).not.toBe(dot.local(worktree));
-    });
-
-    it('is the SAME dir as local()/shared() in the primary clone — nothing changes without worktrees', () => {
-        const expected = path.join(primary, '.webpieces');
-        expect(dot.aiFacing(primary)).toBe(expected);
-        expect(dot.local(primary)).toBe(expected);
-        expect(dot.shared(primary)).toBe(expected);
-    });
-
-    it('resolves from a SUBDIRECTORY to the worktree ROOT, not to the subdirectory', () => {
-        const subdir = path.join(worktree, 'packages', 'deep');
-        fs.mkdirSync(subdir, { recursive: true });
-        expect(dot.aiFacing(subdir)).toBe(path.join(worktree, '.webpieces'));
-    });
-
-    it('two worktrees get DISJOINT aiFacing() dirs — one review per tree, never shared', () => {
-        const second = path.join(tmp, 'wt-other');
-        checkoutLayout.linkedWorktree(primary, second, 'other');
-        expect(dot.aiFacing(worktree)).not.toBe(dot.aiFacing(second));
-    });
-
-    it('aiFacingFile() joins beneath it', () => {
-        expect(dot.aiFacingFile(worktree, 'pr-review', 'feature'))
-            .toBe(path.join(worktree, '.webpieces', 'pr-review', 'feature'));
+    it('creating state through tree() never creates the primary clone worktrees/ archive', () => {
+        fs.mkdirSync(dot.treeFile(worktree, 'logs'), { recursive: true });
+        expect(fs.existsSync(path.join(primary, '.webpieces', WORKTREE_STATE_DIR))).toBe(false);
     });
 });
 
@@ -194,22 +161,17 @@ describe('scope assignment from inside a linked worktree', () => {
         expect(locks.mainSyncLockPath(worktree)).toBe(locks.mainSyncLockPath(primary));
     });
 
-    it('branch-mutations.log is LOCAL — one writer per worktree, and it survives the worktree', () => {
+    it('branch-mutations.log is per TREE — one writer per worktree, in the worktree while it lives', () => {
         const log = new BranchMutationLog(new DotWebpieces());
         const logPath = log.branchMutationLogPath(worktree);
-        expect(logPath).toBe(path.join(
-            primary, '.webpieces', WORKTREE_STATE_DIR, 'wt-a', 'logs', 'branch-mutations.log'));
+        expect(logPath).toBe(path.join(worktree, '.webpieces', 'logs', 'branch-mutations.log'));
         expect(logPath).not.toBe(log.branchMutationLogPath(primary));
 
         const event = new BranchMutationEvent('wp-cleanup', 'REAP');
         event.fromBranch = 'feature';
         event.sha = 'abc1234';
         log.logBranchMutation(worktree, event);
-
-        // The recovery record lives in the PRIMARY clone, so removing the worktree cannot destroy it —
-        // which was the only real argument for making the log shared, and it is answered by the layout.
-        checkoutLayout.removeLinkedWorktree(primary, worktree);
-        expect(fs.existsSync(worktree)).toBe(false);
+        // WorktreeStateArchiver carries it into the primary before a reap removes the tree (#1530).
         expect(fs.readFileSync(logPath, 'utf8')).toContain('recover=git branch feature abc1234');
     });
 });

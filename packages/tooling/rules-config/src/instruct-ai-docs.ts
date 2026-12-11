@@ -47,9 +47,9 @@ export class InstructAiDoc {
      * written into.
      *
      * `root` is not decoration: every webpieces state path is per-tree (a linked worktree's state lives
-     * under `<primary>/.webpieces/worktrees/<name>/`), so a doc that names one must RESOLVE it for the
-     * tree the reader is standing in. A template that restated a relative path instead shipped a path
-     * that does not exist in a worktree — see `GitWorkflowDoc`.
+     * in its own root, and is archived under `<primary>/.webpieces/worktrees/<name>/`), so a doc that
+     * names one must RESOLVE it for the tree the reader is standing in. A template that restated a
+     * relative path instead shipped a path that does not exist in a worktree — see `GitWorkflowDoc`.
      */
     render(templateText: string, root: string): string {
         void root;

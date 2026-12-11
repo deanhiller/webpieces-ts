@@ -70,7 +70,7 @@ describe('review identity from JSON to PR comments', () => {
     it('teaches required identity and unknown in the generated main and reviewer schemas', () => {
         expect(service.summaryJsonSchemaHint('/summary.json')).toContain('"agent"');
         expect(service.summaryJsonSchemaHint('/summary.json')).toContain('"model"');
-        const schema = service.renderVerdictSchema('api');
+        const schema = service.renderVerdictSchema('api', 'pr');
         expect(schema).toContain('REQUIRED non-empty strings');
         expect(schema).toContain('never the parent');
         expect(schema).toContain('literal "unknown"');

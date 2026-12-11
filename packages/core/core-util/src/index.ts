@@ -208,6 +208,7 @@ export {
     ApiJsonSchemaValidator,
     DtoValidationFailure,
     ObjectSchemaBuilder,
+    UndeclaredKeyProjection,
 } from './mcp/DtoSchema';
 export type { ApiJsonSchemaType, DtoValue } from './mcp/DtoSchema';
 export {

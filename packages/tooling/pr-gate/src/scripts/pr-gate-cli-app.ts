@@ -8,6 +8,9 @@ import {
     CliFlag,
     CliPositional,
     CliUsage,
+    DESIGN_STAGE,
+    PR_STAGE,
+    ReviewStageName,
     RuleFailError,
     renderRuleFailForHuman,
 } from '@webpieces/rules-config';
@@ -41,6 +44,8 @@ import {
     WriteReviewFixesInput,
     WriteReviewFixesOptions,
 } from './commands/write-review-fixes-command';
+import { StartWorkOptions } from './commands/start-work-command';
+import { DesignCommandOptions } from './commands/review-design-command';
 import { PrGateApp } from './pr-gate-app';
 import { PrGateCliInvocation } from './pr-gate-cli-invocation';
 import { TICKET_POSITIONALS, WorkTicket, WorkTicketArgs } from './workflow/work-ticket';
@@ -54,6 +59,11 @@ const LIST = '--list';
 const PR = '--pr';
 const RELEASE = '--release';
 const REMOVE = '--remove';
+const BRANCH = '--branch';
+const KIND = '--kind';
+const ADOPT = '--adopt';
+const WORKTREE = '--worktree';
+const STAGE = '--stage';
 
 /** Stable application boundary for every published `wp-*` command. */
 @injectable(bindingScopeValues.Singleton)
@@ -130,6 +140,26 @@ export class PrGateCliApp {
                 this.finishUpdateUsage(),
                 (): Promise<void> => this.app.finishUpdate(),
             );
+            return true;
+        }
+        if (binName === 'wp-start-work') {
+            const usage = this.startWorkUsage();
+            const args = this.parse(invocation, usage);
+            const ticket = this.workTicketArgs.parse(usage.command, args.positionals);
+            await this.app.startWork(
+                new StartWorkOptions(ticket, args.value(BRANCH), args.value(KIND), args.has(ADOPT),
+                    args.has(WORKTREE) ? args.value(WORKTREE) : '', invocation.cwd),
+                (text: string): void => invocation.stdout.write(text),
+            );
+            return true;
+        }
+        if (binName === 'wp-review-design' || binName === 'wp-finish-design') {
+            const usage = this.designUsage(binName);
+            const args = this.parse(invocation, usage);
+            const options = new DesignCommandOptions(this.workTicketArgs.parse(usage.command, args.positionals), invocation.cwd);
+            const write = (text: string): void => { invocation.stdout.write(text); };
+            if (binName === 'wp-review-design') await this.app.reviewDesign(options, write);
+            else await this.app.finishDesign(options, write);
             return true;
         }
         if (binName === 'wp-sync-main') {
@@ -271,13 +301,13 @@ export class PrGateCliApp {
             const args = this.parse(invocation, this.writeReviewUsage());
             if (args.has(CHECK)) {
                 await this.app.checkReviewBudget(
-                    new ReviewBudgetCheckOptions(args.value(CHECKLIST), invocation.cwd),
+                    new ReviewBudgetCheckOptions(args.value(CHECKLIST), invocation.cwd, this.stageOf(args)),
                 );
                 return true;
             }
             const json = this.writeReviewInput.read(args.value(FILE), invocation.stdin);
             await this.app.writeReview(
-                new WriteReviewOptions(args.value(CHECKLIST), json, invocation.cwd),
+                new WriteReviewOptions(args.value(CHECKLIST), json, invocation.cwd, this.stageOf(args)),
             );
             return true;
         }
@@ -307,7 +337,7 @@ export class PrGateCliApp {
         if (binName === 'wp-write-review-fixes') {
             const args = this.parse(invocation, this.writeReviewFixesUsage());
             const json = this.writeReviewFixesInput.read(args.value(FILE), invocation.stdin);
-            await this.app.writeReviewFixes(new WriteReviewFixesOptions(json, invocation.cwd));
+            await this.app.writeReviewFixes(new WriteReviewFixesOptions(json, invocation.cwd, this.stageOf(args)));
             return true;
         }
         return false;
@@ -431,6 +461,21 @@ export class PrGateCliApp {
             'Validate + finalize a resolved 3-point merge (no PR).',
         );
     }
+    private startWorkUsage(): CliUsage {
+        return new CliUsage(
+            'wp-start-work',
+            'Start a piece of work: create (or rename a harness worktree-agent-* branch to) the branch, record it ' +
+                'against its ticket, log the START, and print this repo\'s commands.start-work prompts. Under ' +
+                'commands.start-work.maxDesignRounds ≥ 1 it is the only way to create a branch, and a ticket is required.',
+            [
+                new CliFlag(BRANCH, 'REQUIRED. The full name of the branch this work happens on.', true),
+                new CliFlag(KIND, 'REQUIRED. bug | feature — selects which commands.start-work prompt is printed.', true),
+                new CliFlag(ADOPT, 'Record a branch that already has commits straight into IMPLEMENT.'),
+                new CliFlag(WORKTREE, 'An ABSOLUTE directory: create the branch in a new worktree there (Codex).', true),
+            ],
+            TICKET_POSITIONALS,
+        );
+    }
     private syncMainUsage(): CliUsage {
         return new CliUsage(
             'wp-sync-main',
@@ -505,6 +550,7 @@ export class PrGateCliApp {
             new CliFlag(CHECKLIST, 'REQUIRED. The checklist id.', true),
             new CliFlag(FILE, 'The verdict JSON file. Omit to read stdin.', true),
             new CliFlag(CHECK, 'Only check whether this checklist may still be reviewed.'),
+            this.stageFlag(),
         ]);
     }
 
@@ -512,7 +558,26 @@ export class PrGateCliApp {
         return new CliUsage(
             'wp-write-review-fixes',
             'Record the coordinator response to red findings.',
-            [new CliFlag(FILE, 'JSON file. Omit to read stdin.', true)],
+            [new CliFlag(FILE, 'JSON file. Omit to read stdin.', true), this.stageFlag()],
         );
+    }
+
+    private stageFlag(): CliFlag {
+        return new CliFlag(STAGE, '`design` for a design review (wp-review-design); omit for the PR review.', true);
+    }
+
+    /** `--stage design` → the design review; absent → the PR flow's stage ②; anything else refuses. */
+    private stageOf(args: CliArgSet): ReviewStageName {
+        if (!args.has(STAGE)) return PR_STAGE;
+        if (args.value(STAGE) === DESIGN_STAGE) return DESIGN_STAGE;
+        throw new CliExitError(2, `${STAGE} takes exactly one value, \`${DESIGN_STAGE}\` (got \`${args.value(STAGE)}\`). Omit it for the PR review.`);
+    }
+
+    private designUsage(binName: string): CliUsage {
+        const what = binName === 'wp-review-design'
+            ? 'Review this work\'s design.json before any code is written: skip straight to IMPLEMENT below ' +
+                'commands.start-work.designReviewMinFiles, otherwise brief the design checklists that match its declared paths.'
+            : 'Judge the design review\'s verdicts; when none blocks, render design.md and move the work to IMPLEMENT.';
+        return new CliUsage(binName, what, [], TICKET_POSITIONALS);
     }
 }

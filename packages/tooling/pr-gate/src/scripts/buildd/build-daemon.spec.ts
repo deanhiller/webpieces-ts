@@ -120,7 +120,7 @@ async function tick(): Promise<void> {
 
 /** The machine reads `usedGb` of `totalGb` used (used = total − available, as the probe reports it). */
 function memory(usedGb: number, totalGb = 64): void {
-    feature.memory.set(new MemorySampleDto(totalGb * GB, (totalGb - usedGb) * GB, 0, 0, MEMORY_PRESSURE_WARN));
+    feature.memory.set(new MemorySampleDto(totalGb * GB, (totalGb - usedGb) * GB, 0, 0, MEMORY_PRESSURE_WARN, null, null, null));
 }
 
 async function queueText(): Promise<string> {
@@ -447,6 +447,28 @@ describe('one daemon, newest version wins, upgrades never fail a build', () => {
         expect(rows).toHaveLength(2);
         expect(rows[0]).toContain('band=OPEN');
         expect(rows[0]).toMatch(/builds=[0-9a-f]{8}:2048/);
+        await a.end();
+    });
+
+    it('(#1527) every MEM row and the status file carry the swap-out/in rate and the compressor size', async () => {
+        feature.memory.set(new MemorySampleDto(64 * GB, 54 * GB, 29_900, 30_720, MEMORY_PRESSURE_WARN, null, null, null));
+        const a = build('a');
+        await settle();
+        await tick();
+        // The probe's first reading has no rate yet: UNKNOWN, never 0.
+        expect(ledger('MEM')[0]).toContain('swapUsedMb=29900\tswapOutMbps=unknown\tswapInMbps=unknown\tcompressorMb=unknown\t');
+        expect(fs.readFileSync(home('build-queue.status.md'), 'utf8'))
+            .toContain('swap 29.2 GB, swapping out unknown, in unknown, compressed unknown, pressure WARN.');
+
+        feature.memory.set(new MemorySampleDto(64 * GB, 54 * GB, 29_900, 30_720, MEMORY_PRESSURE_WARN, 35, 4.5, 15_155));
+        await tick();
+        const rows = ledger('MEM');
+        expect(rows[1]).toContain('swapUsedMb=29900\tswapOutMbps=35\tswapInMbps=4.5\tcompressorMb=15155\t');
+        // Measure and log only: the band is still decided by used memory alone.
+        expect(rows.map((r: string): string => /band=(\w+)/.exec(r)?.[1] ?? '')).toEqual(['OPEN', 'OPEN']);
+        expect(fs.readFileSync(home('build-queue.status.md'), 'utf8'))
+            .toContain('Memory: used 10.0 GB of 64.0 GB (54.0 GB reclaimable), swap 29.2 GB, swapping out 35 MB/s, ' +
+                'in 4.5 MB/s, compressed 14.8 GB, pressure WARN.');
         await a.end();
     });
 });

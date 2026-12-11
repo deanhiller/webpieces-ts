@@ -68,6 +68,10 @@ export class RepoConfigFixture {
         const prGate = commands['pr-gate'];
         // Local source requires this before the published validator permits the live repo to add it.
         prGate['maxReviewerRounds'] = 2;
+        // Same lag (#1529): local source REQUIRES commands.start-work, and the published validator rejects
+        // it as unknown, so the live config gains the block only after the release that defines it. Seeded
+        // OFF here — exactly the entry the missing-block error tells a consumer to paste.
+        if (!('start-work' in commands)) commands['start-work'] = { maxDesignRounds: 0 };
         if (
             prGate['overrideReviewerAgent'] !== true &&
             prGate['reviewerAgentName'] === DEFAULT_REVIEWER_AGENT_NAME

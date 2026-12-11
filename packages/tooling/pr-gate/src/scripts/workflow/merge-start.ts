@@ -212,7 +212,7 @@ export class MergeStart {
 
     // Returns the absolute path of the written doc.
     private writeMergeProcessDoc(repoRoot: string, mergeDir: string, squashBranch: string, conflictedFiles: string[], finishCommand: string): string {
-        const docDir = dotWebpieces.localFile(repoRoot, 'instruct-ai');
+        const docDir = dotWebpieces.treeFile(repoRoot, 'instruct-ai');
         fs.mkdirSync(docDir, { recursive: true });
         const docPath = path.join(docDir, MERGE_PROCESS_DOC);
         fs.writeFileSync(docPath, this.mergeProcessDoc(mergeDir, squashBranch, conflictedFiles, finishCommand));
@@ -290,7 +290,7 @@ export class MergeStart {
         event.conflictFiles = files;
         event.artifacts = [
             path.join(mergeDir, 'updatemain-<file>'),
-            dotWebpieces.localFile(repoRoot, 'instruct-ai', MERGE_PROCESS_DOC),
+            dotWebpieces.treeFile(repoRoot, 'instruct-ai', MERGE_PROCESS_DOC),
         ];
         logBranchMutation(repoRoot, event);
     }

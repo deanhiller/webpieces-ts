@@ -257,11 +257,13 @@ export class L0ToolingDoc {
     private logPaths(): string[] {
         const stream = `${LOGS_STATE_DIR}/${L0_SHIM_STREAM}/<session>-<agent|coordinator>-<binName>.log`;
         return [
-            'It lands in the log directory of the tree the CALL was made in, centralized under the primary clone',
-            'so that removing a worktree does not take its audit trail with it:',
+            'It lands in the log directory of the tree the CALL was made in. A linked worktree keeps it in its',
+            'own state dir while it lives; when its work reaches a PR, and again just before it is reaped, that',
+            'state is moved into the primary clone so removing the worktree does not take its audit trail with it:',
             '',
             '```',
-            `<primary>/${WEBPIECES_TMP_DIR}/${WORKTREE_STATE_DIR}/<tree>/${stream}`,
+            `<worktree>/${WEBPIECES_TMP_DIR}/${stream}   # a live linked worktree`,
+            `<primary>/${WEBPIECES_TMP_DIR}/${WORKTREE_STATE_DIR}/<tree>/${stream}   # …once archived`,
             `<primary>/${WEBPIECES_TMP_DIR}/${stream}   # from the primary clone itself`,
             '```',
             '',

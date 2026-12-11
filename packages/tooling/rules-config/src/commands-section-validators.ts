@@ -3,6 +3,7 @@ import { unknownKeyErrors } from './config-key-rules';
 import { CONFIG_DOCUMENTATION_PATH } from './config-documentation';
 import { retiredKeyErrorsIn } from './retired-config-keys';
 import { validatePrGateSection } from './validate-config';
+import { validateStartWorkSection } from './start-work-section-validators';
 
 // The `commands` section of webpieces.config.json, plus the key-level rules every section shares: strict
 // unknown-key rejection and external documentation. Split out of validate-config.ts only for size,
@@ -11,7 +12,7 @@ import { validatePrGateSection } from './validate-config';
 
 // Every key the `commands` section defines. Anything else is rejected — see unknownKeyErrors for why a
 // tolerated unknown key is the mechanism by which a stale config shape survives upgrades forever.
-const COMMANDS_KEYS: readonly string[] = ['pr-gate', 'push-dev', 'guardHints'];
+const COMMANDS_KEYS: readonly string[] = ['pr-gate', 'push-dev', 'start-work', 'guardHints'];
 const PUSH_DEV_FIELDS: readonly string[] = ['buildCommand'];
 const GUARD_HINT_FIELDS: readonly string[] = ['prCreationOrPush', 'mergeInProgress'];
 
@@ -53,6 +54,8 @@ export function validateCommandsSection(commands: unknown, legacyPrGate: unknown
     errors.push(...validatePrGateSection(c['pr-gate'], repoRoot));
     errors.push(...validateGuardHints(c['guardHints']));
     errors.push(...validatePushDev(c['push-dev']));
+    // start-work is required too (seeded "maxDesignRounds": 0 — OFF — when missing).
+    errors.push(...validateStartWorkSection(c['start-work'], repoRoot));
 
     return errors;
 }

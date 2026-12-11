@@ -43,6 +43,10 @@ The logs land inside the checkout the command ran in, in its own gitignored stat
 | the primary clone | `logs/build.log` in the primary clone's state directory |
 | a linked worktree (the normal case for a subagent) | `logs/build.log` in that WORKTREE's own state directory — inside the worktree, so an agent confined to it can read it |
 
+When a linked worktree's PR is posted (`wp-finish-upsert-pr`, `wp-human-post-pr`), and again just before
+the worktree is removed, its logs are MOVED into the primary clone's archive for that worktree — the
+command prints where. A path printed before then no longer exists in the tree.
+
 A path remembered from another tree, or from an older release, points at somebody else's build or at
 nothing. Those two rows are an illustration of why you read the printed path — they are not a lookup
 table to memorise, and the layout is webpieces' to change.
@@ -98,8 +102,8 @@ one append-only file:
 QUEUED        id=<uuid>  t=<iso>  ms=<epoch>  by=…  kind=…  weight=<n>  priority=<NORMAL|HIGH|EMERGENCY>  [attested=human]  repo=…  tree=…  branch=…  ticket=<tracker-number|none>  position=<n>  length=<n>  pid=…
 START         id=<uuid>  t=<iso>  ms=<epoch>  by=<build|review|finish|…>  kind=…  weight=<n>  priority=<NORMAL|HIGH|EMERGENCY>  [attested=human]  repo=…  tree=…  cwd=…  branch=…  ticket=<tracker-number|none>  pid=…  wp=<version>  waited=<ms>
 DONE-SUCCESS  id=<uuid>  …  took=<ms>  pid=…  total=<ms>  peakMb=<n>
-DONE-FAIL     id=<uuid>  …  took=<ms>  exit=<n>  signal=<name>  reason=<why>  pid=…  total=<ms>  peakMb=<n>
-MEM           t=<iso>  ms=<epoch>  running=<n>  queued=<n>  max=<n>  band=<OPEN|COOLING|REFUSING|KILLING|UNKNOWN>  refuseMb=<n>  resumeMb=<n>  killMb=<n>  totalMb=…  usedMb=…  availMb=…  swapUsedMb=…  pressure=<NORMAL|WARN|CRITICAL|UNKNOWN>  pid=…  builds=<id8:mb,…>
+DONE-FAIL     id=<uuid>  …  took=<ms>  exit=<n>  rawExit=<n>  signal=<name>  reason=<why>  pid=…  total=<ms>  peakMb=<n>
+MEM           t=<iso>  ms=<epoch>  running=<n>  queued=<n>  max=<n>  band=<OPEN|COOLING|REFUSING|KILLING|UNKNOWN>  refuseMb=<n>  resumeMb=<n>  killMb=<n>  totalMb=…  usedMb=…  availMb=…  swapUsedMb=…  swapOutMbps=<n|unknown>  swapInMbps=<n|unknown>  compressorMb=<n|unknown>  pressure=<NORMAL|WARN|CRITICAL|UNKNOWN>  pid=…  builds=<id8:mb,…>
 ```
 
 Tab-separated, one line each, deliberately short. `id` is what pairs the rows of one build; `pid` is what
@@ -111,27 +115,42 @@ work joined with, and an `EMERGENCY` row adds `attested=human` — a person type
 never the wait. `MEM` is written by the daemon alone, ONE row per 10-second tick while any build runs or
 waits. A `MEM` row whose probe gave no answer carries `probe=unavailable` instead of the memory fields.
 
+`swapOutMbps=` / `swapInMbps=` are how fast the machine is writing pages to swap and reading them back, in
+MB per second since the previous tick — macOS `vm_stat`'s `Swapouts:` / `Swapins:` page counters, Linux
+`/proc/vmstat`'s `pswpout` / `pswpin`. `compressorMb=` is the memory the macOS compressor occupies ("Pages
+occupied by compressor"). A value that cannot be measured is `unknown`, never `0`: the first tick after the
+daemon starts has no previous reading, a counter that went backwards (a wrap or a reboot) has no honest
+delta, and Linux has no compressor figure. They are MEASURED ONLY: the band, the marks and admission are
+still decided by used memory alone. A sustained swap-out rate while `usedMb=` sits below the refuse mark is
+the machine thrashing in a way the used-memory marks cannot see.
+
 `peakMb=` is the build's OWN peak memory: the resident memory of the build process and every process under
 it (nx, its workers, vitest/tsc/eslint), as the daemon's one sampler saw it every ~10 seconds; only the
 maximum is kept. It is missing when no sample was taken — a build shorter than ten seconds, or a machine
 whose `ps` gave no answer. RSS counts shared pages once per process, so it reads high.
 
-**`exit=` is the build process's raw exit code, and it does NOT tell you whether the build was
-interrupted.** A `released` or `client-gone` row has NO `exit=` at all: nobody saw how that process ended. Read `reason=` for that. `nx` exits **130** — the shell's "terminated by SIGINT" number —
-on an ordinary red build whenever a failed task leaves a dependent task unrun, and `pnpm` and `sh` pass
-that 130 through unchanged. So `exit=130` alone means nothing was necessarily killed:
+**`exit=` is the build's exit code; `reason=` is what says whether it was interrupted.** A `released` or
+`client-gone` row has NO `exit=` at all: nobody saw how that process ended. A `reason=tasks-failed` row
+always says `exit=1`. `nx` exits **130** — the shell's "terminated by SIGINT" number — on an ordinary red
+build whenever a failed task leaves a dependent task unrun, and `pnpm` and `sh` pass it through, so webpieces
+records that failed check as `exit=1` and keeps nx's own code only as `rawExit=130`. **`rawExit=` is a
+diagnostic, NOT a signal and NOT an interruption**; it appears only on a `tasks-failed` row whose child did
+not return 1. A `DONE-FAIL exit=130 reason=tasks-failed` row was written by a release older than #1541 and
+is the same failed check:
 
 | `reason=` | meaning |
 |---|---|
-| `tasks-failed` | a check FAILED: non-zero exit, no signal, and the build log has nx's `Failed tasks:` block. Not an interrupt, whatever `exit=` says. |
+| `tasks-failed` | a check FAILED: non-zero exit, no signal, and the build log has nx's `Failed tasks:` block. `exit=1`; nx's own code, when it was not 1, is in `rawExit=`. Never an interrupt. |
 | `signal` | the build process was ENDED by a signal, named in `signal=` (`SIGINT` is a Ctrl-C, `SIGTERM` a kill). The only reason that means interrupted. |
 | `preempted` | the build daemon stopped it because used memory reached the kill mark. It is re-run automatically, first in line, under a NEW id — that later START/DONE pair is its real result. |
 | `not-started` | the build command never ran — it could not be spawned, the daemon could not be reached, or the gate failed before launching it. |
 | `exit-code` | non-zero exit with no signal and no `Failed tasks:` block; only the code is known. Read the build's own log. |
 | `released` | not written by the build: `pnpm wp-build-queue --release <id>` closed a build that died without its DONE row. No `exit=`: nobody saw how it ended. |
 | `client-gone` | not written by the build: the build daemon saw the build's `wp-*` process disconnect mid-build with no DONE row (a killed process group) and wrote it — no `exit=` (nobody saw how it ended), `took=` runs from admission, `peakMb=` is the daemon's own sample. |
+| `rejected-while-waiting` | a NORMAL deploy that had already QUEUED was rejected by the build daemon because used memory was at or above the deploy admit mark on a later tick — `deployAdmitMarkGb` was lowered, or memory rose, while it waited. It did NOT run; the next deploy carries its changes. |
 
-`signal=` appears only when a signal ended the process; `reason=` appears on every `DONE-FAIL`.
+`signal=` appears only when a signal ended the process; `rawExit=` only on a `tasks-failed` row whose child
+did not return 1; `reason=` appears on every `DONE-FAIL`.
 
 ## Grep recipes
 
@@ -146,6 +165,8 @@ grep 'by=build' ~/.webpieces/builds.log     # ad-hoc wp-build runs, vs by=review
 grep QUEUED     ~/.webpieces/builds.log     # every build the daemon made wait, with its position
 grep '^MEM'     ~/.webpieces/builds.log     # used memory, the band and every build's memory, every 10 s while busy
 grep '^MEM' ~/.webpieces/builds.log | grep -w 'running=4'   # memory whenever exactly 4 builds ran
+grep '^MEM' ~/.webpieces/builds.log | grep -E 'swapOutMbps=([0-9]{2,}|[5-9])(\.|\s)'   # swap storms: ticks writing 5+ MB/s to swap
+grep '^MEM' ~/.webpieces/builds.log | grep -o '^MEM.t=[^[:space:]]*\|swapOutMbps=[^[:space:]]*\|swapInMbps=[^[:space:]]*\|compressorMb=[^[:space:]]*' | paste - - - -   # swap rate and compressor over time
 grep -o 'peakMb=[0-9]*' ~/.webpieces/builds.log   # every build's own peak memory
 ```
 
@@ -183,7 +204,10 @@ A machine at 50 GB that never reached 56 GB admits freely; one that reached 56 G
 - **A deploy is admitted only while used memory is BELOW the deploy admit mark** (`deployAdmitMarkGb`, default
   the resume mark, 45 GB on a 64 GB box). At or above it a NORMAL deploy is REJECTED at once, naming used
   memory and the mark — retry later; the next deploy carries the same changes too. Below it the deploy queues
-  like anything else (2 slots, never pre-empted). Terraform work is never rejected: it always queues.
+  like anything else (2 slots, never pre-empted). A NORMAL deploy already WAITING is held to the same mark on
+  every tick (~10 s): lower `deployAdmitMarkGb` (`1` stops every NORMAL deploy) and the waiting ones are
+  rejected too, with the same text, their DONE-FAIL rows saying `reason=rejected-while-waiting`. Running work
+  and HIGH or EMERGENCY deploys are never touched. Terraform work is never rejected: it always queues.
 - **The waiting line** is: `HIGH` work, then pre-empted builds, then hotfixes (`wp-upsert-hotfix-pr`), then by
   `kindPriority` (default builds, then terraform, then deploys), then `priorityRepos` within a kind, then
   everyone else — first-come first-served within each. Order never pre-empts anything and never bypasses the

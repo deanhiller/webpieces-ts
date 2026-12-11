@@ -39,6 +39,7 @@ function writeConfig(overrides: Record<string, Record<string, unknown>> = {}): s
         rules,
         hookGuards,
         commands: {
+            'start-work': { maxDesignRounds: 0 },
             'pr-gate': {
                 mode: 'ON',
                 buildCommand: 'echo ci',

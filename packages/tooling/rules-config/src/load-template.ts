@@ -11,7 +11,7 @@ import { StaleBinSweeper, staleBinSweeper } from './stale-bin-sweep';
 const TEMPLATES_DIR = path.join(__dirname, '..', 'templates');
 // Sentinel for "use the resolved LOCAL instruct-ai dir". Kept as the parameter default so the handful
 // of callers that pass an explicit relative dir (they join it onto workspaceRoot themselves) are
-// unaffected; anything passing the default gets DotWebpieces.local() resolution.
+// unaffected; anything passing the default gets DotWebpieces.tree() resolution.
 const DEFAULT_INSTRUCT_DIR = '';
 
 /**
@@ -91,7 +91,7 @@ export class TemplateWriter {
     // joined onto workspaceRoot exactly as before.
     private destination(workspaceRoot: string, name: string, instructDir: string): string {
         if (instructDir === DEFAULT_INSTRUCT_DIR) {
-            return this.dotDir.localFile(workspaceRoot, INSTRUCT_AI_LEAF, name);
+            return this.dotDir.treeFile(workspaceRoot, INSTRUCT_AI_LEAF, name);
         }
         return path.join(workspaceRoot, instructDir, name);
     }

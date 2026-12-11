@@ -10,13 +10,14 @@ import { MockNativeProcessApi, ProcessCallDto } from '@webpieces/tooling-testkit
 
 import { LandPrCommand, LandPrRequest } from './land-pr-command';
 import { RepoConfigFixture } from '../workflow/repo-config-testkit';
-import { AiBranchName } from '../workflow/git-readAiBranchName';
 import { BranchNaming } from '../workflow/branch-naming';
 import { LandedTicketResolver } from '../workflow/landed-ticket-resolver';
 import { LandedTreeResolver } from '../workflow/landed-tree-resolver';
 import { LandedWorktreeReaper } from '../workflow/landed-worktree-reaper';
 import { MergeBodyTempFile } from '../workflow/merge-body-temp-file';
 import { MergeInfoIndex } from '../workflow/merge-info-index';
+import { MergeInfoLocator } from '../workflow/merge-info-locator';
+import { MergeState } from '../workflow/merge-state';
 import { PrMerger } from '../workflow/pr-merger';
 import { TicketReminder } from '../workflow/ticket-reminder';
 import { PrGateFeature } from '../../__tests__/feature-harness';
@@ -252,7 +253,7 @@ function build(): LandPrCommand {
     const container = feature.container;
     return new LandPrCommand(
         new CwdRepoRootFinder(),
-        container.get(AiBranchName),
+        container.get(MergeInfoLocator),
         container.get(BranchNaming),
         container.get(PrMerger),
         container.get(BranchArchiver),
@@ -423,6 +424,92 @@ describe('wp-land-pr — the bookkeeping half is re-derived from headRefOid', ()
         expect(landedBody()).toBe(PR_DESCRIPTION);
         expect(out).not.toContain('SKIPPED');
         expect(primaryClone.archiveTags()).toContain(`/${BRANCH}`);
+    });
+});
+
+/**
+ * Issue #1535: since #1530, `wp-finish-upsert-pr` MOVES a worktree's `merge-info/` into
+ * `<primary>/.webpieces/worktrees/<name>/merge-info/` (or `merge-info-<iso>/` on a collision) when it posts
+ * the PR. Landing must promote the feature's `staged/` history WHERE IT IS, not only in the tree.
+ */
+describe('wp-land-pr — merge-info is promoted where finish left it', () => {
+    const FEATURE = 'dean-feature';
+
+    // One sync from main, recorded as `<mergeInfoRoot>/staged/<feature>/merge-1/`, 3-point when it has conflicts.
+    function stageSync(mergeInfoRoot: string, conflicts: string[]): void {
+        const mergeState = feature.container.get(MergeState);
+        const runDir = mergeState.mergeRunDirFor(path.join(mergeInfoRoot, 'staged', FEATURE), 1);
+        mergeState.recordCleanMerge(runDir, 'fork1', 'feat1', 'main1');
+        if (conflicts.length > 0) mergeState.writeConflicts(runDir, conflicts);
+    }
+
+    function archivedMergeInfo(name: string): string {
+        return path.join(primary, '.webpieces', 'worktrees', 'wt-a', name);
+    }
+
+    // webpieces-disable no-any-unknown -- index.json is asserted as the JSON a reader of the file sees
+    function readJson(file: string): Record<string, unknown> {
+        return JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+    }
+
+    it('promotes inside the worktree ARCHIVE when finish moved merge-info out of the tree', async (): Promise<void> => {
+        const worktree = path.join(tmp, 'wt-a');
+        addWorktreeHoldingBranch(worktree);
+        const root = archivedMergeInfo('merge-info');
+        stageSync(root, ['src/a.ts']);
+
+        const out = await land(worktree);
+
+        expect(out).toContain(`merge-info: staged/${FEATURE} → merged/${FEATURE} in ${root} (index.json rebuilt)`);
+        expect(fs.existsSync(path.join(root, 'staged', FEATURE))).toBe(false);
+        const archive = readJson(path.join(root, 'merged', FEATURE, 'archive.json'));
+        expect(archive['pr']).toBe(604);
+        expect(archive['tipSha']).toBe(prHeadOid);
+        expect(readJson(path.join(root, 'index.json'))['merged']).toEqual({
+            [FEATURE]: {
+                pr: 604,
+                archiveTag: primaryClone.archiveTags(),
+                merges: [{ n: 1, threeWay: true, conflicts: ['src/a.ts'] }],
+            },
+        });
+    });
+
+    it('promotes the NEWEST copy when a collision left merge-info-<iso> beside merge-info', async (): Promise<void> => {
+        const worktree = path.join(tmp, 'wt-a');
+        addWorktreeHoldingBranch(worktree);
+        const older = archivedMergeInfo('merge-info');
+        const newer = archivedMergeInfo('merge-info-2026-12-10T08-15-00-000Z');
+        stageSync(older, []);
+        stageSync(newer, []);
+
+        const out = await land(worktree);
+
+        expect(out).toContain(`in ${newer} (index.json rebuilt)`);
+        expect(fs.existsSync(path.join(newer, 'merged', FEATURE, 'archive.json'))).toBe(true);
+        expect(fs.existsSync(path.join(older, 'staged', FEATURE))).toBe(true);
+        expect(fs.existsSync(path.join(older, 'merged'))).toBe(false);
+    });
+
+    it('promotes in the tree itself when merge-info never left it', async (): Promise<void> => {
+        const root = path.join(primary, '.webpieces', 'merge-info');
+        stageSync(root, []);
+
+        const out = await land(primary);
+
+        expect(out).toContain(`merge-info: staged/${FEATURE} → merged/${FEATURE} in ${root}`);
+        expect(readJson(path.join(root, 'merged', FEATURE, 'archive.json'))['pr']).toBe(604);
+    });
+
+    it('skips silently, and still lands, when no merge-info is staged anywhere', async (): Promise<void> => {
+        const worktree = path.join(tmp, 'wt-a');
+        addWorktreeHoldingBranch(worktree);
+
+        const out = await land(worktree);
+
+        expect(landedBody()).toBe(PR_DESCRIPTION);
+        expect(out).toContain('✅ Landed');
+        expect(out).not.toContain('merge-info');
+        expect(fs.existsSync(archivedMergeInfo('merge-info'))).toBe(false);
     });
 });
 
@@ -645,6 +732,21 @@ describe('wp-land-pr — the "update your ticket" reminder after landing', () =>
 
         expect(out).toContain('(summary.json addressesIssues)');
         expect(out).toContain(GH_ISSUE);
+    });
+
+    /**
+     * The tree that ran finish is gone — reaped, or a coordinator landing from a clone without it — but
+     * wp-finish-upsert-pr ARCHIVED its summary.json into `<primary>/.webpieces/worktrees/<name>/` (#1530).
+     */
+    it('finds the ARCHIVED summary.json when the tree that wrote it no longer has one', async (): Promise<void> => {
+        const archived = path.join(primary, '.webpieces', 'worktrees', 'agent-gone', 'pr-review', 'dean-feature', 'summary.json');
+        fs.mkdirSync(path.dirname(archived), { recursive: true });
+        fs.writeFileSync(archived, JSON.stringify({ title: 'Land the thing', summary: 'Fixes #7', addressesIssues: [{ url: GH_ISSUE, closesIssue: true }] }));
+
+        const out = await land(primary);
+
+        expect(out).toContain('Ticket(s) this PR addresses (summary.json addressesIssues):');
+        expect(out).toContain(`       ${GH_ISSUE}   (Fixes — this PR completes it)\n`);
     });
 
     it('falls back to the PR body\'s Fixes / Part of lines when summary.json is not on disk', async (): Promise<void> => {

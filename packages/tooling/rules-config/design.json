@@ -161,14 +161,6 @@
                     "level": 2
                 },
                 {
-                    "id": "StateDirMigrator",
-                    "className": "StateDirMigrator",
-                    "kind": "class",
-                    "scope": "singleton",
-                    "file": "packages/tooling/tooling-common/src/state-dir-migration.ts",
-                    "level": 5
-                },
-                {
                     "id": "TemplateWriter",
                     "className": "TemplateWriter",
                     "kind": "class",
@@ -265,15 +257,6 @@
                     "tokenKey": "class:packages/tooling/tooling-common/src/git-checkout.ts#GitCheckout",
                     "paramName": "git",
                     "paramType": "GitCheckout"
-                },
-                {
-                    "from": "DotWebpieces",
-                    "to": "StateDirMigrator",
-                    "injection": "type",
-                    "token": "StateDirMigrator",
-                    "tokenKey": "class:packages/tooling/tooling-common/src/state-dir-migration.ts#StateDirMigrator",
-                    "paramName": "migrator",
-                    "paramType": "StateDirMigrator"
                 },
                 {
                     "from": "InstructAiDocSet",

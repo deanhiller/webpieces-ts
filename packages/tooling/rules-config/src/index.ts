@@ -180,6 +180,7 @@ export {
     REASON_NOT_STARTED,
     REASON_EXIT_CODE,
     REASON_PREEMPTED,
+    REASON_REJECTED_WHILE_WAITING,
     REASON_RELEASED,
     REASON_CLIENT_GONE,
     AbandonedBuild,
@@ -262,6 +263,9 @@ export {
     WP_START_PUSH_DEV,
     WP_BUILD_PUSH_DEV,
     WP_FINISH_PUSH_DEV,
+    WP_START_WORK,
+    WP_REVIEW_DESIGN,
+    WP_FINISH_DESIGN,
     TICKET_ARGS,
 } from './sync-flow-guidance';
 
@@ -311,6 +315,8 @@ export {
     READ_TRUNCATION_LINES,
     ALL_DIFF_ONE_READ_LINES,
 } from './reviewer-instructions';
+export { PR_STAGE, DESIGN_STAGE, DESIGN_STAGE_FLAG } from './review-stage';
+export type { ReviewStageName } from './review-stage';
 export {
     GateTokenService,
     computeGateToken,
@@ -376,6 +382,9 @@ export {
     DEFAULT_UPSERT_PR_COMMAND,
     DEFAULT_MERGE_COMPLETE_COMMAND,
 } from './commands-config';
+export { StartWorkConfig, StartWorkPrompts, START_WORK_NOT_CONFIGURED, buildStartWorkConfig } from './start-work-config';
+export { validateStartWorkSection } from './start-work-section-validators';
+export { ConfigBlock, PR_GATE_BLOCK, START_WORK_BLOCK } from './config-block';
 export { StaleBinRemoval, StaleBinSweeper, staleBinSweeper } from './stale-bin-sweep';
 export { RepoScratchDirs, SCRATCH_DIR_NAME } from './repo-scratch-dirs';
 export {

@@ -223,7 +223,14 @@ describe('ApiJsonSchemaValidator', () => {
  */
 describe('ApiJsonSchemaValidator over multi-type and explicitly open schemas (#1447)', () => {
     function openJson(): ApiJsonSchema {
-        const schema = new ApiJsonSchema(['string', 'number', 'boolean', 'object', 'array', 'null']);
+        const schema = new ApiJsonSchema([
+            'string',
+            'number',
+            'boolean',
+            'object',
+            'array',
+            'null',
+        ]);
         schema.additionalProperties = true;
         return schema;
     }
@@ -271,9 +278,9 @@ describe('ApiJsonSchemaValidator over multi-type and explicitly open schemas (#1
         branch.required = ['id'];
 
         expect(validator.validate(holding('value', branch), { value: { id: 2 } })).toBeUndefined();
-        expect(messageOf(validator.validate(holding('value', branch), { value: { id: 'x' } }))).toBe(
-            '$.value.id must be a number',
-        );
+        expect(
+            messageOf(validator.validate(holding('value', branch), { value: { id: 'x' } })),
+        ).toBe('$.value.id must be a number');
         expect(messageOf(validator.validate(holding('value', branch), { value: {} }))).toBe(
             '$.value.id is required',
         );
@@ -286,7 +293,9 @@ describe('ApiJsonSchemaValidator over multi-type and explicitly open schemas (#1
 
         expect(validator.validate(open, { anything: { deep: [1] } })).toBeUndefined();
         // An ordinary DTO schema with NO additionalProperties stays strict (#1441).
-        expect(messageOf(validator.validate(absent, { anything: 1 }))).toBe('$.anything is not allowed');
+        expect(messageOf(validator.validate(absent, { anything: 1 }))).toBe(
+            '$.anything is not allowed',
+        );
     });
 
     it('keeps a typed map typing every value beside the open JSON marker', () => {
@@ -297,13 +306,15 @@ describe('ApiJsonSchemaValidator over multi-type and explicitly open schemas (#1
             .required('extra', openJson())
             .build();
 
-        expect(validator.validate(schema, { counts: { a: 1 }, extra: { free: 'form' } })).toBeUndefined();
+        expect(
+            validator.validate(schema, { counts: { a: 1 }, extra: { free: 'form' } }),
+        ).toBeUndefined();
         expect(messageOf(validator.validate(schema, { counts: { a: 'one' }, extra: 1 }))).toBe(
             '$.counts.a must be a number',
         );
-        expect(messageOf(validator.validate(schema, { counts: {}, extra: 1, surprise: true }))).toBe(
-            '$.surprise is not allowed',
-        );
+        expect(
+            messageOf(validator.validate(schema, { counts: {}, extra: 1, surprise: true })),
+        ).toBe('$.surprise is not allowed');
     });
 });
 
@@ -398,5 +409,95 @@ describe('the deleted reflect-metadata DTO surface', () => {
         ]) {
             expect(Object.hasOwn(barrel, removed)).toBe(false);
         }
+    });
+});
+
+describe('ApiJsonSchema.dropUndeclaredKeys (#1525)', () => {
+    function branch(kind: string, field: string): ApiJsonSchema {
+        const tag = stringSchema();
+        tag.enum = [kind];
+        return new ObjectSchemaBuilder()
+            .required('kind', tag)
+            .required(field, stringSchema())
+            .build();
+    }
+
+    it('projects a discriminated union through the branch its tag selects', () => {
+        const union = new ApiJsonSchema();
+        union.oneOf = [branch('asap', 'eta'), branch('scheduled', 'at')];
+        union.discriminator = new ApiJsonSchemaDiscriminator('kind', { asap: 'A', scheduled: 'S' });
+        const schema = new ObjectSchemaBuilder().required('window', union).build();
+
+        const projection = ApiJsonSchema.dropUndeclaredKeys(schema, {
+            window: { kind: 'scheduled', at: 'noon', slot: 3 },
+        });
+
+        expect(projection.value).toEqual({ window: { kind: 'scheduled', at: 'noon' } });
+        expect(projection.droppedPaths).toEqual(['$.window.slot']);
+        expect(validator.validate(schema, projection.value)).toBeUndefined();
+    });
+
+    it('projects an undiscriminated union through the first branch the projected value satisfies', () => {
+        const union = new ApiJsonSchema();
+        union.oneOf = [
+            new ObjectSchemaBuilder().required('eta', stringSchema()).build(),
+            new ObjectSchemaBuilder().required('at', stringSchema()).build(),
+        ];
+        const schema = new ObjectSchemaBuilder().required('window', union).build();
+
+        const projection = ApiJsonSchema.dropUndeclaredKeys(schema, {
+            window: { at: 'noon', slot: 3 },
+        });
+
+        expect(projection.value).toEqual({ window: { at: 'noon' } });
+        expect(projection.droppedPaths).toEqual(['$.window.slot']);
+    });
+
+    it('picks an undiscriminated branch whose OPTIONAL field holds null, as omitOptionalNulls will clear it', () => {
+        const union = new ApiJsonSchema();
+        union.oneOf = [
+            new ObjectSchemaBuilder()
+                .required('at', stringSchema())
+                .optional('note', stringSchema())
+                .build(),
+        ];
+        const schema = new ObjectSchemaBuilder().required('window', union).build();
+
+        const projection = ApiJsonSchema.dropUndeclaredKeys(schema, {
+            window: { at: 'noon', note: null, slot: 3 },
+        });
+
+        expect(projection.value).toEqual({ window: { at: 'noon', note: null } });
+        expect(projection.droppedPaths).toEqual(['$.window.slot']);
+    });
+
+    it('names a key dropped inside a typed map once, with the map key collapsed to *', () => {
+        const map = new ApiJsonSchema('object');
+        map.additionalProperties = new ObjectSchemaBuilder()
+            .required('n', new ApiJsonSchema('integer'))
+            .build();
+        const schema = new ObjectSchemaBuilder().required('byStore', map).build();
+
+        const projection = ApiJsonSchema.dropUndeclaredKeys(schema, {
+            byStore: { a: { n: 1, extra: true }, b: { n: 2, extra: false } },
+        });
+
+        expect(projection.value).toEqual({ byStore: { a: { n: 1 }, b: { n: 2 } } });
+        expect(projection.droppedPaths).toEqual(['$.byStore.*.extra']);
+    });
+
+    it('does not modify its input and leaves a wrong type for the validator to refuse', () => {
+        const schema = new ObjectSchemaBuilder()
+            .required('total', new ApiJsonSchema('integer'))
+            .build();
+        const input = { total: 'two', extra: 1 };
+
+        const projection = ApiJsonSchema.dropUndeclaredKeys(schema, input);
+
+        expect(input).toEqual({ total: 'two', extra: 1 });
+        expect(projection.value).toEqual({ total: 'two' });
+        expect(messageOf(validator.validate(schema, projection.value))).toBe(
+            '$.total must be a number',
+        );
     });
 });

@@ -3,6 +3,7 @@ import { describe, it, expect } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import { ChecklistValidator } from './checklist-validator';
+import { PR_GATE_BLOCK } from './config-block';
 import {
     ChecklistDefinition, RawChecklistItem, REVIEWER_AGENTS_PLACEHOLDER, ReviewerAgentPolicy, toChecklist,
 } from './checklist-config';
@@ -11,6 +12,7 @@ import { validateChecklistDocs } from './checklist-docs-validator';
 
 
 const svc = new ChecklistValidator();
+const validateAsPrGate = (root: string | undefined, d: ChecklistDefinition[]): string[] => svc.validate(root, d, PR_GATE_BLOCK);
 const POLICY = new ReviewerAgentPolicy('webpieces-reviewer', REVIEWER_AGENTS_PLACEHOLDER);
 
 /**
@@ -36,29 +38,29 @@ function defs(items: readonly RawChecklistItem[]): ChecklistDefinition[] {
 describe('ChecklistValidator', () => {
     it('accepts a valid set', () => {
         const dir = repoWith(['db.md']);
-        expect(svc.validate(dir, defs([{ id: 'db', doc: '.claude/review/db.md', patterns: ['**/*.sql'] }]))).toEqual([]);
+        expect(validateAsPrGate(dir, defs([{ id: 'db', doc: '.claude/review/db.md', patterns: ['**/*.sql'] }]))).toEqual([]);
     });
 
     it('rejects an entry with no doc — the generic reviewer has nothing else to review against', () => {
-        const errors = svc.validate(repoWith(), defs([{ id: 'db' }]));
+        const errors = validateAsPrGate(repoWith(), defs([{ id: 'db' }]));
         expect(errors.some((e: string): boolean => /"db"\.doc is required/.test(e))).toBe(true);
     });
 
     it('rejects an empty id — it could key no verdict file', () => {
-        const errors = svc.validate(repoWith(), defs([{ doc: '' }]));
+        const errors = validateAsPrGate(repoWith(), defs([{ doc: '' }]));
         expect(errors.some((e: string): boolean => /checklists\[0\]\.id must be a non-empty string/.test(e))).toBe(true);
     });
 
     it('rejects a duplicate id — each checklist writes its own verdict file', () => {
         const dir = repoWith(['a.md']);
-        const errors = svc.validate(dir, defs([
+        const errors = validateAsPrGate(dir, defs([
             { id: 'r', doc: '.claude/review/a.md' }, { id: 'r', doc: '.claude/review/a.md' },
         ]));
         expect(errors.some((e: string): boolean => /duplicate id "r"/.test(e))).toBe(true);
     });
 
     it('rejects an id that is not file-name safe', () => {
-        const errors = svc.validate(repoWith(['a.md']), defs([{ id: 'a/b', doc: '.claude/review/a.md' }]));
+        const errors = validateAsPrGate(repoWith(['a.md']), defs([{ id: 'a/b', doc: '.claude/review/a.md' }]));
         expect(errors.some((e: string): boolean => /must use only letters/.test(e))).toBe(true);
     });
 
@@ -66,25 +68,25 @@ describe('ChecklistValidator', () => {
     it('rejects an id whose verdict file would collide with the fixes record or a provenance file', () => {
         const dir = repoWith(['a.md']);
         for (const id of ['fixes', 'db.provenance']) {
-            const errors = svc.validate(dir, defs([{ id, doc: '.claude/review/a.md' }]));
+            const errors = validateAsPrGate(dir, defs([{ id, doc: '.claude/review/a.md' }]));
             expect(errors.some((e: string): boolean => e.includes(`"${id}" is reserved`))).toBe(true);
         }
-        expect(svc.validate(dir, defs([{ id: 'fixes-reviewer', doc: '.claude/review/a.md' }]))).toEqual([]);
+        expect(validateAsPrGate(dir, defs([{ id: 'fixes-reviewer', doc: '.claude/review/a.md' }]))).toEqual([]);
     });
 
     it('rejects a doc that does not exist, and says paths are repo-relative', () => {
-        const errors = svc.validate(repoWith(), defs([{ id: 'r', doc: '.claude/review/gone.md' }]));
+        const errors = validateAsPrGate(repoWith(), defs([{ id: 'r', doc: '.claude/review/gone.md' }]));
         expect(errors.some((e: string): boolean => e.includes('.claude/review/gone.md'))).toBe(true);
         expect(errors.some((e: string): boolean => e.includes('REPO-relative'))).toBe(true);
     });
 
     it('skips the doc-existence check on a structure-only validation (no repoRoot)', () => {
-        expect(svc.validate(undefined, defs([{ id: 'r', doc: '.claude/review/gone.md' }]))).toEqual([]);
+        expect(validateAsPrGate(undefined, defs([{ id: 'r', doc: '.claude/review/gone.md' }]))).toEqual([]);
     });
 
     // Every error must name the one place checklists are configured, so a reader knows what to open.
     it('cites pr-gate.checklists in webpieces.config.json on every error', () => {
-        const errors = svc.validate(repoWith(), defs([{ id: 'r', doc: '.claude/review/gone.md' }]));
+        const errors = validateAsPrGate(repoWith(), defs([{ id: 'r', doc: '.claude/review/gone.md' }]));
         expect(errors.every((e: string): boolean => e.includes('pr-gate.checklists in webpieces.config.json'))).toBe(true);
     });
 });
@@ -142,7 +144,7 @@ describe('validateChecklistDocs validates a repo wired to files that exist', () 
             ['backwards-compatibility.md', 'error-output.md', 'experiment-lifecycle.md', 'ticket-required.md'],
             ['webpieces-reviewer']);
         fs.writeFileSync(path.join(dir, CONFIG_FILENAME), JSON.stringify({
-            commands: { 'pr-gate': { mode: 'ON', buildCommand: 'x', mergeMode: 'NONE', reviewerAgents: 1, maxReviewerRounds: 2, checklists } },
+            commands: { 'start-work': { maxDesignRounds: 0 }, 'pr-gate': { mode: 'ON', buildCommand: 'x', mergeMode: 'NONE', reviewerAgents: 1, maxReviewerRounds: 2, checklists } },
         }));
         return dir;
     }

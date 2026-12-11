@@ -554,8 +554,8 @@ export class HomeConfigService {
      *
      * stderr, not stdout, for the usual reason: this runs inside hooks whose stdout is a JSON decision
      * and inside `wp-*` commands whose stdout is their real output, and neither may be polluted. It is
-     * the same channel, with the same `[webpieces]` prefix, that `state-dir-migration.announce` already
-     * uses in this package for the same category of finding — something a human may want to know about
+     * the same channel, with the same `[webpieces]` prefix, that every other webpieces notice
+     * uses for the same category of finding — something a human may want to know about
      * and is not required to act on.
      */
     /**
@@ -629,7 +629,7 @@ export class HomeConfigService {
         return '';
     }
 
-    // One shape for every non-fatal finding, matching state-dir-migration's `[webpieces] <what>:` prefix
+    // One shape for every non-fatal finding — the `[webpieces] <what>:` prefix
     // so a reader can tell at a glance which subsystem is talking.
     //
     // ONCE PER PROCESS, keyed by the notice's full text (issue #1507). `wp-buildd` lives for hours and

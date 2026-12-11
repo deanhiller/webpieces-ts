@@ -135,6 +135,7 @@ function writeConfig(overrides: Record<string, unknown>): string {
             rules,
             hookGuards,
             commands: {
+                'start-work': { maxDesignRounds: 0 },
                 'pr-gate': {
                     mode: 'ON',
                     buildCommand: 'echo ci',

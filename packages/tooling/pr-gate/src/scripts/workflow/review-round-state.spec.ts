@@ -260,7 +260,7 @@ describe('ReviewRoundStateService', () => {
         commitFix(dir, 3);
         commitFix(dir, 4);
         expect((await rounds.plan(dir, summary(dir), receipt, 2, basis(dir))).action).toBe(ROUND_ACTION_RECORD);
-        await rounds.writeRemediation(dir, summary(dir), receipt, remediationJson());
+        await rounds.writeRemediation(rounds.gitRevision(dir), summary(dir), receipt, remediationJson());
         const plan = await rounds.plan(dir, summary(dir), receipt, 2, basis(dir));
         expect(plan.action).toBe(ROUND_ACTION_REVIEW);
         expect(plan.round).toBe(2);
@@ -274,12 +274,12 @@ describe('ReviewRoundStateService', () => {
         const receipt = receiptAt(dir, 2);
         archive(dir, receipt, 'orange');
         commitFix(dir, 3);
-        await rounds.writeRemediation(dir, summary(dir), receipt, remediationJson());
+        await rounds.writeRemediation(rounds.gitRevision(dir), summary(dir), receipt, remediationJson());
         const plan = await rounds.plan(dir, summary(dir), receipt, 2, basis(dir));
         expect(plan.action).toBe(ROUND_ACTION_FINISH);
         expect(plan.orangeChecklistIds).toEqual(['security']);
         const results = reviewJson.loadChecklistResults(summary(dir), [new RequiredChecklist('security', new ReviewerAgentPolicy('webpieces-reviewer', REVIEWER_AGENTS_PLACEHOLDER), '', [])]);
-        expect((await rounds.orangeFixes(dir, summary(dir), results))['security']).toContain('not re-reviewed: restricted the grant');
+        expect((await rounds.orangeFixes(rounds.gitRevision(dir), summary(dir), results))['security']).toContain('not re-reviewed: restricted the grant');
     });
 
     it('a green round never opens another, even with rounds left and HEAD moved', async () => {
@@ -297,7 +297,7 @@ describe('ReviewRoundStateService', () => {
         const receipt = receiptAt(dir, 1);
         archive(dir, receipt, 'red');
         commitFix(dir, 3);
-        await rounds.writeRemediation(dir, summary(dir), receipt, remediationJson());
+        await rounds.writeRemediation(rounds.gitRevision(dir), summary(dir), receipt, remediationJson());
         graphOf(dir).dropHead();
         commitFix(dir, 9);
         expect((await rounds.plan(dir, summary(dir), receipt, 2, basis(dir))).action).toBe(ROUND_ACTION_RECORD);
@@ -310,7 +310,7 @@ describe('ReviewRoundStateService', () => {
         archive(dir, receipt, 'red');
         commitFix(dir, 3);
         graphOf(dir).untracked = true;
-        await expect(rounds.writeRemediation(dir, summary(dir), receipt, remediationJson())).rejects.toThrow(/staged, unstaged, or untracked/);
+        await expect(rounds.writeRemediation(rounds.gitRevision(dir), summary(dir), receipt, remediationJson())).rejects.toThrow(/staged, unstaged, or untracked/);
     });
 
     it('refuses an existing malformed durable verdict instead of treating it as absent', async () => {
@@ -331,7 +331,7 @@ describe('ReviewRoundStateService', () => {
         const receipt = receiptAt(dir);
         archive(dir, receipt, 'red');
 
-        await expect(rounds.writeRemediation(path.join(dir, 'missing'), summary(dir), receipt, remediationJson()))
+        await expect(rounds.writeRemediation(rounds.gitRevision(path.join(dir, 'missing')), summary(dir), receipt, remediationJson()))
             .rejects.toThrow('Review-round Git command failed: git status --porcelain --untracked-files=all');
     });
 });
@@ -351,7 +351,7 @@ describe('optional checklists never block a review round (issue #1062)', () => {
         expect(snap.complete).toBe(true);
         expect(snap.roster).toEqual(['security']);
         commitFix(dir, 3);
-        await rounds.writeRemediation(dir, summary(dir), receipt, remediationJson());
+        await rounds.writeRemediation(rounds.gitRevision(dir), summary(dir), receipt, remediationJson());
         const plan = await rounds.plan(dir, summary(dir), receipt, 2, basis(dir));
         expect(plan.action).toBe(ROUND_ACTION_REVIEW);
         expect(plan.round).toBe(2);
@@ -369,9 +369,9 @@ describe('optional checklists never block a review round (issue #1062)', () => {
         expect(snap.roster).toEqual(['security', 'docs']);
         expect(rounds.checklistIdsWithStatus(summary(dir), snap, 'red')).toEqual(['docs']);
         commitFix(dir, 3);
-        await expect(rounds.writeRemediation(dir, summary(dir), receipt, remediationJson()))
+        await expect(rounds.writeRemediation(rounds.gitRevision(dir), summary(dir), receipt, remediationJson()))
             .rejects.toThrow(/Missing: docs/);
-        await rounds.writeRemediation(dir, summary(dir), receipt, remediationJson(['docs']));
+        await rounds.writeRemediation(rounds.gitRevision(dir), summary(dir), receipt, remediationJson(['docs']));
         const plan = await rounds.plan(dir, summary(dir), receipt, 2, basis(dir));
         expect(plan.action).toBe(ROUND_ACTION_REVIEW);
         expect(plan.redChecklistIds).toEqual(['docs']);

@@ -60,6 +60,8 @@ export class DaemonLease {
     /** Where it first waited — its QUEUED row — or null when it was admitted at once. */
     firstPlacement: QueuedPlacement | null = null;
     released = false;
+    /** (#1539) The daemon rejected it AFTER it had waited — a lowered deploy admit mark — not at its first join. */
+    rejectedWhileWaiting = false;
     /** The daemon could not be reached again; the build runs on unqueued, never killed for it. */
     detached = false;
     connection: DaemonConnection | null = null;
@@ -124,9 +126,13 @@ export class DaemonLease {
             this.running, this.startedMs, this.preemptions, r.kind, new WorkPricing().weightOf(r.kind), firstJoin, r.priority);
     }
 
-    /** (#1508) The daemon rejected this work at admission — a NORMAL deploy at or above the deploy admit mark. */
+    /**
+     * (#1508) The daemon rejected this work — a NORMAL deploy at or above the deploy admit mark — at its first join,
+     * or (#1539) on a later tick while it waited.
+     */
     onReject(m: RejectMessage): void {
         if (this.running) return;
+        this.rejectedWhileWaiting = this.firstPlacement !== null;
         this.fail(new CliExitError(1, `\n❌ Build daemon: this ${this.request.kind} was REJECTED — ${m.reason}. ` +
             'It did NOT run.\n'));
     }

@@ -1,6 +1,6 @@
 import { gitCheckout } from '@webpieces/tooling-common';
 
-import { SyncFlowGuidance, Option } from '@webpieces/rules-config';
+import { SyncFlowGuidance, Option, StartWorkConfig } from '@webpieces/rules-config';
 import { BRANCH_STATE_GUARD_KEY } from '../../policy-keys';
 import { BranchStateGuardConfig } from "../../configs/main-sync-guard-configs";
 import { BranchIdentity, DEFAULT_HANG_TIMEOUT_MINUTES, readMainSyncStatus, squashRecoverySteps, MainSyncStatus } from '@webpieces/repo-workflow-core';
@@ -18,6 +18,7 @@ import { TargetTreeResolver } from '@webpieces/hook-runtime';
 import { MergedBranchMessage } from './merged-branch-message';
 import { JudgedTree } from './judged-tree';
 import { TreeRecovery } from './tree-recovery';
+import { BranchStartCure } from './branch-start-cure';
 import { findUnvalidatedMerge } from './merge-in-progress-guard';
 
 /**
@@ -85,7 +86,12 @@ import { findUnvalidatedMerge } from './merge-in-progress-guard';
 export class FeatureBranchGuardRule extends FileRuleBase<BranchStateGuardConfig> {
     // NAME is this class's operator identity (every `rule=` in the log, every deny header);
     // CONFIG KEY is the one branch-state policy entry all four of these guards read. See AbstractRule.
-    constructor(config: BranchStateGuardConfig) { super(config, 'feature-branch-guard', BRANCH_STATE_GUARD_KEY); }
+    constructor(config: BranchStateGuardConfig, startWork: StartWorkConfig) {
+        super(config, 'feature-branch-guard', BRANCH_STATE_GUARD_KEY);
+        this.cure = new BranchStartCure(startWork);
+    }
+    // How a new branch is started — raw `checkout -b` when commands.start-work is OFF, wp-start-work when ON.
+    private readonly cure: BranchStartCure;
     private readonly branches = new BranchIdentity();
 
     readonly description = 'Block edits unless you are on a proper feature branch (not main, not already-merged, forked, in sync with main).';
@@ -311,10 +317,11 @@ export class FeatureBranchGuardRule extends FileRuleBase<BranchStateGuardConfig>
             'Blocked: this is a WRITE on main. Reading main to PLAN is fine — writing here is not, because the feature branch is the unit of work: reviewable, revertable, and not one `git checkout` from being lost.',
             'And if local main is BEHIND origin/main, what you read here was out of date too — so the fetch below is not an extra step, it is what makes your reads true.',
             'Branch off origin/main (it fetches first, and uncommitted work comes with you):',
-            '  git fetch origin main && git checkout -b <new-branch> origin/main',
+            '  ' + this.cure.branch('git fetch origin main && git checkout -b <new-branch> origin/main'),
             `Name <new-branch> by the convention (from webpieces.config.json): ${convention}`,
-            'Example: git fetch origin main && git checkout -b ' + convention.replace(/<[^>]+>/g, 'value') + ' origin/main',
-            judged.redirectNote([judged.cdCure('git fetch origin main && git checkout -b <new-branch> origin/main')]),
+            'Example: ' + this.cure.branch('git fetch origin main && git checkout -b ' + convention.replace(/<[^>]+>/g, 'value') + ' origin/main',
+                convention.replace(/<[^>]+>/g, 'value')),
+            judged.redirectNote([judged.cdCure(this.cure.branch('git fetch origin main && git checkout -b <new-branch> origin/main'))]),
         ].join('\n');
     }
 
@@ -325,7 +332,7 @@ export class FeatureBranchGuardRule extends FileRuleBase<BranchStateGuardConfig>
     // merged, the checkout to recover, and the directory the cure has to run in are all properties of
     // the tree that owns the file (issue #851).
     private alreadyMergedMessage(judged: JudgedTree, mergedPr: string): string {
-        const body = new MergedBranchMessage(judged.root).forEdits(
+        const body = new MergedBranchMessage(judged.root, this.cure).forEdits(
             judged.branch, mergedPr, new TreeRecovery().kindOf(judged.root), judged.root,
         );
         // NO redirect note here, deliberately. MergedBranchMessage was built with the JUDGED root and

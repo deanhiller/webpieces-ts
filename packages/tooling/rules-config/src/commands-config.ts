@@ -7,6 +7,7 @@
 
 import { PrGateConfig, buildPrGateConfig } from './pr-gate-config';
 import { WP_FINISH_UPSERT_PR } from './sync-flow-guidance';
+import { StartWorkConfig, buildStartWorkConfig } from './start-work-config';
 
 // Canonical gated commands. Guards default their command hints to these so a project that renames a
 // command edits it in ONE place (the commands section) and every guard message follows.
@@ -35,6 +36,8 @@ export class CommandsConfig {
     prGate: PrGateConfig;
     // `commands.push-dev` — the dev-scoped pre-publish build. See PushDevConfig.
     pushDev: PushDevConfig;
+    // `commands.start-work` — the start-work flow's switch and settings (#1529). See StartWorkConfig.
+    startWork: StartWorkConfig;
     // Command the pr-creation-or-push-guard tells agents to run instead of `gh pr create` or a manual push.
     // Sourced from commands.guardHints.prCreationOrPush.
     upsertPr: string;
@@ -42,9 +45,11 @@ export class CommandsConfig {
     // Sourced from commands.guardHints.mergeInProgress.
     mergeComplete: string;
 
-    constructor(prGate: PrGateConfig, pushDev: PushDevConfig, upsertPr: string, mergeComplete: string) {
+    // eslint-disable-next-line @typescript-eslint/max-params
+    constructor(prGate: PrGateConfig, pushDev: PushDevConfig, startWork: StartWorkConfig, upsertPr: string, mergeComplete: string) {
         this.prGate = prGate;
         this.pushDev = pushDev;
+        this.startWork = startWork;
         this.upsertPr = upsertPr;
         this.mergeComplete = mergeComplete;
     }
@@ -63,6 +68,8 @@ interface RawCommandsSection {
     // webpieces-disable no-any-unknown -- opaque pr-gate JSON, validated by validatePrGateSection
     'pr-gate'?: unknown;
     'push-dev'?: { buildCommand?: unknown };
+    // webpieces-disable no-any-unknown -- opaque start-work JSON, validated by validateStartWorkSection
+    'start-work'?: unknown;
     guardHints?: RawGuardHints;
 }
 
@@ -95,5 +102,7 @@ export function buildCommandsConfig(section: unknown): CommandsConfig {
         && typeof pushDevRaw.buildCommand === 'string' && pushDevRaw.buildCommand.trim() !== ''
         ? pushDevRaw.buildCommand
         : undefined;
-    return new CommandsConfig(buildPrGateConfig(raw['pr-gate']), new PushDevConfig(devBuild), upsertPr, mergeComplete);
+    const prGate = buildPrGateConfig(raw['pr-gate']);
+    const startWork = buildStartWorkConfig(raw['start-work'], prGate.reviewer.agentName);
+    return new CommandsConfig(prGate, new PushDevConfig(devBuild), startWork, upsertPr, mergeComplete);
 }

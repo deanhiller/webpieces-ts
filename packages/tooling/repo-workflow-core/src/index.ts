@@ -14,3 +14,5 @@ export * from './review-identity-stamp';
 export * from './branch-identity';
 export * from './command-timeouts';
 export * from './main-sync-lock';
+export * from './worktree-state-archiver';
+export * from './work-record';

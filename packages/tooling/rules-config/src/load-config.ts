@@ -45,7 +45,7 @@ export class ConfigLoader {
     ) {}
 
     loadAndValidate(cwd: string): LoadedConfig {
-        const configPath = this.configFile.findConfigFile(cwd);
+        const configPath = this.configFile.findConfigFile(path.resolve(cwd));
         if (!configPath) return this.empty();
         const raw = this.configFile.readRawConfig(configPath),
             root = path.dirname(configPath);
@@ -59,7 +59,7 @@ export class ConfigLoader {
             ...validateMatchRulesSection(raw['match-rules']),
         ];
         if (errors.length)
-            throw new ConfigRepairError(formatConfigErrorsBanner(errors), [
+            throw new ConfigRepairError(formatConfigErrorsBanner(errors, configPath), [
                 new EditFileCure(configPath, `Edit ${configPath} and apply every bullet above.`),
                 new RunCommandCure(
                     PRUNE_UNKNOWN_COMMAND,
@@ -88,7 +88,7 @@ export class ConfigLoader {
      * gitignored-policy ConfigRepairError) and their cures are unchanged.
      */
     async assertPolicyTracked(cwd: string): Promise<void> {
-        const configPath = this.configFile.findConfigFile(cwd);
+        const configPath = this.configFile.findConfigFile(path.resolve(cwd));
         if (!configPath) return;
         const raw = this.configFile.readRawConfig(configPath),
             root = path.dirname(configPath);

@@ -5,12 +5,34 @@ import {
     MemoryPressure, MemoryProbeApi, MemorySampleDto, ProcessRowDto,
 } from './memory-probe-api';
 import { NativeProcessApi } from './native-process-api';
+import { TimerApi } from './timer-api';
 
 /** Linux PSI: `some avg10` at or past this percentage reads as WARN. */
 const PSI_SOME_WARN_PCT = 10;
 /** Linux PSI: `full avg10` at or past this percentage reads as CRITICAL. */
 const PSI_FULL_CRITICAL_PCT = 5;
 const BYTES_PER_MB = 1024 * 1024;
+
+/**
+ * (#1527) The cumulative swap page counters at one reading, and when it was taken. Data only. The OS only
+ * ever counts UP, so the rate is the delta between two of these over the time between them.
+ */
+class SwapCounters {
+    // eslint-disable-next-line @typescript-eslint/max-params
+    constructor(
+        readonly outPages: number,
+        readonly inPages: number,
+        readonly pageBytes: number,
+        readonly atMs: number,
+    ) {}
+}
+
+/** (#1527) Swap-out and swap-in in MB/s; null is UNKNOWN, never 0. Data only. */
+class SwapRates {
+    constructor(readonly outMbps: number | null, readonly inMbps: number | null) {}
+}
+
+const UNKNOWN_RATES = new SwapRates(null, null);
 
 /**
  * The production {@link MemoryProbeApi}. It asks the OS through the PROCESS edge ({@link NativeProcessApi}),
@@ -25,10 +47,18 @@ const BYTES_PER_MB = 1024 * 1024;
  *     the PSI averages when the kernel has them (an older kernel without PSI is pressure UNKNOWN).
  *   • anything else, or any answer that does not parse — null. A broken probe never fails a build.
  *   • the whole process table (#1495) — `ps -A -o pid=,ppid=,rss=,etime=,args=` on both, see `processes`.
+ *   • (#1527) swap RATES — the cumulative `Swapouts:` / `Swapins:` pages of the same `vm_stat` (and its
+ *     "Pages occupied by compressor"), or Linux's `pswpout` / `pswpin` from `/proc/vmstat` with the page
+ *     size `getconf PAGESIZE` prints, read once. The rate is the delta since the PREVIOUS reading over the
+ *     clock's elapsed time, so this singleton keeps that one previous reading. The first reading, and a
+ *     counter that went backwards, are UNKNOWN (null) — never 0, never negative.
  */
 @injectable(bindingScopeValues.Singleton)
 export class MemoryProbeClient extends MemoryProbeApi {
-    constructor(private readonly native: NativeProcessApi) {
+    private previous: SwapCounters | null = null;
+    private linuxPageBytes: number | null = null;
+
+    constructor(private readonly native: NativeProcessApi, private readonly timer: TimerApi) {
         super();
     }
 
@@ -86,9 +116,49 @@ export class MemoryProbeClient extends MemoryProbeApi {
         const swapUsed = this.swapField(lines[1], 'used');
         const available = this.vmStatAvailableBytes(vmStat.stdout);
         if (!Number.isFinite(totalBytes) || swapTotal === null || swapUsed === null || available === null) return null;
+        const pageBytes = Number.parseInt(/page size of (\d+) bytes/.exec(vmStat.stdout)?.[1] ?? '', 10);
+        const rates = this.ratesFrom(this.darwinCounters(vmStat.stdout, pageBytes));
+        const compressorPages = this.counter(vmStat.stdout, /^Pages occupied by compressor:\s*(\d+)/m);
         return new MemorySampleDto(
             Math.round(totalBytes / BYTES_PER_MB), Math.round(available / BYTES_PER_MB),
-            Math.round(swapUsed), Math.round(swapTotal), this.darwinPressure(lines[2]));
+            Math.round(swapUsed), Math.round(swapTotal), this.darwinPressure(lines[2]), rates.outMbps, rates.inMbps,
+            compressorPages === null ? null : Math.round((compressorPages * pageBytes) / BYTES_PER_MB));
+    }
+
+    // vm_stat's cumulative `Swapouts:` / `Swapins:` pages, or null when either is missing.
+    private darwinCounters(text: string, pageBytes: number): SwapCounters | null {
+        const out = this.counter(text, /^Swapouts:\s*(\d+)/m);
+        const inn = this.counter(text, /^Swapins:\s*(\d+)/m);
+        if (out === null || inn === null) return null;
+        return new SwapCounters(out, inn, pageBytes, this.timer.now());
+    }
+
+    private counter(text: string, pattern: RegExp): number | null {
+        const match = pattern.exec(text);
+        return match === null ? null : Number.parseInt(match[1], 10);
+    }
+
+    /**
+     * (#1527) The MB/s since the previous reading, which this reading then replaces. UNKNOWN when there is no
+     * previous one, no time passed, or a counter went backwards (a wrap or a reboot) — never 0 or negative.
+     * A reading without the counters leaves the previous one in place, so the next delta spans both ticks.
+     */
+    private ratesFrom(current: SwapCounters | null): SwapRates {
+        if (current === null || !Number.isFinite(current.pageBytes) || current.pageBytes <= 0) return UNKNOWN_RATES;
+        const before = this.previous;
+        this.previous = current;
+        if (before === null) return UNKNOWN_RATES;
+        const seconds = (current.atMs - before.atMs) / 1000;
+        if (seconds <= 0) return UNKNOWN_RATES;
+        return new SwapRates(
+            this.mbps(before.outPages, current.outPages, current.pageBytes, seconds),
+            this.mbps(before.inPages, current.inPages, current.pageBytes, seconds));
+    }
+
+    // eslint-disable-next-line @typescript-eslint/max-params
+    private mbps(beforePages: number, nowPages: number, pageBytes: number, seconds: number): number | null {
+        if (nowPages < beforePages) return null;
+        return Math.round((((nowPages - beforePages) * pageBytes) / BYTES_PER_MB / seconds) * 10) / 10;
     }
 
     // `total = 15360.00M  used = 14166.56M  free = 1193.44M  (encrypted)` — the value in MB.
@@ -123,16 +193,31 @@ export class MemoryProbeClient extends MemoryProbeApi {
     private async linux(): Promise<MemorySampleDto | null> {
         // `cat` exits non-zero when the PSI file is missing, yet still prints /proc/meminfo — so the exit
         // code is not the test of a usable answer; the four meminfo fields are.
-        const result = await this.native.run('cat', ['/proc/meminfo', '/proc/pressure/memory']);
+        const result = await this.native.run('cat', ['/proc/meminfo', '/proc/vmstat', '/proc/pressure/memory']);
         const text = result.stdout;
         const total = this.meminfoKb(text, 'MemTotal');
         const available = this.meminfoKb(text, 'MemAvailable');
         const swapTotal = this.meminfoKb(text, 'SwapTotal');
         const swapFree = this.meminfoKb(text, 'SwapFree');
         if (total === null || available === null || swapTotal === null || swapFree === null) return null;
+        const rates = this.ratesFrom(await this.linuxCounters(text));
         return new MemorySampleDto(
             Math.round(total / 1024), Math.round(available / 1024),
-            Math.round((swapTotal - swapFree) / 1024), Math.round(swapTotal / 1024), this.linuxPressure(text));
+            Math.round((swapTotal - swapFree) / 1024), Math.round(swapTotal / 1024), this.linuxPressure(text),
+            rates.outMbps, rates.inMbps, null);
+    }
+
+    // /proc/vmstat's cumulative `pswpout` / `pswpin` pages, sized by `getconf PAGESIZE` (asked once).
+    private async linuxCounters(text: string): Promise<SwapCounters | null> {
+        const out = this.counter(text, /^pswpout\s+(\d+)/m);
+        const inn = this.counter(text, /^pswpin\s+(\d+)/m);
+        if (out === null || inn === null) return null;
+        if (this.linuxPageBytes === null) {
+            const getconf = await this.native.run('getconf', ['PAGESIZE']);
+            if (!getconf.ok) return null;
+            this.linuxPageBytes = Number.parseInt(getconf.stdout.trim(), 10);
+        }
+        return new SwapCounters(out, inn, this.linuxPageBytes, this.timer.now());
     }
 
     private meminfoKb(text: string, name: string): number | null {

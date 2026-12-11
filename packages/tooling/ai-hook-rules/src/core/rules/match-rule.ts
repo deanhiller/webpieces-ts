@@ -14,7 +14,14 @@ export class MatchRule extends EditRuleBase<MatchRuleConfig> {
     // A match-rule is its OWN key: it lives in the `match-rules` array, not in `rules`/`hookGuards`,
     // so name and configKey are the same string here and always will be. Passed explicitly all the
     // same — there is no defaulted spelling of this decision anywhere.
-    constructor(config: MatchRuleConfig) { super(config, config.name, config.name); }
+    //
+    // `ownerRelativePath` is the path the owner allowlist (`allowedPaths`) reads when it differs from
+    // `ctx.relativePath`: a CODEX edit into a registered worktree, judged against that worktree's own
+    // root (issue #1451, see MatchRuleOwnerPath). null — every Claude Code edit, and every Codex edit
+    // outside a registered worktree — means `ctx.relativePath`, exactly as before.
+    constructor(config: MatchRuleConfig, private readonly ownerRelativePath: string | null) {
+        super(config, config.name, config.name);
+    }
 
     override readonly files = ['**/*.ts', '**/*.tsx'];
 
@@ -25,7 +32,9 @@ export class MatchRule extends EditRuleBase<MatchRuleConfig> {
     get fixHint(): FixHint {
         const c = this.config;
         return new FixHint(
-            `${c.name}: matched a disallowed pattern.`,
+            this.ownerRelativePath === null
+                ? `${c.name}: matched a disallowed pattern.`
+                : `${c.name}: matched a disallowed pattern (allowedPaths judged against ${this.ownerRelativePath}, relative to its registered worktree root).`,
             c.mainMessage,
             (c.options ?? []).map((o: string) => new Option(o)),
             new DisableEscape(c.disableAllowed ?? true, `// webpieces-disable ${c.name} -- <reason>`),
@@ -36,7 +45,7 @@ export class MatchRule extends EditRuleBase<MatchRuleConfig> {
         const c = this.config;
         const disableAllowed = c.disableAllowed ?? true;
         const violations: V[] = [];
-        for (const hit of findMatchRuleViolations(ctx.lines, ctx.relativePath, c)) {
+        for (const hit of findMatchRuleViolations(ctx.lines, this.ownerRelativePath ?? ctx.relativePath, c)) {
             if (disableAllowed && ctx.isLineDisabled(hit.line, c.name)) continue;
             violations.push(new V(hit.line, hit.context));
         }

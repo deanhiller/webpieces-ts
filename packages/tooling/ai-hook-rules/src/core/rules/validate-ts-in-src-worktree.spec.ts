@@ -75,17 +75,17 @@ describe('validate-ts-in-src — target tree identity for linked-worktree writes
 
     it('allows a new TypeScript source file in a sibling linked worktree project', () => {
         const target = path.join(sibling, 'services', 'app', 'src', 'new-service.ts');
-        expect(run('Write', writeTarget(target), primary, 'rules')).toBeNull();
+        expect(run('Write', writeTarget(target), primary, 'rules', 'claude-code')).toBeNull();
     });
 
     it('allows a new TypeScript spec in a nested .claude/worktrees checkout', () => {
         const target = path.join(nested, 'services', 'app', 'src', 'new-service.spec.ts');
-        expect(run('Write', writeTarget(target), primary, 'rules')).toBeNull();
+        expect(run('Write', writeTarget(target), primary, 'rules', 'claude-code')).toBeNull();
     });
 
     it('still rejects a worktree project file outside src', () => {
         const target = path.join(sibling, 'services', 'app', 'scripts', 'generate.ts');
-        const result = run('Write', writeTarget(target), primary, 'rules') as BlockedResult;
+        const result = run('Write', writeTarget(target), primary, 'rules', 'claude-code') as BlockedResult;
         expect(result).toBeInstanceOf(BlockedResult);
         expect(result.report).toContain(
             'inside project `services/app` but outside its src/ directory',
@@ -94,13 +94,13 @@ describe('validate-ts-in-src — target tree identity for linked-worktree writes
 
     it('still rejects a truly projectless worktree TypeScript file', () => {
         const target = path.join(nested, 'misc', 'orphan.ts');
-        const result = run('Write', writeTarget(target), primary, 'rules') as BlockedResult;
+        const result = run('Write', writeTarget(target), primary, 'rules', 'claude-code') as BlockedResult;
         expect(result).toBeInstanceOf(BlockedResult);
         expect(result.report).toContain('File is not inside any Nx project');
     });
 
     it('keeps policy rooted in the governed checkout even when target-worktree policy is OFF', () => {
         const target = path.join(sibling, 'services', 'app', 'outside-src.ts');
-        expect(run('Write', writeTarget(target), primary, 'rules')).toBeInstanceOf(BlockedResult);
+        expect(run('Write', writeTarget(target), primary, 'rules', 'claude-code')).toBeInstanceOf(BlockedResult);
     });
 });

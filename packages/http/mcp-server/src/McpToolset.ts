@@ -316,7 +316,9 @@ export class McpToolset {
 
     /**
      * SDK tool callback: an unknown or hidden tool is a JSON-RPC -32602; every failure after the tool
-     * is found is an `isError: true` result, identically for local and remote bindings.
+     * is found is an `isError: true` result, identically for local and remote bindings. (The one
+     * difference between them is BEFORE validation: a remote result's undeclared keys are dropped,
+     * see `tolerateRemote`.)
      */
     private async handleCallTool(
         server: McpServer,
@@ -388,7 +390,10 @@ export class McpToolset {
         // A null in a REQUIRED field is kept, so the check below still refuses it, naming the fix.
         const value = ApiJsonSchema.omitOptionalNulls(
             tool.outputSchema,
-            await this.dispatcher.call(tool, args, invocation, this.authorizationService),
+            this.tolerateRemote(
+                tool,
+                await this.dispatcher.call(tool, args, invocation, this.authorizationService),
+            ),
         );
         const outputFailure = this.outputSchemas.validate(tool.outputSchema, value);
         if (outputFailure) {
@@ -401,6 +406,32 @@ export class McpToolset {
             content: [{ type: 'text', text: JSON.stringify(structured) }],
             structuredContent: structured,
         };
+    }
+
+    /**
+     * Tolerant reader for a REMOTE binding's result (#1525): every key the compiled `outputSchema`
+     * does not declare is dropped, at every depth, before the strict check below runs. The remote
+     * service deploys on its own schedule, so a key this build does not know is its NEWER contract,
+     * not a bug here — refusing it made the remote's additive change an outage of this tool. A
+     * LOCAL binding's result is returned untouched: an undeclared key there is this server's own
+     * bug and stays an `ApiImplementationError` (#1055).
+     *
+     * Each dropped path is logged ONCE per process per `Api.method` — this is the normal state for
+     * the hours a release is rolling out, so a line per call would only be noise.
+     */
+    private tolerateRemote(tool: RegisteredMcpTool, result: DtoValue): DtoValue {
+        if (tool.binding.topology !== 'remote') return result;
+        const projection = ApiJsonSchema.dropUndeclaredKeys(tool.outputSchema, result);
+        const method = `${tool.apiClass.name}.${tool.methodName}`;
+        for (const path of projection.droppedPaths) {
+            if (!McpRemoteDroppedKeys.firstSighting(`${method} ${path}`)) continue;
+            log.info(
+                `MCP tool ${tool.name} (${method}) dropped undeclared key ${path} from its REMOTE ` +
+                    `result: the remote contract is newer than this MCP server's build. Redeploy this ` +
+                    `MCP server to publish the field. Logged once per process.`,
+            );
+        }
+        return projection.value;
     }
 
     /** The trusted caller of the CURRENT RequestContext: a verified user, else a verified machine (with its roles). */
@@ -488,6 +519,22 @@ export class McpToolset {
             return { value: parsed };
         }
         return parsed as Record<string, DtoValue>;
+    }
+}
+
+/**
+ * The `Api.method path` pairs a remote result has already had dropped in THIS process — process-wide,
+ * not per toolset, so every toolset binding the same contract logs a newer remote's field once.
+ */
+class McpRemoteDroppedKeys {
+    private static readonly seen = new Set<string>();
+
+    /** True the first time `key` is seen in this process, false on every later call. */
+    // webpieces-disable no-function-outside-class -- static reader of this process-wide set
+    static firstSighting(key: string): boolean {
+        if (McpRemoteDroppedKeys.seen.has(key)) return false;
+        McpRemoteDroppedKeys.seen.add(key);
+        return true;
     }
 }
 

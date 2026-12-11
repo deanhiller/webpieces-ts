@@ -434,8 +434,46 @@ def build(raw):
     return out
 
 
+def ab_lines(raw):
+    """The design A/B (#1529) as one side-by-side table. Empty when the run had no `ab`.
+
+    Medians with their n, A beside B, then the B-A delta — the one question Dean asks of it is
+    "did changing that config value make tasks cheaper or faster", and that is one row per metric.
+    """
+    ab = raw.get("ab")
+    if not ab:
+        return []
+    wa, wb = ab["windows"]["A"], ab["windows"]["B"]
+    out = ["", "## design A/B (%s)" % ab.get("mode"), "",
+           "A: %s — %d tasks, %d landed, %d with work-phases.log"
+           % (wa["selected_by"], wa["tasks"], wa["landed"], wa["with_work_phases"]),
+           "B: %s — %d tasks, %d landed, %d with work-phases.log"
+           % (wb["selected_by"], wb["tasks"], wb["landed"], wb["with_work_phases"]),
+           "", "  %-62s %-18s %-18s %s" % ("metric (median, n)", "A", "B", "B-A")]
+
+    def cell(m):
+        return "-" if not m.get("n") else "%s (n=%d)" % (m["median"], m["n"])
+
+    for m in ab.get("metrics") or []:
+        k = m["key"]
+        d = (ab.get("delta") or {}).get(k) or {}
+        dv = d.get("median_b_minus_a")
+        dtxt = "-" if dv is None else ("%+g" % dv) + ("" if d.get("pct") is None
+                                                      else " (%+g%%)" % d["pct"])
+        out.append("  %-62s %-18s %-18s %s" % (m["what"][:62], cell(wa["metrics"][k]),
+                                               cell(wb["metrics"][k]), dtxt))
+    out.append("  tasks in neither window: %s" % ab.get("tasks_in_neither_window"))
+    for n in ab.get("notes") or []:
+        out.append("  note: " + n)
+    return out
+
+
 def main():
     raw = json.loads(Path(sys.argv[1]).read_text())
+    if raw.get("ab") and "--json" not in sys.argv:
+        for line in ab_lines(raw):
+            print(line)
+        return
     items = build(raw)
     hc = harness_compare(raw)
     if "--json" in sys.argv:
@@ -443,6 +481,7 @@ def main():
                    "claude_config_roots": raw.get("claude_config_roots"),
                    "versions": versions(raw), "harnesses": hc,
                    "retbytes": raw.get("retbytes"), "cycletime": raw.get("cycletime"),
+                   "ab": raw.get("ab"),
                    "major": items},
                   sys.stdout, indent=1, default=str)
         print()

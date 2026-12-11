@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import { DotWebpieces } from '@webpieces/tooling-common';
 import { injectable, bindingScopeValues } from 'inversify';
 
-/** The local state file stage ② writes and stage ③ consumes. LOCAL scope: one worktree's verification. */
+/** The local state file stage ② writes and stage ③ consumes. TREE scope: one worktree's verification. */
 export const PUSH_DEV_VERIFIED_FILE = 'push-dev-verified.json';
 
 /**
@@ -48,7 +48,7 @@ export class VerifiedDevCopyStore {
     constructor(private readonly dotWebpieces: DotWebpieces) {}
 
     path(repoRoot: string): string {
-        return this.dotWebpieces.localFile(repoRoot, PUSH_DEV_VERIFIED_FILE);
+        return this.dotWebpieces.treeFile(repoRoot, PUSH_DEV_VERIFIED_FILE);
     }
 
     /**
@@ -75,7 +75,7 @@ export class VerifiedDevCopyStore {
     }
 
     write(repoRoot: string, record: VerifiedDevCopy): void {
-        fs.mkdirSync(this.dotWebpieces.local(repoRoot), { recursive: true });
+        fs.mkdirSync(this.dotWebpieces.tree(repoRoot), { recursive: true });
         fs.writeFileSync(this.path(repoRoot), JSON.stringify(record, null, 2) + '\n', 'utf8');
     }
 

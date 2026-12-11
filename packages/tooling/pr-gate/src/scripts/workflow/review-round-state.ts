@@ -23,6 +23,72 @@ const ROUND_FILE = /^review-round(\d+)-(.+)\.json$/;
 const FIXES_ID = 'fixes';
 const PROVENANCE_SUFFIX = '.provenance';
 
+/**
+ * What a review round is judged AGAINST, and what counts as having fixed it (#1529). The rounds, the
+ * verdict files and the fix records are identical for a PR and for a design; only the revision differs:
+ * a PR's is a COMMIT (a fix is a committed delta still in HEAD's history), a design's is the CONTENT HASH
+ * of design.json (a fix is a revised design that is still the current one).
+ */
+export interface RevisionProvider {
+    /** Where to go once the fixes are recorded — printed when a record already holds. */
+    readonly nextStep: string;
+    /** Refuse unless a fix can be recorded after `reviewed`; returns the revision the fix lands at. */
+    recordableSince(reviewed: string): Promise<string>;
+    /** Does the fix recorded at `revision` still hold? */
+    holds(revision: string): Promise<boolean>;
+    /** How a holding record is named in the "already recorded" refusal. */
+    describeHolding(revision: string): string;
+}
+
+/** The PR flow's revision: a commit, judged by git. */
+export class GitRevision implements RevisionProvider {
+    readonly nextStep = 're-run pnpm wp-review-upsert-pr <tracker> <number>, or pnpm wp-finish-upsert-pr <tracker> <number> after the last round.';
+
+    constructor(
+        private readonly repoRoot: string,
+        private readonly gitProcess: GitProcessApi,
+    ) {}
+
+    async recordableSince(reviewed: string): Promise<string> {
+        const status = await this.git(['status', '--porcelain', '--untracked-files=all']);
+        if (status !== '') throw new InformAiError('wp-write-review-fixes: commit every remediation and leave no staged, unstaged, or untracked files first.');
+        const currentHead = await this.git(['rev-parse', 'HEAD']);
+        if (currentHead === reviewed || await this.git(['diff', '--name-only', reviewed, currentHead]) === '') {
+            throw new InformAiError('wp-write-review-fixes: remediation must contain a committed, non-empty delta after the reviewed HEAD.');
+        }
+        return currentHead;
+    }
+
+    /**
+     * `git merge-base --is-ancestor`: exit 0 = yes, 1 = no. A `sha` git does not know (exit 128 with
+     * "Not a valid commit name") is also no — the commit is gone from this clone, so it is not in HEAD's
+     * history. Anything else is a real failure and refuses.
+     */
+    async holds(sha: string): Promise<boolean> {
+        const result = await this.gitProcess.run(['merge-base', '--is-ancestor', sha, 'HEAD'], this.repoRoot);
+        if (result.code === 0) return true;
+        if (result.code === 1 || /not a valid (commit|object) name/i.test(result.stderr)) return false;
+        const detail = result.stderr.trim() || `exit ${result.code}`;
+        throw new InformAiError(`Review-round Git command failed: git merge-base --is-ancestor ${sha} HEAD\n${detail}`);
+    }
+
+    describeHolding(sha: string): string {
+        return `its fixed commit ${sha.slice(0, 8)} is in HEAD's history`;
+    }
+
+    /** The files that differ between two commits. */
+    async changedPaths(from: string, to: string): Promise<string[]> {
+        return (await this.git(['diff', '--name-only', from, to])).split('\n').filter((f: string): boolean => f.trim() !== '');
+    }
+
+    private async git(args: string[]): Promise<string> {
+        const result = await this.gitProcess.run(args, this.repoRoot);
+        if (result.ok) return result.stdout.trim();
+        const detail = result.stderr.trim() || `exit ${result.code}`;
+        throw new InformAiError(`Review-round Git command failed: git ${args.join(' ')}\n${detail}`);
+    }
+}
+
 export class ReviewRoundPlan {
     action: string;
     round: number;
@@ -224,15 +290,14 @@ export class ReviewRoundStateService {
         if (snap.headSha === fullBasis.headSha) {
             return new ReviewRoundPlan(ROUND_ACTION_FIX, snap.round, maxRounds, fullBasis, [], reds, oranges);
         }
-        if (await this.validFixes(repoRoot, summaryPath, snap) === null) {
+        if (await this.validFixes(this.gitRevision(repoRoot), summaryPath, snap) === null) {
             return new ReviewRoundPlan(ROUND_ACTION_RECORD, snap.round, maxRounds, fullBasis, [], reds, oranges);
         }
         const basis = new DiffBasis(
             snap.headSha, fullBasis.headSha, false, [],
             `git diff ${snap.headSha} ${fullBasis.headSha}`,
             `git diff ${snap.headSha} ${fullBasis.headSha} -- <file>`, fullBasis.hashMainHead);
-        const changed = (await this.git(repoRoot, ['diff', '--name-only', snap.headSha, fullBasis.headSha]))
-            .split('\n').filter((f: string): boolean => f.trim() !== '');
+        const changed = await this.gitRevision(repoRoot).changedPaths(snap.headSha, fullBasis.headSha);
         return new ReviewRoundPlan(ROUND_ACTION_REVIEW, snap.round + 1, maxRounds, basis, changed, reds, oranges);
     }
 
@@ -245,7 +310,7 @@ export class ReviewRoundStateService {
      * `review-round<N>-fixes.json.superseded-<k>` and a fresh record is written, so re-recording is always
      * the way past a stale record and nothing is ever lost.
      */
-    async writeRemediation(repoRoot: string, summaryPath: string, receipt: ReviewStageReceipt, json: string): Promise<string> {
+    async writeRemediation(revision: RevisionProvider, summaryPath: string, receipt: ReviewStageReceipt, json: string): Promise<string> {
         const snap = this.snapshot(summaryPath, receipt);
         if (!snap.complete) {
             throw new InformAiError('wp-write-review-fixes: the active reviewer round is not complete yet.');
@@ -255,17 +320,13 @@ export class ReviewRoundStateService {
             throw new InformAiError(`wp-write-review-fixes: round ${snap.round} has no red or orange verdict to fix.`);
         }
         const out = this.fixesPath(summaryPath, snap.round);
-        const holding = await this.validFixes(repoRoot, summaryPath, snap);
+        const holding = await this.validFixes(revision, summaryPath, snap);
         if (holding !== null) {
             throw new InformAiError(`wp-write-review-fixes: the fixes for round ${snap.round} are already recorded in ${out}, and `
-                + `that record still holds (its fixed commit ${holding.toHead.slice(0, 8)} is in HEAD's history), so it is not `
-                + 'overwritten. Nothing more to record: re-run pnpm wp-review-upsert-pr <tracker> <number>, or pnpm wp-finish-upsert-pr <tracker> <number> after the last round.');
+                + `that record still holds (${revision.describeHolding(holding.toHead)}), so it is not `
+                + `overwritten. Nothing more to record: ${revision.nextStep}`);
         }
-        await this.assertClean(repoRoot);
-        const currentHead = await this.git(repoRoot, ['rev-parse', 'HEAD']);
-        if (currentHead === snap.headSha || await this.git(repoRoot, ['diff', '--name-only', snap.headSha, currentHead]) === '') {
-            throw new InformAiError('wp-write-review-fixes: remediation must contain a committed, non-empty delta after the reviewed HEAD.');
-        }
+        const currentHead = await revision.recordableSince(snap.headSha);
         const raw = this.parseObject(json, 'wp-write-review-fixes: input must be one JSON object.');
         const agent = this.requiredText(raw, 'agent');
         const model = this.requiredText(raw, 'model');
@@ -297,8 +358,8 @@ export class ReviewRoundStateService {
      * The round's recorded fixes, or null when there are none that still hold: written from the reviewed
      * HEAD, to a later commit that is still in HEAD's history, covering exactly the round's red/orange set.
      */
-    async validFixes(repoRoot: string, summaryPath: string, snap: RoundSnapshot): Promise<ReviewRemediation | null> {
-        const record = await this.readFixes(repoRoot, summaryPath, snap.round);
+    async validFixes(revision: RevisionProvider, summaryPath: string, snap: RoundSnapshot): Promise<ReviewRemediation | null> {
+        const record = await this.readFixes(revision, summaryPath, snap.round);
         if (record === null || record.fromHead !== snap.headSha) return null;
         const blocking = this.blockingIds(summaryPath, snap);
         const ids = record.responses.map((r: RemediationResponse): string => r.checklistId);
@@ -311,11 +372,11 @@ export class ReviewRoundStateService {
      * "orange at <fromHead>, author-fixed in <toHead>, not re-reviewed: <resolution>". An orange with no
      * valid record is absent, and so still blocks.
      */
-    async orangeFixes(repoRoot: string, summaryPath: string, results: readonly ChecklistResult[]): Promise<Record<string, string>> {
+    async orangeFixes(revision: RevisionProvider, summaryPath: string, results: readonly ChecklistResult[]): Promise<Record<string, string>> {
         const out: Record<string, string> = {};
         for (const result of results) {
             if (result.status !== VERDICT_ORANGE || result.problem !== '') continue;
-            const record = await this.readFixes(repoRoot, summaryPath, result.round);
+            const record = await this.readFixes(revision, summaryPath, result.round);
             const response = record?.responses.find((r: RemediationResponse): boolean => r.checklistId === result.id);
             if (record === null || response === undefined) continue;
             out[result.id] = `orange at ${record.fromHead.slice(0, 8)}, author-fixed in ${record.toHead.slice(0, 8)}, `
@@ -359,14 +420,14 @@ export class ReviewRoundStateService {
     }
 
     /** A round's fix record, provided its `toHead` is still in HEAD's history; else null. */
-    private async readFixes(repoRoot: string, summaryPath: string, round: number): Promise<ReviewRemediation | null> {
+    private async readFixes(revision: RevisionProvider, summaryPath: string, round: number): Promise<ReviewRemediation | null> {
         const raw = this.readObject(this.fixesPath(summaryPath, round));
         if (raw === null) return null;
         const responses = this.responsesOrEmpty(raw['responses']);
         const fromHead = this.text(raw['fromHead']);
         const toHead = this.text(raw['toHead']);
         if (this.text(raw['agent']) === '' || this.text(raw['model']) === '' || responses.length === 0
-            || fromHead === '' || toHead === '' || fromHead === toHead || !(await this.isAncestorOfHead(repoRoot, toHead))) return null;
+            || fromHead === '' || toHead === '' || fromHead === toHead || !(await revision.holds(toHead))) return null;
         return new ReviewRemediation(this.text(raw['agent']), this.text(raw['model']), fromHead, toHead, responses);
     }
 
@@ -449,28 +510,8 @@ export class ReviewRoundStateService {
         }
     }
 
-    private async assertClean(repoRoot: string): Promise<void> {
-        const status = await this.git(repoRoot, ['status', '--porcelain', '--untracked-files=all']);
-        if (status !== '') throw new InformAiError('wp-write-review-fixes: commit every remediation and leave no staged, unstaged, or untracked files first.');
-    }
-
-    /**
-     * `git merge-base --is-ancestor`: exit 0 = yes, 1 = no. A `sha` git does not know (exit 128 with
-     * "Not a valid commit name") is also no — the commit is gone from this clone, so it is not in HEAD's
-     * history. Anything else is a real failure and refuses.
-     */
-    private async isAncestorOfHead(repoRoot: string, sha: string): Promise<boolean> {
-        const result = await this.gitProcess.run(['merge-base', '--is-ancestor', sha, 'HEAD'], repoRoot);
-        if (result.code === 0) return true;
-        if (result.code === 1 || /not a valid (commit|object) name/i.test(result.stderr)) return false;
-        const detail = result.stderr.trim() || `exit ${result.code}`;
-        throw new InformAiError(`Review-round Git command failed: git merge-base --is-ancestor ${sha} HEAD\n${detail}`);
-    }
-
-    private async git(repoRoot: string, args: string[]): Promise<string> {
-        const result = await this.gitProcess.run(args, repoRoot);
-        if (result.ok) return result.stdout.trim();
-        const detail = result.stderr.trim() || `exit ${result.code}`;
-        throw new InformAiError(`Review-round Git command failed: git ${args.join(' ')}\n${detail}`);
+    /** The PR flow's revisions: commits, judged by git in `repoRoot`. */
+    gitRevision(repoRoot: string): GitRevision {
+        return new GitRevision(repoRoot, this.gitProcess);
     }
 }

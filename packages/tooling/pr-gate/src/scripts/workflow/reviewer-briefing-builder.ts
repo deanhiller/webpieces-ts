@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { BriefedFile, ContextEntry, PrGateConfig, RequiredChecklist, ReviewerBriefing, ReviewJsonService } from '@webpieces/rules-config';
+import { BriefedFile, ContextEntry, DESIGN_STAGE, PrGateConfig, RequiredChecklist, ReviewerBriefing, ReviewJsonService } from '@webpieces/rules-config';
 import { toError } from '@webpieces/tooling-common/to-error';
 import { injectable, bindingScopeValues } from 'inversify';
 import { DiffManifest, DiffManifestEntry } from './diff-materializer';
@@ -30,6 +30,29 @@ export class ReviewerBriefingBuilder {
         for (const e of manifest.entries) entryByFile.set(e.file, e);
         return checklists.map((req: RequiredChecklist): ReviewerBriefing =>
             this.one(repoRoot, req, scan, entryByFile, diffDir, shared, manifest));
+    }
+
+    /**
+     * One DESIGN briefing per checklist (#1529): the same checklist doc and pre-resolved context as a diff
+     * review, over the design.json and the paths it declares instead of a materialized diff. A declared path
+     * that is not on disk yet is a file the design ADDS, and is briefed as such.
+     */
+    buildDesign(repoRoot: string, checklists: readonly RequiredChecklist[], designPath: string, config: PrGateConfig): ReviewerBriefing[] {
+        const shared = this.contextEntries(repoRoot, config);
+        return checklists.map((req: RequiredChecklist): ReviewerBriefing => {
+            const b = new ReviewerBriefing(req.reviewer.agentName, req.id, repoRoot);
+            b.stage = DESIGN_STAGE;
+            b.designPath = designPath;
+            b.docPath = req.doc.trim() === '' ? '' : path.resolve(repoRoot, req.doc);
+            b.myFiles = req.matchedFiles.map((declared: string): BriefedFile => {
+                const abs = path.resolve(repoRoot, declared.replace(/\/\*\*$/, ''));
+                return new BriefedFile(declared, '', fs.existsSync(abs) ? abs : '');
+            });
+            b.matchedPatterns = req.matchedPatterns;
+            b.required = req.required;
+            b.contextEntries = shared;
+            return b;
+        });
     }
 
     // eslint-disable-next-line @typescript-eslint/max-params

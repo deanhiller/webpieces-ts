@@ -144,6 +144,21 @@ published schema is open — so a controller leaking an internal field still fai
 implementation error. `McpOpenOutputSchema.feature.spec.ts` proves both halves with the official SDK
 `Client`.
 
+### A remote binding's result is read tolerantly (#1525)
+
+A `McpApiBinding.remote(...)` result is another service's HTTP response, and that service deploys on
+its own schedule — during a bottom-up release it runs a contract one release newer than this MCP
+server for hours, and after a per-service rollback for days. So, for a REMOTE binding only, the
+server projects the result onto the compiled `outputSchema` before validating it
+(`ApiJsonSchema.dropUndeclaredKeys`): every undeclared key is dropped at every depth, objects inside
+arrays included, and each dropped path is logged once per process per `Api.method`
+(`MCP tool <name> (<Api>.<method>) dropped undeclared key $.orders[].shard ...`). Typed maps and
+explicitly open objects (`JsonValueDto`) keep every key. Then the same strict validation runs, so a
+missing required field, a wrong type, a null in a non-nullable field and an unknown enum value still
+fail the call. Adding an ENUM value to a response an MCP server binds remotely therefore requires that
+MCP server to deploy first. A LOCAL binding is not projected: an undeclared key from this process's own
+controller is still an implementation error. `McpRemoteTolerantReader.feature.spec.ts` proves it.
+
 ### An optional field returned as `null` is sent absent (#1496)
 
 An optional DTO field (`organizationId?: string`) publishes as absent-or-a-value, never `null`. A row

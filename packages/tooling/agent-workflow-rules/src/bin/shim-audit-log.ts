@@ -1,4 +1,4 @@
-import { LOGS_STATE_DIR, WORKTREE_STATE_DIR, WEBPIECES_TMP_DIR } from '@webpieces/tooling-common';
+import { LOGS_STATE_DIR, WEBPIECES_TMP_DIR } from '@webpieces/tooling-common';
 import { L0_SHIM_STREAM } from '../core/log-streams';
 import { AI_TYPES } from '@webpieces/hook-runtime';
 
@@ -161,8 +161,8 @@ export const SHIM_LOG_PRINTF =
     + `${SHIM_LOG_FIELDS.map((f: ShimLogField): string => f.shValue).join(' ')} >> "$_wp_f"`;
 
 /**
- * Shell fragment: derive WHERE this call's log belongs — the sh TWIN of `DotWebpieces.local()` +
- * `worktreeName()` + `primaryRoot()` in @webpieces/rules-config.
+ * Shell fragment: derive WHERE this call's log belongs — the sh TWIN of `DotWebpieces.tree()` +
+ * `worktreeName()` + `primaryRoot()` in @webpieces/tooling-common.
  *
  * sh cannot import TypeScript, so this derivation is duplicated by necessity; the mitigation is
  * `shim-audit-log.spec.ts`, which runs THIS function through a real /bin/sh in real git worktrees and
@@ -233,7 +233,11 @@ export const RESOLVE_LOG_DIR_SH = `wp_resolve_log_dir() {
     # git's OWN name for the worktree (the basename of <primary>/.git/worktrees/<name>), not the
     # directory's basename — two worktrees under different parents may share a directory name.
     WP_TREE="\${_wp_gd##*/}"
-    WP_LOG_DIR="$_wp_primary/${WEBPIECES_TMP_DIR}/${WORKTREE_STATE_DIR}/$WP_TREE/${LOGS_STATE_DIR}"
+    # The WORKTREE's own root — the directory whose \`.git\` FILE the walk stopped at — exactly as
+    # DotWebpieces.tree() resolves it: a live worktree keeps every log in its own .webpieces (#1530).
+    _wp_top="$_wp_d"
+    case "$_wp_top" in /*) : ;; *) _wp_top="$WP_CWD/$_wp_top" ;; esac
+    WP_LOG_DIR="$_wp_top/${WEBPIECES_TMP_DIR}/${LOGS_STATE_DIR}"
   fi
 }`;
 

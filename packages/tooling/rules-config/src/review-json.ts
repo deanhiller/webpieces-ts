@@ -9,6 +9,7 @@ import { toError } from '@webpieces/tooling-common/to-error';
 import { SummaryJsonSchemaRenderer } from './summary-json-schema-renderer';
 import { AddressedIssuesParser } from './addressed-issues-parser';
 import { VerdictSchemaRenderer } from './verdict-schema-renderer';
+import { PR_STAGE, ReviewStageName } from './review-stage';
 import { ChecklistOverride, ChecklistOverrideService, checklistOverrideService } from './checklist-override';
 import {
     VERDICT_GREEN,
@@ -86,13 +87,12 @@ export class ReviewJsonService {
         private readonly overrides: ChecklistOverrideService = checklistOverrideService,
     ) {}
 
-    // The per-feature PR working dir: `<worktree>/.webpieces/pr-review/<feature>`. AI-WRITABLE scope,
-    // not local() — an agent AUTHORS summary.json here, and each reviewer subagent authors its own
-    // review-round<N>-<id>.json beside it. A worktree-isolated agent's Write is refused for any path under the
-    // shared checkout, which is where local() puts this, so local() made both files unwritable by the
-    // very agents the flow instructs to write them. See DotWebpieces.aiFacing() for the full account.
+    // The per-feature PR working dir: `<tree>/.webpieces/pr-review/<feature>`. An agent AUTHORS
+    // summary.json here, and each reviewer subagent authors its own review-round<N>-<id>.json beside it —
+    // which is why it must be inside the tree: a worktree-isolated agent's Write is refused for any path
+    // under the shared checkout. See DotWebpieces.tree().
     prDirFor(repoRoot: string, featureName: string): string {
-        return this.dotDir.aiFacingFile(repoRoot, PR_REVIEW_DIR, featureName);
+        return this.dotDir.treeFile(repoRoot, PR_REVIEW_DIR, featureName);
     }
 
     // Absolute path of the summary.json for a feature — beside pr-body.md, keyed by branch name.
@@ -574,7 +574,7 @@ export class ReviewJsonService {
                 // exemption: once an optional reviewer RUNS, its refusal counts.
                 if (!req.required) continue;
                 const doc = req.doc.trim() !== '' ? ` Read: ${req.doc}.` : '';
-                errors.push(`Checklist "${req.id}" MATCHED this diff but has no verdict. Spawn the "${req.reviewer.agentName}" subagent to review it; ` + `IT submits the verdict with ${this.submitCommand(req.id)} — nobody writes ${this.checklistFileName(req.id)} by hand.${doc}`);
+                errors.push(`Checklist "${req.id}" MATCHED this diff but has no verdict. Spawn the "${req.reviewer.agentName}" subagent to review it; ` + `IT submits the verdict with ${this.submitCommand(req.id, PR_STAGE)} — nobody writes ${this.checklistFileName(req.id)} by hand.${doc}`);
             }
         }
         return errors;
@@ -595,13 +595,13 @@ export class ReviewJsonService {
      * file, and the complaint raised against a malformed verdict — now comes from here. It ends with the
      * ONE way a verdict is submitted (`wp-write-review`, issue #863), never a file path to write.
      */
-    renderVerdictSchema(id: string, indent = '      '): string {
-        return new VerdictSchemaRenderer().render(id, indent);
+    renderVerdictSchema(id: string, stage: ReviewStageName, indent = '      '): string {
+        return new VerdictSchemaRenderer().render(id, stage, indent);
     }
 
     /** THE command that submits one checklist's verdict (issue #863) — see VerdictSchemaRenderer. */
-    submitCommand(id: string): string {
-        return new VerdictSchemaRenderer().submitCommand(id);
+    submitCommand(id: string, stage: ReviewStageName): string {
+        return new VerdictSchemaRenderer().submitCommand(id, stage);
     }
 
     // Unreadable objects retain their format complaint; absent/unparseable verdicts return null.
@@ -647,7 +647,7 @@ export class ReviewJsonService {
     ): string {
         // The ONE renderer — see renderVerdictSchema. A second copy here is what let the old `success` shape
         // survive in print after it was removed from the parser.
-        const shape = this.renderVerdictSchema(id);
+        const shape = this.renderVerdictSchema(id, PR_STAGE);
         if ('override' in raw) {
             return (
                 `Checklist "${id}" wrote its verdict with the MOVED "override" field. A ship-anyway ` +

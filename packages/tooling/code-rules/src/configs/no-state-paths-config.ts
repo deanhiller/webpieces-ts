@@ -14,8 +14,8 @@ export const DEFAULT_TEMPLATE_DIRS: readonly string[] = ['packages/tooling/rules
  * The path prefixes that must never be RESTATED in a generated doc, only computed.
  *
  * `.webpieces/` is the whole webpieces state tree, and every path under it is per-tree: a linked
- * worktree's state lives at `<primary>/.webpieces/worktrees/<name>/…`, so the relative spelling names
- * a file that does not exist there.
+ * worktree's state lives in its own root while it lives and at `<primary>/.webpieces/worktrees/<name>/…`
+ * once archived, so a relative spelling read from anywhere else names a file that does not exist there.
  */
 export const DEFAULT_BANNED_STATE_PATH_PREFIXES: readonly string[] = ['.webpieces/'];
 

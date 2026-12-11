@@ -85,10 +85,11 @@ describe('no doc or message names a wp-* command that does not exist', () => {
         const bins = declaredBins(pkg)
             .filter((b: string): boolean => b.startsWith('wp-start-') || b.startsWith('wp-finish-'));
         // If this ever drops below the flow bins, the scan below has stopped protecting anything.
-        // `wp-start-push-dev` / `wp-finish-push-dev` are the dev-deploy flow's stages ① and ③ (#1403).
+        // `wp-start-push-dev` / `wp-finish-push-dev` are the dev-deploy flow's stages ① and ③ (#1403);
+        // `wp-start-work` is how a piece of work starts, and `wp-finish-design` ends its design phase (#1529).
         expect(bins.sort()).toEqual([
-            'wp-finish-push-dev', 'wp-finish-update', 'wp-finish-upsert-pr',
-            'wp-start-push-dev', 'wp-start-update', 'wp-start-upsert-pr',
+            'wp-finish-design', 'wp-finish-push-dev', 'wp-finish-update', 'wp-finish-upsert-pr',
+            'wp-start-push-dev', 'wp-start-update', 'wp-start-upsert-pr', 'wp-start-work',
         ]);
         return new Set(bins);
     }
@@ -117,10 +118,12 @@ describe('no doc or message names a wp-* command that does not exist', () => {
     // `wp-review-upsert-pr` is the command every review instruction points AT, so a doc that misspells it
     // sends the AI to a bin that does not exist — the same failure this describe() block exists to prevent,
     // for a command the flow-bin regex above does not cover.
-    it('every wp-review* token in tracked .ts/.md files is exactly the real bin', () => {
+    it('every wp-review* token in tracked .ts/.md files is exactly a real bin', () => {
         expect(prGateBins(repoRoot)).toContain('wp-review-upsert-pr');
         // A trailing hyphen means it is a PREFIX, not a command (e.g. a mkdtempSync temp-dir prefix).
-        expect(offendingTokens(repoRoot, /\bwp-review[a-z0-9-]*/g, 'wp-review-upsert-pr')).toEqual([]);
+        // `wp-review-design` is the design phase's review (#1529).
+        expect(prGateBins(repoRoot)).toContain('wp-review-design');
+        expect(offendingTokens(repoRoot, /\bwp-review[a-z0-9-]*/g, ['wp-review-upsert-pr', 'wp-review-design'])).toEqual([]);
     });
 
     // `wp-checklist` was RENAMED to `wp-review-upsert-pr` — the bin is GONE, so any surviving mention sends
@@ -128,7 +131,7 @@ describe('no doc or message names a wp-* command that does not exist', () => {
     // "I think I got them all" into a failing test that names each one.
     it('no tracked .ts/.md file still mentions the removed wp-checklist bin', () => {
         expect(prGateBins(repoRoot)).not.toContain('wp-checklist');
-        expect(offendingTokens(repoRoot, /\bwp-checklist[a-z0-9-]*/g, '')).toEqual([]);
+        expect(offendingTokens(repoRoot, /\bwp-checklist[a-z0-9-]*/g, [])).toEqual([]);
     });
 
 });
@@ -198,11 +201,11 @@ function prGateBins(repoRoot: string): string[] {
 }
 
 /**
- * Every `<file>:<line>  <token>` where `pattern` matched something that is not `allowed`. Pass '' for
+ * Every `<file>:<line>  <token>` where `pattern` matched something not in `allowed`. Pass [] for
  * `allowed` to ban the whole prefix. This spec file is skipped — it necessarily names the tokens it bans.
  */
 // webpieces-disable no-function-outside-class -- test helper, beside the specs that use it
-function offendingTokens(repoRoot: string, pattern: RegExp, allowed: string): string[] {
+function offendingTokens(repoRoot: string, pattern: RegExp, allowed: readonly string[]): string[] {
     const files = execFileSync('git', ['ls-files', '*.ts', '*.md'], { cwd: repoRoot, encoding: 'utf8' })
         .split('\n')
         .filter((f: string): boolean => f !== '' && !f.endsWith('sync-flow-guidance.spec.ts'));
@@ -212,7 +215,7 @@ function offendingTokens(repoRoot: string, pattern: RegExp, allowed: string): st
         lines.forEach((line: string, i: number): void => {
             for (const token of stripDocLinks(line).match(pattern) ?? []) {
                 // A trailing hyphen means it is a PREFIX, not a command — e.g. a mkdtempSync dir prefix.
-                if (token !== allowed && !token.endsWith('-')) bad.push(`${file}:${i + 1}  ${token}`);
+                if (!allowed.includes(token) && !token.endsWith('-')) bad.push(`${file}:${i + 1}  ${token}`);
             }
         });
     }

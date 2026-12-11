@@ -1,5 +1,6 @@
 import { BRANCH_RETENTIONS, BRANCH_RETENTION_ARCHIVE_TAG, BRANCH_RETENTION_DELETE, BRANCH_RETENTION_KEEP } from '@webpieces/repo-workflow-core';
 import { ChecklistValidator } from './checklist-validator';
+import { ConfigBlock, PR_GATE_BLOCK } from './config-block';
 import {
     ChecklistDefinition, DEFAULT_REVIEWER_AGENT_NAME, RawChecklistItem, REVIEWER_AGENTS_PLACEHOLDER,
     ReviewerAgentPolicy, toChecklist,
@@ -36,21 +37,24 @@ export function validateNoGateSaltRationale(s: Record<string, unknown>): string[
     ];
 }
 
-const CHECKLIST_EXAMPLE = (
-    'Example:\n' +
-    '    "checklists": [\n' +
-    '      { "id": "db-migrations",\n' +
-    '        "doc": ".claude/review/db-migrations.md",\n' +
-    '        "patterns": ["**/migrations/**", "**/*.sql"],\n' +
-    '        "required": true }\n' +
-    '    ]\n' +
-    '  "id" names the checklist and keys its review-round<N>-<id>.json. Every checklist is reviewed by the\n' +
-    '  webpieces-reviewer agent (or your own: "overrideReviewerAgent": true + "reviewerAgentName"), against\n' +
-    '  its own "doc" (REQUIRED, REPO-relative). Omit "patterns" (or use []) to run on every PR.\n' +
-    '  "required" is MANDATORY on every entry: true blocks the PR until the reviewer passes; false makes\n' +
-    '  it an OPTIONAL review the human is offered and may decline (but if they DO run it, a red verdict\n' +
-    '  still blocks).'
-);
+// The copy-paste checklist example, worded for the block it is printed about (PR_GATE_BLOCK reproduces the
+// text this example always had).
+// webpieces-disable no-function-outside-class -- pure message renderer beside the validators that print it
+function checklistExample(block: ConfigBlock): string {
+    return (
+        'Example:\n' +
+        '    "checklists": [\n' +
+        '      { "id": "db-migrations",\n' +
+        '        "doc": ".claude/review/db-migrations.md",\n' +
+        '        "patterns": ["**/migrations/**", "**/*.sql"],\n' +
+        '        "required": true }\n' +
+        '    ]\n' +
+        '  "id" names the checklist and keys its review-round<N>-<id>.json. Every checklist is reviewed by the\n' +
+        '  webpieces-reviewer agent (or your own: "overrideReviewerAgent": true + "reviewerAgentName"), against\n' +
+        `  its own "doc" (REQUIRED, REPO-relative). ${block.patternsOmitted}\n` +
+        block.requiredExample
+    );
+}
 
 // The label every RETIRED checklist-entry key is filed under in RETIRED_CONFIG_KEYS.
 export const CHECKLIST_ENTRY_LABEL = '[pr-gate.checklists]';
@@ -70,10 +74,10 @@ export const CHECKLIST_ENTRY_LABEL = '[pr-gate.checklists]';
  */
 // webpieces-disable no-any-unknown -- `value` is opaque consumer JSON until narrowed below
 // webpieces-disable no-function-outside-class -- module-level config validator, matches the rest of this file
-export function validateChecklistsSection(value: unknown, repoRoot?: string): string[] {
-    if (Array.isArray(value)) return validateChecklistArray(value, repoRoot);
-    if (typeof value === 'object' && value !== null && 'doc' in value) return [legacyManifestError(value)];
-    return [`[pr-gate] "checklists" must be an ARRAY of { "id", "doc", "patterns"?, "required" }. ${CHECKLIST_EXAMPLE}`];
+export function validateChecklistsSection(value: unknown, block: ConfigBlock, repoRoot?: string): string[] {
+    if (Array.isArray(value)) return validateChecklistArray(value, block, repoRoot);
+    if (typeof value === 'object' && value !== null && 'doc' in value) return [legacyManifestError(value, block)];
+    return [`${block.tag} "checklists" must be an ARRAY of { "id", "doc", "patterns"?, "required" }. ${checklistExample(block)}`];
 }
 
 /**
@@ -83,18 +87,18 @@ export function validateChecklistsSection(value: unknown, repoRoot?: string): st
  */
 // webpieces-disable no-any-unknown -- narrowing the opaque checklists section to read the old `doc` key
 // webpieces-disable no-function-outside-class -- module-level config validator, matches the rest of this file
-function legacyManifestError(value: object): string {
+function legacyManifestError(value: object, block: ConfigBlock): string {
     const doc = (value as Record<string, unknown>)['doc'];
     const docRel = typeof doc === 'string' && doc.trim() !== '' ? doc : '<your review index doc>';
     return (
-        `[pr-gate] "checklists" is the REMOVED { "doc": "${docRel}" } shape. The checklist array no longer lives in\n` +
+        `${block.tag} "checklists" is the REMOVED { "doc": "${docRel}" } shape. The checklist array no longer lives in\n` +
         `  an HTML comment inside a markdown doc — put it directly in webpieces.config.json:\n` +
         `    1. Open "${docRel}" and copy the JSON array out of its <!-- webpieces:checklists [...] --> comment.\n` +
         `    2. Replace  "checklists": { "doc": "${docRel}" }  with  "checklists": <that array>.\n` +
         `    3. Rewrite each entry's "doc" to be REPO-relative — they used to resolve relative to\n` +
         `       "${docRel}", so a bare "db-migrations.md" becomes e.g. ".claude/review/db-migrations.md".\n` +
         `    4. Delete the <!-- webpieces:checklists ... --> comment from "${docRel}"; keep the prose.\n` +
-        `  ${CHECKLIST_EXAMPLE}`
+        `  ${checklistExample(block)}`
     );
 }
 
@@ -113,21 +117,19 @@ function legacyManifestError(value: object): string {
  */
 // webpieces-disable no-any-unknown -- one opaque checklist entry, narrowed by the typeof guards here
 // webpieces-disable no-function-outside-class -- module-level config validator, matches the rest of this file
-function requiredKeyErrors(e: Record<string, unknown>, i: number): string[] {
+function requiredKeyErrors(e: Record<string, unknown>, i: number, block: ConfigBlock): string[] {
     const name = typeof e['id'] === 'string' && e['id'].trim() !== '' ? ` ("${e['id']}")` : '';
     if (e['required'] === undefined) {
         return [
-            `[pr-gate] checklists[${i}]${name} is missing "required". Every checklist must state one — there is\n` +
+            `${block.tag} checklists[${i}]${name} is missing "required". Every checklist must state one — there is\n` +
             `  no default, in either direction.\n` +
-            `    "required": true   → BLOCKING. wp-finish-upsert-pr refuses the PR until this reviewer passes.\n` +
-            `                         This is what every checklist did before this key existed.\n` +
-            `    "required": false  → OPTIONAL. When it matches the diff, wp-review-upsert-pr offers it and the\n` +
-            `                         human may decline it. If they DO run it, a red verdict still blocks.\n` +
-            `  ${CHECKLIST_EXAMPLE}`,
+            `    "required": true   → ${block.requiredTrue}\n` +
+            `    "required": false  → ${block.requiredFalse}\n` +
+            `  ${checklistExample(block)}`,
         ];
     }
     if (typeof e['required'] !== 'boolean') {
-        return [`[pr-gate] checklists[${i}]${name}.required must be a boolean (true = blocking, false = optional) — not a string or number.`];
+        return [`${block.tag} checklists[${i}]${name}.required must be a boolean (true = blocking, false = optional) — not a string or number.`];
     }
     return [];
 }
@@ -136,19 +138,19 @@ function requiredKeyErrors(e: Record<string, unknown>, i: number): string[] {
 // `checklists[i]` message. A RETIRED key (the per-entry `subagent`) is reported with its migration edit.
 // webpieces-disable no-any-unknown -- one opaque checklist entry, narrowed per-field below
 // webpieces-disable no-function-outside-class -- module-level config validator, matches the rest of this file
-function checklistEntryErrors(e: Record<string, unknown>, i: number): string[] {
+function checklistEntryErrors(e: Record<string, unknown>, i: number, block: ConfigBlock): string[] {
     const errors = retiredKeyErrorsIn(e, CHECKLIST_ENTRY_LABEL).map((m: string): string => `checklists[${i}] ${m}`);
     if (e['id'] !== undefined && typeof e['id'] !== 'string') {
-        errors.push(`[pr-gate] checklists[${i}].id must be a string — the checklist's name; it keys review-round<N>-<id>.json.`);
+        errors.push(`${block.tag} checklists[${i}].id must be a string — the checklist's name; it keys review-round<N>-<id>.json.`);
     }
     if (e['doc'] !== undefined && typeof e['doc'] !== 'string') {
-        errors.push(`[pr-gate] checklists[${i}].doc must be a string — the REPO-relative path to the checklist's guidance doc.`);
+        errors.push(`${block.tag} checklists[${i}].doc must be a string — the REPO-relative path to the checklist's guidance doc.`);
     }
     // webpieces-disable no-any-unknown -- opaque array element, narrowed by the typeof guard
     if (e['patterns'] !== undefined && !(Array.isArray(e['patterns']) && e['patterns'].every((p: unknown): boolean => typeof p === 'string'))) {
-        errors.push(`[pr-gate] checklists[${i}].patterns must be a string[] of path globs (omit or [] to run on every PR).`);
+        errors.push(`${block.tag} checklists[${i}].patterns must be a string[] of path globs (omit or [] to run on every PR).`);
     }
-    errors.push(...requiredKeyErrors(e, i));
+    errors.push(...requiredKeyErrors(e, i, block));
     return errors;
 }
 
@@ -157,18 +159,18 @@ function checklistEntryErrors(e: Record<string, unknown>, i: number): string[] {
 // and is validated once, beside `overrideReviewerAgent` / `reviewerAgentName`, by validateReviewerAgentKeys.
 // webpieces-disable no-any-unknown -- opaque consumer JSON entries, narrowed per-field below
 // webpieces-disable no-function-outside-class -- module-level config validator, matches the rest of this file
-function validateChecklistArray(value: readonly unknown[], repoRoot?: string): string[] {
+function validateChecklistArray(value: readonly unknown[], block: ConfigBlock, repoRoot?: string): string[] {
     const errors: string[] = [];
     const items: RawChecklistItem[] = [];
     // webpieces-disable no-any-unknown -- each array entry is opaque consumer JSON, narrowed field-by-field below
     value.forEach((entry: unknown, i: number): void => {
         if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
-            errors.push(`[pr-gate] checklists[${i}] must be an object { "id", "doc", "patterns"?, "required" }.`);
+            errors.push(`${block.tag} checklists[${i}] must be an object { "id", "doc", "patterns"?, "required" }.`);
             return;
         }
         // webpieces-disable no-any-unknown -- narrowing one opaque checklist entry
         const e = entry as Record<string, unknown>;
-        errors.push(...checklistEntryErrors(e, i));
+        errors.push(...checklistEntryErrors(e, i, block));
         // Only the fields that passed their type check reach toChecklist — the wrong-typed ones already
         // have their own error above, and must not crash the id/doc checks below.
         items.push({
@@ -180,7 +182,7 @@ function validateChecklistArray(value: readonly unknown[], repoRoot?: string): s
     // The reviewer policy plays no part in these checks (ids and docs), so a placeholder is bound here.
     const placeholder = new ReviewerAgentPolicy('', REVIEWER_AGENTS_PLACEHOLDER);
     const defs = items.map((item: RawChecklistItem): ChecklistDefinition => toChecklist(item, placeholder));
-    return [...errors, ...new ChecklistValidator().validate(repoRoot, defs)];
+    return [...errors, ...new ChecklistValidator().validate(repoRoot, defs, block)];
 }
 
 export const REVIEWER_AGENT_NAME_KEY = 'reviewerAgentName';
@@ -234,7 +236,7 @@ export function validateReviewerAgentKeys(s: Record<string, unknown>, repoRoot?:
             `  • set "${OVERRIDE_REVIEWER_AGENT_KEY}": true beside it to review with your own agent.`);
     }
     const agentKeysValid = errors.length === 0;
-    errors.push(...reviewerAgentsErrors(s));
+    errors.push(...reviewerAgentsErrors(s, PR_GATE_BLOCK));
     errors.push(...maxReviewerRoundsErrors(s));
     // A disabled project never spawns this agent, so requiring its file would make `0` an incomplete opt-out.
     if (repoRoot !== undefined && agentKeysValid && s[REVIEWER_AGENTS_KEY] !== 0) {
@@ -274,14 +276,14 @@ function maxReviewerRoundsErrors(s: Record<string, unknown>): string[] {
  */
 // webpieces-disable no-any-unknown -- the already-narrowed opaque pr-gate section; one key is read
 // webpieces-disable no-function-outside-class -- module-level config validator, matches the rest of this file
-function reviewerAgentsErrors(s: Record<string, unknown>): string[] {
+export function reviewerAgentsErrors(s: Record<string, unknown>, block: ConfigBlock): string[] {
     const max = s[REVIEWER_AGENTS_KEY];
     if (!(REVIEWER_AGENTS_KEY in s)) {
         return [
-            `[pr-gate] Missing required field "${REVIEWER_AGENTS_KEY}" — the MOST reviewer subagents one review ` +
-            `round may use. Add this line to commands.pr-gate in webpieces.config.json:\n` +
+            `${block.tag} Missing required field "${REVIEWER_AGENTS_KEY}" — the MOST reviewer subagents one review ` +
+            `round may use. Add this line to ${block.path} in webpieces.config.json:\n` +
             `    "${REVIEWER_AGENTS_KEY}": 1,\n` +
-            `  0 = reviewer-agent reviews are disabled for this project while the build and PR gate stay active. ` +
+            `  0 = ${block.reviewerAgentsZero}. ` +
             `1 = ONE subagent reviews every owed checklist (cheapest enabled setting; it is handed each checklist's ` +
             `instructions file and still writes one verdict file per checklist). A HIGHER number buys independent readers — ` +
             `set it to your checklist count for one subagent each — at that many times the tokens per PR. There is ` +
@@ -291,8 +293,8 @@ function reviewerAgentsErrors(s: Record<string, unknown>): string[] {
     }
     if (!(typeof max === 'number' && Number.isInteger(max) && max >= 0)) {
         return [
-            `[pr-gate] "${REVIEWER_AGENTS_KEY}" = ${JSON.stringify(max)} is not valid — it must be a nonnegative integer: ` +
-            `0 disables reviewer-agent reviews for this project while leaving the build and PR gate active; a positive ` +
+            `${block.tag} "${REVIEWER_AGENTS_KEY}" = ${JSON.stringify(max)} is not valid — it must be a nonnegative integer: ` +
+            `0 = ${block.reviewerAgentsZero}; a positive ` +
             `value is the MOST reviewer subagents one review round may use, with owed checklists grouped across them.`,
         ];
     }

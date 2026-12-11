@@ -1,60 +1,10 @@
 /**
- * THE validation-failure banner for webpieces.config.json.
- *
- * ## The invariant: there is exactly ONE cure
- *
- * Every error this banner carries came from VALIDATING webpieces.config.json, so the file is the
- * defect and editing it is the fix. That is the whole instruction. Editing it is unconditionally
- * allowed (L0 allowlist entry 2) even while it is invalid, so the cure is always reachable.
- *
- * The banner this replaces printed a FIXED four-step "FIX ORDER" that led with `pnpm install`, and each
- * of those steps was wrong in its own way:
- *
- *   - `pnpm install` CANNOT help. The committed shim (templates/ai-hook.sh) runs the guard bin only
- *     under `[ -x "$BIN" ] && [ -z "$DRIFT_PKG" ]`, and DRIFT_PKG is set by comparing every exact-pinned
- *     `@webpieces/*` spec in the root package.json against the installed version (a `catalog:` spec is
- *     resolved through pnpm-lock.yaml first). So the validator only ever runs when package.json and
- *     node_modules ALREADY agree: nothing is out of date to install. It is not a first step, it is a
- *     detour — and it is the detour that sent an agent down the wrong path in the incident that
- *     produced this rewrite. The one gap: the drift check skips RANGE specs (`^`, `~`, `workspace:*`),
- *     so a repo pinning with ranges is outside that guarantee. This repo pins exactly
- *     (validate-versions-locked).
- *   - "Retry your command" was not a fix step at all. Retrying is implied by the first line.
- *   - A fourth step prescribed an installer flag as a competing "edit the config" command. That flag no
- *     longer exists, and the paragraph that offered it is gone with it: the banner names ONE action, and
- *     an optional second command is how a reader comes to believe there is a choice to make.
- *
- * ## Why the negative instruction is here
- *
- * The failure mode was not a missing instruction, it was a generic ordered list — which is exactly how
- * an agent picks the wrong step. So the banner states what NOT to do as plainly as what to do: do not
- * run `pnpm install`. That is the only DO-NOT left, and it is the only one there was ever evidence for.
- *
- * ## The delete advice used to be INVERTED, and that inversion cost a consumer a day
- *
- * This banner used to say "Do NOT delete a key just because it is reported unknown", steering the reader
- * at the stale-PIN case first. That is backwards. A key the running validator has no schema for controls
- * NOTHING; leaving it in place is dead config that reads as live config to the next reader, and for a
- * RETIRED key deleting it is the entire fix. The sentence told the reader not to do the one thing that
- * works, for a key (`whole-repo-build-guard`) whose own retirement instruction is "DELETE this entry".
- *
- * So deletion is now the PRIMARY cure and it is MECHANICAL — `PRUNE_UNKNOWN_COMMAND` strips every unknown
- * key — while the stale pin is a secondary note. The stale pin can afford to be secondary because it is
- * not this banner's job at all: the version-drift guard in the shim compares the pin against the installed
- * version BEFORE exec'ing the validator, and on drift it denies every tool call with its own message and
- * its own cure. Reaching this banner is therefore evidence that no drift was detected.
- *
- * ## Nothing here is conditional
- *
- * The banner is the SAME for one error and for twenty: the bullets change, the instruction does not. It
- * names no installer command at all — a unit test asserts that — because every error it can carry is
- * cured by editing the file the errors came from.
- *
- * The markers below are the phrases the message builders (retired-config-keys.ts,
- * commands-section-validators.ts, validate-config.ts) embed rather than re-type, so a message and the
- * phrase other code searches for cannot drift apart.
+ * Validation stays fail-closed. Diagnostics name the repository whose config was loaded before
+ * suggesting a repair: an explicit tool workdir may target a different repo from the caller's.
+ * Confirming that target and checking supported stale-checkout recovery precede policy edits.
  */
 
+import * as path from 'node:path';
 import { PRUNE_UNKNOWN_COMMAND } from './constants';
 
 /**
@@ -74,20 +24,33 @@ export const RETIRED_KEY_MARKER = 'is a RETIRED webpieces.config.json key';
 export const RETIRED_TOP_LEVEL_MARKER = 'block is RETIRED';
 
 /**
- * Assemble the banner: the errors, then the ONE cure, then the warnings. Nothing else belongs here —
- * see the module comment.
+ * Assemble a target-scoped diagnostic, validation errors and repair guidance.
  */
-// webpieces-disable no-function-outside-class -- sibling string builder in this module
 // webpieces-disable max-lines-new-methods -- one contiguous string literal; splitting it hides the message
-export function formatConfigErrorsBanner(errors: readonly string[]): string {
+// webpieces-disable no-function-outside-class -- public pure banner formatter shared by validators
+export function formatConfigErrorsBanner(errors: readonly string[], configPath: string): string {
+    const file = path.resolve(configPath),
+        root = path.dirname(file);
     return (
         // No "then retry". Retrying is not a fix STEP — the old banner spent one of its four numbered
         // steps on it, which is how "run the command again" came to look like a candidate cure.
+        `Blocked: invalid configuration for the repository targeted by this command.\n` +
+        `Target repository: ${root}\nConfig file: ${file}\n\n` +
         `webpieces.config.json has ${errors.length} validation error(s) — fix ALL of them:\n\n` +
         errors.map((e: string): string => `  • ${e}`).join('\n') +
-        `\n\n👉 THE FIX: edit webpieces.config.json and apply every • above. Each bullet names the exact ` +
+        `\n\nConfirm this is the intended repository before changing policy. This refusal concerns only ` +
+        `this target; it does not invalidate another repository's configuration. If the target is ` +
+        `unintended, return to the intended checkout instead of editing this config.\n` +
+        `If this checkout is stale, current main may already contain the policy. Use the supported ` +
+        `repository recovery/synchronization workflow before inventing another config change; this ` +
+        `does not bypass validation.\n` +
+        `For an intended, current target, choose policy in its owning primary checkout. A worktree ` +
+        `agent should coordinate that policy change with its owning coordinator. Do not copy another ` +
+        `repository's policy or disable design review automatically.\n` +
+        `Client design review uses the client's installed Webpieces tooling and its own config; ` +
+        `it requires no upstream Webpieces source checkout.\n\n👉 THE FIX: edit webpieces.config.json and apply every • above. Each bullet names the exact ` +
         `change to make, and editing this file is ALWAYS allowed through the guard — including right ` +
-        `now, while it is invalid. There is no other step.\n` +
+        `now, while it is invalid. Apply this repair only after confirming the target above.\n` +
         `  • Do NOT run \`pnpm install\` — it cannot help. The guards only run when package.json and ` +
         `node_modules already agree, so there is nothing out of date to install. (Only exception: ` +
         `@webpieces deps pinned with a RANGE — ^ / ~ / workspace:* — which drift detection skips. This ` +
@@ -104,6 +67,6 @@ export function formatConfigErrorsBanner(errors: readonly string[]): string {
         `  • A MACHINE-LOCAL setting does not belong in this file at all. Those live in ` +
         `~/.webpieces/config.json under "experimental" — an optional file tracked by no repo, whose absence ` +
         `is the default behaviour. Delete the key here and put it there.` +
-        `\n\nBackground: .webpieces/instruct-ai/${CONFIG_POLICY_DOC}`
+        `\n\nBackground: ${path.join(root, '.webpieces/instruct-ai', CONFIG_POLICY_DOC)}`
     );
 }

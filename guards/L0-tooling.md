@@ -170,11 +170,13 @@ to carry the first.
 | `DENY-STALE` | fault D, not on the allowlist — BLOCK_AI_CURE |
 | `DENY-BROKEN` | fault K, not on the allowlist — BLOCK_AI_CURE |
 
-It lands in the log directory of the tree the CALL was made in, centralized under the primary clone
-so that removing a worktree does not take its audit trail with it:
+It lands in the log directory of the tree the CALL was made in. A linked worktree keeps it in its
+own state dir while it lives; when its work reaches a PR, and again just before it is reaped, that
+state is moved into the primary clone so removing the worktree does not take its audit trail with it:
 
 ```
-<primary>/.webpieces/worktrees/<tree>/logs/L0-shim/<session>-<agent|coordinator>-<binName>.log
+<worktree>/.webpieces/logs/L0-shim/<session>-<agent|coordinator>-<binName>.log   # a live linked worktree
+<primary>/.webpieces/worktrees/<tree>/logs/L0-shim/<session>-<agent|coordinator>-<binName>.log   # …once archived
 <primary>/.webpieces/logs/L0-shim/<session>-<agent|coordinator>-<binName>.log   # from the primary clone itself
 ```
 
