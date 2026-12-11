@@ -369,3 +369,24 @@ replace independent harness provenance. Existing published reviews are not backf
 Use `pnpm wp-recover-review --from <original-review-directory> --pr <number>` to validate a published historical review in another checkout or an extracted archive. Its default is a read-only dry run; `--apply` performs the validated tool-owned restoration. The source must be the original directory for this feature identity and contain the published PR body and stage contexts, receipt, verdicts/provenance, original diff/instructions and ORANGE author fixes. The source PR URL and published head must match the live open PR. Required contexts, manifest, combined/per-file diffs and every frozen-roster instructions file are validated before writes. Each artifact keeps its own SHA and must lie on the reviewed-to-published ancestry chain; later author-fix artifacts are not relabeled as the original review. The original scope is independently recomputed from immutable reviewed Git objects and the checklist configuration at that SHA, then compared to recorded canonical scope hashes. Conflicting destination files, symlinks, invalid hashes or incomplete required rosters refuse recovery.
 
 This command preserves original reviewer identities, historical reviewed SHA, frozen roster, rounds and fixes. It does not create a review or reset an exhausted cap. Original context/diff/instructions are retained under recovered-original-state, preserving any current generated metadata. Original verdict/provenance bytes remain unchanged; only the active receipt's current-build fields are invalidated, with its original bytes preserved separately and a recovery audit manifest. Then run the normal `pnpm wp-review-upsert-pr <tracker> <number>` to build current source; historical build approval is never reused. Do not manually copy records or re-spawn exhausted reviewers. Recovery requires exclusive ownership of the target workflow; if interrupted, rerun the same recovery command before any gate.
+
+## Explicit structured visual evidence
+
+A checklist may select `"evidenceContract": "visual-v1"` in either design or PR configuration.
+This requires a captured LIVE issue body AND all comments plus exhaustive expected reference/page scope
+in `visual-scope.json` beside that stage's anchor. Generated reviewer instructions freeze this scope
+and print the required `visualEvidence` schema. GREEN/YELLOW refuses missing browser/mobile pairs,
+source-only/truncated reads, missing full-shell actual render provenance, source/scope/hash mismatches
+and silently omitted design/theme decisions. Original approved HTML and retained rendered images both
+remain accessible and hash-verified. Reviewers still judge pixels, complete live-source coverage and
+human approval legitimacy; metadata cannot do that.
+
+Design finish carries the immutable resolved visual scope into the implementation briefing. Existing
+ORANGE author fixes stay author-only, not independently recertified; no extra round is introduced.
+Nonvisual tasks require an explicit reviewer rationale and a scope containing no approved visual pages.
+Historical incident references stay classified as context with a reason rather than silently disappearing.
+
+The public `new ReviewVerdictHash().canonical(verdict)` exported by `@webpieces/rules-config` owns the
+evidence-inclusive provenance hash. External recovery consumers must reuse it rather than retaining
+a local five-field hash. See the installed `VisualReviewScope` and `VisualReviewEvidence` declarations
+for the exact machine-readable fields.

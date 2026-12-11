@@ -150,6 +150,9 @@ function checklistEntryErrors(e: Record<string, unknown>, i: number, block: Conf
     if (e['patterns'] !== undefined && !(Array.isArray(e['patterns']) && e['patterns'].every((p: unknown): boolean => typeof p === 'string'))) {
         errors.push(`${block.tag} checklists[${i}].patterns must be a string[] of path globs (omit or [] to run on every PR).`);
     }
+    if (e['evidenceContract'] !== undefined && e['evidenceContract'] !== 'visual-v1') {
+        errors.push(`${block.tag} checklists[${i}].evidenceContract must be "visual-v1" when selected.`);
+    }
     errors.push(...requiredKeyErrors(e, i, block));
     return errors;
 }

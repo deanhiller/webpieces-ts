@@ -1,4 +1,6 @@
 import * as fs from 'fs';
+import { VisualReviewContract } from './visual-review-contract';
+import { VisualReviewEvidence, VISUAL_CONTRACT } from './visual-review-data';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { injectable, bindingScopeValues } from 'inversify';
@@ -507,6 +509,15 @@ export class ReviewJsonService {
             const parsed = this.parseChecklistResult(p, req.id, this.overrides.load(summaryJsonFilePath, req.id));
             if (parsed === null) continue;
             parsed.round = round;
+            // webpieces-disable no-unmanaged-exceptions -- a persisted malformed verdict remains visible as a blocking format problem
+            // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
+            try {
+                new VisualReviewContract().validate(summaryJsonFilePath, req.id, round, parsed.visualEvidence, parsed.status, req.evidenceContract === VISUAL_CONTRACT);
+            // webpieces-disable catch-must-propagate -- malformed persisted evidence is a blocking verdict format result, not an operational exception
+            } catch (err: unknown) {
+                const error = toError(err);
+                parsed.problem = error.message;
+            }
             results.push(parsed);
         }
         return results;
@@ -618,7 +629,9 @@ export class ReviewJsonService {
             const agent = typeof raw['agent'] === 'string' ? raw['agent'].trim() : '';
             const model = typeof raw['model'] === 'string' ? raw['model'].trim() : '';
             const identityProblem = agent === '' || model === '' ? 'Both "agent" and "model" must be non-empty strings; use "unknown" when unavailable.' : '';
-            return new ChecklistResult(agent, model, id, status, output, override, this.verdictProblem(filePath, id, status, raw) || identityProblem);
+            const result = new ChecklistResult(agent, model, id, status, output, override, this.verdictProblem(filePath, id, status, raw) || identityProblem);
+            result.visualEvidence = raw['visualEvidence'] as VisualReviewEvidence | undefined;
+            return result;
         } catch (err: unknown) {
             const error = toError(err);
             void error;
@@ -648,6 +661,8 @@ export class ReviewJsonService {
         // The ONE renderer — see renderVerdictSchema. A second copy here is what let the old `success` shape
         // survive in print after it was removed from the parser.
         const shape = this.renderVerdictSchema(id, PR_STAGE);
+        const unknownKeys = Object.keys(raw).filter((key: string): boolean => !['id', 'status', 'agent', 'model', 'output', 'visualEvidence'].includes(key));
+        if (unknownKeys.length > 0 && !('override' in raw) && !('success' in raw)) return `Unknown verdict fields: ${unknownKeys.join(', ')}`;
         if ('override' in raw) {
             return (
                 `Checklist "${id}" wrote its verdict with the MOVED "override" field. A ship-anyway ` +

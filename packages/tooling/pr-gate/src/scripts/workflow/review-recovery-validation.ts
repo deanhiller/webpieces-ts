@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { createHash } from 'crypto';
+import { ReviewVerdictHash, ReviewVerdictContent, VisualReviewContract } from '@webpieces/rules-config';
 import { bindingScopeValues, injectable } from 'inversify';
 import { InformAiError } from '@webpieces/tooling-common';
 import { toError } from '@webpieces/tooling-common/to-error';
@@ -116,7 +117,8 @@ export class ReviewRecoveryValidation {
         const fields = ['id', 'status', 'agent', 'model', 'output'].map((key): string =>
             this.text(verdict, key),
         );
-        const hash = createHash('sha256').update(JSON.stringify(fields)).digest('hex');
+        // webpieces-disable no-any-unknown -- archived verdict JSON is validated against provenance before admission
+        const hash = new ReviewVerdictHash().canonical(verdict as unknown as ReviewVerdictContent);
         if (
             fields[0] !== id ||
             record['writer'] !== 'wp-write-review' ||
@@ -128,6 +130,9 @@ export class ReviewRecoveryValidation {
                 (typeof record['agentId'] !== 'string' || !record['agentId']))
         )
             throw new InformAiError(`Recovery rejected invalid verdict/provenance: ${file.name}`);
+        const contracts = receipt['evidenceContracts'];
+        const selected = typeof contracts === 'object' && contracts !== null && Reflect.get(contracts, id) === 'visual-v1';
+        new VisualReviewContract().validate(path.join(source, 'summary.json'), id, round, verdict['visualEvidence'], fields[1], selected || verdict['visualEvidence'] !== undefined);
         if (!['green', 'yellow', 'orange', 'red'].includes(fields[1]))
             throw new InformAiError('Invalid review color');
         if (!/^[a-f0-9]{64}$/.test(this.text(record, 'scopeHash')))

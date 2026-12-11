@@ -10,6 +10,7 @@ export const RECEIPT_FILE = 'review-stage.json';
  * Proof that stage ② (`wp-review-upsert-pr`) actually ran, and on WHICH commit. Data-only (per CLAUDE.md).
  */
 export class ReviewStageReceipt {
+    evidenceContracts: Record<string, string> = {};
     headSha: string;          // historical SHA the fixed roster was briefed on
     buildHeadSha: string;     // current SHA the merge validation and build evidence apply to
     mergeValidated: boolean;  // a 3-point merge was finalized here, or there was none to finalize
@@ -119,6 +120,7 @@ export class ReviewStageReceiptService {
             receipt.optionalBriefed = Array.isArray(raw['optionalBriefed'])
                 ? (raw['optionalBriefed'] as string[]).filter((id: string): boolean => typeof id === 'string') : [];
             receipt.scopeHashes = this.stringMap(raw['scopeHashes']);
+            receipt.evidenceContracts = this.stringMap(raw['evidenceContracts']);
             receipt.round = typeof raw['round'] === 'number' && Number.isInteger(raw['round']) ? raw['round'] as number : 0;
             receipt.maxReviewerRounds = typeof raw['maxReviewerRounds'] === 'number' && Number.isInteger(raw['maxReviewerRounds'])
                 ? raw['maxReviewerRounds'] as number : 0;

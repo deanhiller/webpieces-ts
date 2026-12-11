@@ -89,7 +89,11 @@ export class FinishDesignCommand {
     }
 
     private results(startWork: StartWorkConfig, anchor: string, ids: readonly string[]): ChecklistResult[] {
-        const required = ids.map((id: string): RequiredChecklist => new RequiredChecklist(id, startWork.reviewer, '', []));
+        const required = ids.map((id: string): RequiredChecklist => {
+            const result = new RequiredChecklist(id, startWork.reviewer, '', []);
+            result.evidenceContract = startWork.checklists.find((entry): boolean => entry.id === id)?.evidenceContract;
+            return result;
+        });
         return this.reviewJson.loadChecklistResults(anchor, required);
     }
 

@@ -151,6 +151,7 @@ export class ReviewDesignCommand {
         const ids = briefings.map((b: ReviewerBriefing): string => b.checklistId);
         const receipt = new ReviewStageReceipt(hash, true, '', '', ids);
         for (const id of ids) receipt.scopeHashes[id] = hash;
+        for (const b of briefings) if (b.evidenceContract !== undefined) receipt.evidenceContracts[b.checklistId] = b.evidenceContract;
         receipt.round = round;
         receipt.maxReviewerRounds = startWork.maxDesignRounds;
         this.receipts.writeIn(loc.designDir, receipt);

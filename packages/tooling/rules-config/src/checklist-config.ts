@@ -55,6 +55,7 @@ export class ReviewerAgentPolicy {
 // config, so they live where every tool that reads webpieces.config.json can see, grep and schema them.
 // Data-only.
 export class ChecklistDefinition {
+    evidenceContract?: 'visual-v1';
     id: string;                    // keys review-round<N>-<id>.json, its instructions file and its dashboard row
     reviewer: ReviewerAgentPolicy; // repo-wide: which agent type reviews it, and the per-round cap
     // REPO-RELATIVE guidance doc the reviewer reads. REQUIRED: with one generic reviewer agent the doc is
@@ -92,6 +93,7 @@ export class ChecklistDefinition {
 
 // One config entry straight from JSON, before it is validated + narrowed into a class.
 export interface RawChecklistItem {
+    evidenceContract?: 'visual-v1';
     id?: string;
     doc?: string;
     patterns?: string[];
@@ -108,8 +110,10 @@ export interface RawChecklistItem {
  */
 // webpieces-disable no-function-outside-class -- pure config transform beside its data class
 export function toChecklist(raw: RawChecklistItem, reviewer: ReviewerAgentPolicy): ChecklistDefinition {
-    return new ChecklistDefinition(
+    const result = new ChecklistDefinition(
         (raw.id ?? '').trim(), reviewer, normalizeChecklistDoc(raw.doc ?? ''), raw.patterns ?? [], raw.required === true);
+    result.evidenceContract = raw.evidenceContract;
+    return result;
 }
 
 /** Normalize a checklist entry's repo-relative `doc` to a POSIX path, so every printed path matches. */

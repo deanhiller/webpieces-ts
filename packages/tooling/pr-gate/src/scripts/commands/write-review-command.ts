@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { VisualReviewContract, VisualReviewEvidence, VISUAL_CONTRACT } from '@webpieces/rules-config';
 import { InformAiError } from '@webpieces/tooling-common';
 import { toError } from '@webpieces/tooling-common/to-error';
 import { DESIGN_STAGE, DESIGN_STAGE_FLAG, RepoRootFinder, ReviewJsonService, ReviewStageName, VERDICT_ORANGE, VERDICT_RED, VERDICT_STATUSES, checklistOverrideService, summaryJsonPath } from '@webpieces/rules-config';
@@ -12,7 +13,7 @@ import { SubmittedVerdict, VerdictProvenance, VerdictProvenanceService } from '.
 import type { PrGateCliStdin } from '../pr-gate-cli-invocation';
 
 /** The only keys a verdict may carry. Anything else is somebody's second schema. */
-const VERDICT_KEYS = ['id', 'status', 'agent', 'model', 'output'] as const;
+const VERDICT_KEYS = ['id', 'status', 'agent', 'model', 'output', 'visualEvidence'] as const;
 
 /** What `wp-write-review` was asked to do. Data-only. */
 export class WriteReviewOptions {
@@ -67,7 +68,7 @@ class ReviewPlace {
  *   1. the caller is identified by the harness (ReviewerIdentityResolver) and the COORDINATOR is refused;
  *   2. the checklist must be one stage ② briefed this round (its receipt), so a carried verdict cannot be
  *      overwritten and a checklist that does not apply cannot be invented;
- *   3. the verdict is validated strictly — the five fields, nothing else;
+ *   3. the verdict is validated strictly — identity/output and explicitly briefed structured evidence, nothing else;
  *   4. it is written as `review-round<N>-<id>.json` WITH `review-round<N>-<id>.provenance.json`: who, which
  *      commit, which in-scope diff, and a hash of the verdict. `wp-finish-upsert-pr` rejects a verdict
  *      without one, or one edited since;
@@ -103,6 +104,7 @@ export class WriteReviewCommand {
         const who: ReviewerIdentity = this.identity.resolve(cwd, id);
         this.assertWithinBudget(place.anchorPath, receipt, id);
         const verdict = this.parse(opts.json, id, receipt);
+        new VisualReviewContract().validate(place.anchorPath, id, receipt.round, verdict.visualEvidence, verdict.status, receipt.evidenceContracts[id] === VISUAL_CONTRACT);
         const record = new VerdictProvenance(
             id, who.harness, who.sessionId, who.agentId, who.agentType, receipt.headSha, receipt.scopeHashes[id] ?? '');
         record.round = receipt.round;
@@ -188,7 +190,7 @@ export class WriteReviewCommand {
     }
 
     /**
-     * Strict: an object with exactly the verdict's five fields, every one a string, and a status that fits
+     * Strict: identity/output strings and optional configured structured visual evidence, and a status that fits
      * the round — red only BEFORE the final round, orange only ON it (issue #1053).
      */
     private parse(json: string, id: string, receipt: ReviewStageReceipt): SubmittedVerdict {
@@ -211,7 +213,9 @@ export class WriteReviewCommand {
             throw new InformAiError(`${WRITE_REVIEW_BIN}: the verdict for "${id}" was NOT submitted:\n`
                 + problems.map((p: string): string => `  • ${p}`).join('\n'));
         }
-        return new SubmittedVerdict(id, status, this.text(raw, 'agent'), this.text(raw, 'model'), raw['output'] as string);
+        const verdict = new SubmittedVerdict(id, status, this.text(raw, 'agent'), this.text(raw, 'model'), raw['output'] as string);
+        verdict.visualEvidence = raw['visualEvidence'] as VisualReviewEvidence | undefined;
+        return verdict;
     }
 
     /**
