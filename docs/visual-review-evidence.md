@@ -27,6 +27,10 @@ must refuse false context reclassification. Every declared visual page requires 
 and visual scope requires BOTH browser and mobile compositions. Theme references are additional context,
 never substitutes for ticket-specific composition.
 
+The tool derives repository/ticket/design-path identity from the current `wp-start-work` work record
+(`--adopt` for an existing branch) and includes it in the opaque scope digest. Captured issue URLs must
+name that work ticket. Do not reconstruct the digest from scope alone.
+
 The tool snapshots expected scope to `visual-round<N>-<checklist>.json` before generating instructions.
 The snapshot records exact scope hash, stage, reviewed HEAD/design revision, dirty state and resolved
 design identity. Scope changes inside a briefed immutable round refuse. Missing expected data refuses
@@ -54,6 +58,10 @@ prove pixel fidelity or legitimate human approval: those remain independent revi
 Design finish writes `visual-design-resolved.json` and a pointer/hash in design.md. Implementation
 briefing finds that immutable resolution through the task's work record and carries its original
 scope and decisions; approved visual pages cannot proceed without this independent design handoff.
+Handoff loading authenticates the original complete latest-verdict roster, canonical verdict/provenance
+hashes, frozen work identity/scope and source/render artifacts. Rehashing a wrapper or even the original
+frozen scope cannot bypass the independently hashed verdict. Foreign/replayed work and omitted ORANGE
+findings refuse. These original artifacts are checked again at positive PR submission/loading/finish.
 Final-round ORANGE and later author fixes remain visible as author-only, not independently recertified.
 The PR audit publishes the original frozen source/page/decision inventory, reviewed and current
 HEAD, scope/manifest/render hashes and unresolved evidence. Later changes are explicitly author-only;
@@ -70,7 +78,9 @@ Use the public `new ReviewVerdictHash().canonical(verdict)` for provenance and r
 prefix preserves existing nonvisual hashes; selected structured evidence is recursively key-canonicalized
 and included in the same hash. Do not reproduce a five-field hash in a consumer. Persisted read, submission
 and recovery use this owner. Evidence tampering rejects the provenance; source/scope/hash/coverage checks
-also run when an existing positive verdict is loaded for finish.
+also run when an existing positive verdict is loaded for finish. Retain captures, original sources,
+images and original design review artifacts in stable audit paths outside task worktrees that cleanup
+will remove. Recovery preserves original absolute identities; it does not silently relocate them.
 
 Source feature coverage drives the real CLI application container with only external process/clock/machine
 edges mocked. It exercises configured design/PR briefing, reviewer submission, both finish paths and

@@ -99,8 +99,16 @@ export class VisualReviewEvidence {
     unresolved: string[] = [];
 }
 
+/** Tool-derived work authority; included in the scope digest and never supplied by the verdict author. */
+export class VisualWorkIdentity {
+    repository = '';
+    ticket = '';
+    designPath = '';
+}
+
 /** The exact source/design scope and revision given to ONE reviewer in ONE immutable round. */
 export class FrozenVisualReview {
+    workIdentity = new VisualWorkIdentity();
     scope = new VisualReviewScope();
     scopeHash = '';
     stage: 'design' | 'pr' = 'design';

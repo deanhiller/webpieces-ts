@@ -1,7 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { createHash } from 'crypto';
-import { InformAiError } from '@webpieces/tooling-common';
+import { InformAiError, gitCheckout } from '@webpieces/tooling-common';
+import { WorkRecordReader } from '@webpieces/repo-workflow-core';
 import { ReviewVerdictHash } from './review-verdict-hash';
 import { VisualImageStructure } from './visual-image-structure';
 import {
@@ -12,6 +13,8 @@ import {
     VisualReference,
     VisualReviewScope,
     VisualReviewEvidence,
+    VisualWorkIdentity,
+    ReviewVerdictContent,
     VISUAL_CONTRACT,
     VISUAL_SCOPE_FILE,
     VISUAL_RESOLVED_FILE,
@@ -46,7 +49,8 @@ export class VisualReviewContract {
     ): string {
         const scopePath =
             scopeSource === '' ? path.join(path.dirname(anchor), VISUAL_SCOPE_FILE) : scopeSource;
-        const scope = this.readScope(scopePath);
+        const scope = this.readScope(scopePath, context.workIdentity);
+        this.issueIdentity(scope, context.workIdentity);
         if (
             context.stage === 'pr' &&
             scope.references.some(
@@ -58,7 +62,7 @@ export class VisualReviewContract {
                 'Approved visual pages require the resolved independent design-review handoff before implementation review.',
             );
         context.scope = scope;
-        context.scopeHash = new ReviewVerdictHash().content(scope);
+        context.scopeHash = new ReviewVerdictHash().content([scope, context.workIdentity]);
         const target = this.frozenPath(anchor, id, round);
         if (fs.existsSync(target)) {
             const previous = this.object(this.read(target), 'frozen visual contract');
@@ -76,18 +80,8 @@ export class VisualReviewContract {
         return target;
     }
 
-    readScope(file: string): VisualReviewScope {
-        if (!fs.existsSync(file))
-            throw new InformAiError(
-                `Visual evidence contract needs ${file}. Capture the live issue body and exhaustive approved reference/page inventory before briefing.`,
-            );
-        const container = this.object(this.read(file), 'visual scope');
-        const raw =
-            'scope' in container
-                ? this.object(container['scope'], 'resolved design scope')
-                : container;
-        if ('scope' in container && container['scopeHash'] !== new ReviewVerdictHash().content(raw))
-            throw new InformAiError('Resolved design scope hash mismatch.');
+    readScope(file: string, expectedWork?: VisualWorkIdentity): VisualReviewScope {
+        const raw = this.scopeData(file, expectedWork);
         this.keys(raw, ['contract', 'source', 'references', 'pages', 'decisions'], 'visual scope');
         this.equal(raw['contract'], VISUAL_CONTRACT, 'scope.contract');
         const source = this.object(raw['source'], 'scope.source');
@@ -145,6 +139,213 @@ export class VisualReviewContract {
         return raw as unknown as VisualReviewScope;
     }
 
+    // webpieces-disable no-any-unknown -- captured scope and handoff JSON is verified before returning its opaque record
+    private scopeData(file: string, expectedWork?: VisualWorkIdentity): Record<string, unknown> {
+        if (!fs.existsSync(file))
+            throw new InformAiError(
+                `Visual evidence contract needs ${file}. Capture the live issue body and exhaustive approved reference/page inventory before briefing.`,
+            );
+        const container = this.object(this.read(file), 'visual scope');
+        const raw =
+            'scope' in container
+                ? this.object(container['scope'], 'resolved design scope')
+                : container;
+        if ('scope' in container) this.resolvedDesign(container, expectedWork);
+        if (
+            'scope' in container &&
+            container['scopeHash'] !==
+                new ReviewVerdictHash().content([raw, container['workIdentity']])
+        )
+            throw new InformAiError('Resolved design scope hash mismatch.');
+        return raw;
+    }
+
+    workIdentity(repoRoot: string, designPath: string): VisualWorkIdentity {
+        const branch = gitCheckout.branch(repoRoot);
+        const repository = gitCheckout.facts(repoRoot).commonDir;
+        const record = branch === null ? null : new WorkRecordReader().forBranch(repoRoot, branch);
+        if (repository === null || record === null)
+            throw new InformAiError(
+                'visual-v1 requires the current branch work record. Use wp-start-work <tracker> <number> --adopt before briefing.',
+            );
+        if (designPath !== '' && path.resolve(designPath) !== path.resolve(record.designPath()))
+            throw new InformAiError(
+                'Foreign design path does not belong to the current work record.',
+            );
+        const identity = new VisualWorkIdentity();
+        identity.repository = repository;
+        identity.ticket = record.ticket;
+        identity.designPath = record.designPath();
+        return identity;
+    }
+
+    private issueIdentity(scope: VisualReviewScope, identity: VisualWorkIdentity): void {
+        const separator = identity.ticket.indexOf('-');
+        const id = identity.ticket.slice(separator + 1).toLowerCase();
+        if (
+            separator < 1 ||
+            !scope.source.url
+                .toLowerCase()
+                .split(/[/#?]/)
+                .some((part): boolean => part === id || part.endsWith(`-${id}`))
+        )
+            throw new InformAiError(
+                'Captured issue URL does not name the current work ticket; foreign/replayed issue evidence refuses.',
+            );
+    }
+
+    // webpieces-disable no-any-unknown -- resolved external handoff JSON is verified against its original independent artifacts
+    private resolvedDesign(
+        record: Record<string, unknown>,
+        expectedWork?: VisualWorkIdentity,
+    ): void {
+        this.keys(
+            record,
+            ['workIdentity', 'scope', 'scopeHash', 'design', 'verdicts', 'resolvedAt'],
+            'resolved design',
+        );
+        const identity = this.object(record['workIdentity'], 'resolved work identity');
+        this.keys(identity, ['repository', 'ticket', 'designPath'], 'resolved work identity');
+        for (const field of ['repository', 'ticket', 'designPath'])
+            this.nonempty(identity[field], `work identity.${field}`);
+        if (
+            expectedWork !== undefined &&
+            new ReviewVerdictHash().content(identity) !==
+                new ReviewVerdictHash().content(expectedWork)
+        )
+            throw new InformAiError(
+                'Foreign/replayed resolved design work identity does not match the current repository, ticket and design path.',
+            );
+        const design = this.object(record['design'], 'resolved design artifact');
+        this.keys(design, ['path', 'sha256'], 'resolved design artifact');
+        this.equal(design['path'], identity['designPath'], 'resolved original design path');
+        this.artifact(design, false);
+        const scopeHash = this.nonempty(record['scopeHash'], 'resolved scopeHash');
+        const verdicts = this.array(record['verdicts'], 'resolved design verdicts');
+        this.resolvedRoster(verdicts, String(design['path']));
+        const selected = verdicts.map((value): boolean =>
+            this.resolvedVerdict(value, String(design['path']), scopeHash, identity),
+        );
+        if (!selected.includes(true))
+            throw new InformAiError(
+                'Resolved design has no original independent visual-review scope.',
+            );
+    }
+
+    // webpieces-disable no-any-unknown -- resolved verdict roster must equal original persisted latest verdicts, including ORANGE findings
+    private resolvedRoster(verdicts: unknown[], designPath: string): void {
+        const original = new Map<string, number>();
+        for (const name of fs.readdirSync(path.dirname(designPath))) {
+            const match = /^review-round(\d+)-(.+)\.json$/.exec(name);
+            if (match === null || match[2] === 'fixes' || name.endsWith('.provenance.json'))
+                continue;
+            original.set(match[2], Math.max(original.get(match[2]) ?? 0, Number(match[1])));
+        }
+        const ids: string[] = [];
+        for (const value of verdicts) {
+            const entry = this.object(value, 'resolved design verdict');
+            const id = this.nonempty(entry['id'], 'resolved checklist id');
+            ids.push(id);
+            if (original.get(id) !== entry['round'])
+                throw new InformAiError(
+                    'Resolved design omitted or replayed an original latest verdict, including its ORANGE status.',
+                );
+        }
+        this.unique(ids, 'resolved design verdict IDs');
+        if (ids.length !== original.size)
+            throw new InformAiError(
+                'Resolved design omitted original independent verdicts or ORANGE findings.',
+            );
+    }
+
+    // webpieces-disable no-any-unknown -- original verdict/provenance JSON is checked against its immutable artifact identities
+    private resolvedVerdict(
+        value: unknown,
+        designPath: string,
+        scopeHash: string,
+        // webpieces-disable no-any-unknown -- original work identity JSON is compared with the authenticated frozen context
+        identity: Record<string, unknown>,
+    ): boolean {
+        const entry = this.object(value, 'resolved design verdict');
+        this.keys(
+            entry,
+            ['id', 'round', 'status', 'output', 'provenance'],
+            'resolved design verdict',
+        );
+        const id = this.nonempty(entry['id'], 'resolved checklist id');
+        const round = Number(entry['round']);
+        if (!Number.isInteger(round) || round < 1)
+            throw new InformAiError('Resolved design round must be a positive integer.');
+        const provenance = this.object(entry['provenance'], 'resolved provenance artifact');
+        this.keys(provenance, ['path', 'sha256'], 'resolved provenance artifact');
+        const base = path.join(path.dirname(designPath), `review-round${round}-${id}`);
+        this.equal(
+            provenance['path'],
+            base + '.provenance.json',
+            'original design provenance path',
+        );
+        this.artifact(provenance, false);
+        const original = this.object(this.read(base + '.json'), 'original design verdict');
+        this.keys(
+            original,
+            ['id', 'status', 'agent', 'model', 'output', 'visualEvidence'],
+            'original design verdict',
+        );
+        for (const field of ['id', 'status', 'output'])
+            this.equal(original[field], entry[field], `original design verdict.${field}`);
+        const proof = this.originalProof(original, entry, base + '.provenance.json');
+        const frozenFile = this.frozenPath(designPath, id, round);
+        if (!fs.existsSync(frozenFile)) return false;
+        const frozen = this.object(this.read(frozenFile), 'original frozen design');
+        this.equal(frozen['stage'], 'design', 'original frozen stage');
+        this.equal(
+            frozen['scopeHash'],
+            scopeHash,
+            'resolved scope versus original independent scope',
+        );
+        this.equal(
+            new ReviewVerdictHash().content(frozen['workIdentity']),
+            new ReviewVerdictHash().content(identity),
+            'original work identity',
+        );
+        this.equal(proof['headSha'], frozen['headSha'], 'original reviewed design identity');
+        this.equal(
+            proof['scopeHash'],
+            frozen['headSha'],
+            'original reviewed design scope identity',
+        );
+        this.validate(
+            designPath,
+            id,
+            round,
+            original['visualEvidence'],
+            String(original['status']),
+            true,
+        );
+        return true;
+    }
+
+    // webpieces-disable no-any-unknown -- authenticated original verdict fields are compared with their recorded provenance owner
+    private originalProof(
+        original: Record<string, unknown>,
+        entry: Record<string, unknown>,
+        provenancePath: string,
+        // webpieces-disable no-any-unknown -- raw original provenance is authenticated before returning the verified record
+    ): Record<string, unknown> {
+        const proof = this.object(this.read(provenancePath), 'original design provenance');
+        this.equal(proof['writer'], 'wp-write-review', 'original design provenance writer');
+        this.equal(proof['checklistId'], entry['id'], 'original design provenance checklist');
+        this.equal(proof['round'], entry['round'], 'original design provenance round');
+        this.equal(proof['status'], original['status'], 'original design provenance status');
+        // webpieces-disable no-any-unknown -- strict original verdict fields above are authenticated by the canonical provenance hash
+        this.equal(
+            new ReviewVerdictHash().canonical(original as unknown as ReviewVerdictContent),
+            proof['verdictHash'],
+            'original independent design verdict hash',
+        );
+        return proof;
+    }
+
     /** A missing/invalid positive verdict refuses; a red/orange can honestly record incomplete evidence. */
     // webpieces-disable no-any-unknown -- external JSON/canonical data is opaque until the boundary validates its fields
     validate(
@@ -169,7 +370,10 @@ export class VisualReviewContract {
         const rawFrozen = this.object(this.read(file), 'frozen visual review');
         // webpieces-disable no-any-unknown -- external JSON/canonical data is opaque until the boundary validates its fields
         const frozen = rawFrozen as unknown as FrozenVisualReview;
-        if (new ReviewVerdictHash().content(frozen.scope) !== frozen.scopeHash)
+        if (
+            new ReviewVerdictHash().content([frozen.scope, frozen.workIdentity]) !==
+            frozen.scopeHash
+        )
             throw new InformAiError('Frozen visual scope hash mismatch.');
         if (status !== 'green' && status !== 'yellow') return;
         const raw = this.object(evidence, 'visualEvidence (required for green/yellow)');
@@ -199,7 +403,17 @@ export class VisualReviewContract {
             );
         for (const item of comparisons) this.comparison(item, frozen);
         this.artifact(frozen.scope.source, false);
-        if (frozen.designResolution !== null) this.artifact(frozen.designResolution, false);
+        if (frozen.designResolution !== null) {
+            this.artifact(frozen.designResolution, false);
+            const resolved = this.readScope(frozen.designResolution.path, frozen.workIdentity);
+            if (
+                new ReviewVerdictHash().content([resolved, frozen.workIdentity]) !==
+                frozen.scopeHash
+            )
+                throw new InformAiError(
+                    'PR frozen scope differs from original independently reviewed design scope.',
+                );
+        }
     }
 
     /** Published audit data is separate from immutable reviewer output/provenance. */
@@ -247,6 +461,7 @@ export class VisualReviewContract {
                 throw new InformAiError('Design checklists disagree about visual scope.');
         const target = path.join(path.dirname(anchor), VISUAL_RESOLVED_FILE);
         const record = {
+            workIdentity: first['workIdentity'],
             scope: first['scope'],
             scopeHash: first['scopeHash'],
             design: this.artifactIdentity(anchor),
@@ -266,7 +481,7 @@ export class VisualReviewContract {
         };
         fs.writeFileSync(target, JSON.stringify(record, null, 2) + '\n');
         return (
-            `\n## Resolved visual evidence contract\n\nManifest: ${target}\nScope SHA256: ${String(first['scopeHash'])}\n` +
+            `\n## Resolved visual evidence contract\n\nManifest: ${target}\nManifest SHA256: ${this.artifactIdentity(target).sha256}\nScope SHA256: ${String(first['scopeHash'])}\n` +
             'Ticket-specific composition and shared-theme decisions remain separate authorities. ORANGE or later author changes are author-only, not independently recertified.\n'
         );
     }
@@ -278,6 +493,12 @@ export class VisualReviewContract {
             '',
             `Frozen expected source/design scope: ${file}`,
             `scopeHash: ${String(frozen['scopeHash'])}`,
+            `Tool-owned repository/ticket/design identity: ${JSON.stringify(frozen['workIdentity'])}`,
+            ...(frozen['designResolution'] === null
+                ? []
+                : [
+                      `Resolved independent design handoff: ${JSON.stringify(frozen['designResolution'])}. Open it and preserve every original verdict/provenance identity, ORANGE finding and unresolved gap; author changes do not recertify that design.`,
+                  ]),
             '',
             'Read the captured LIVE issue BODY AND EVERY COMMENT, the entire reference inventory and every page/platform scope. Verify inventory completeness independently; silently reclassifying an approved mock as context is a false verdict.',
             'Render every approved HTML reference, including base64 documents, in a background browser and actually open the retained images. Raw/truncated HTML, source-only reads or shared-theme-only checks cannot pass.',

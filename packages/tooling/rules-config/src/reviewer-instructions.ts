@@ -205,6 +205,7 @@ export class ReviewerInstructionsService {
         if (b.evidenceContract !== VISUAL_CONTRACT) return [];
         const contract = new VisualReviewContract();
         const frozen = new FrozenVisualReview();
+        frozen.workIdentity = contract.workIdentity(b.repoRoot, b.designPath);
         frozen.stage = b.stage;
         frozen.headSha = b.hashFeatureHead;
         frozen.dirty = b.dirty;

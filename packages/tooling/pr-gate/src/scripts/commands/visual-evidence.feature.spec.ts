@@ -252,11 +252,15 @@ class VisualFixture {
         }
         return evidence;
     }
-    async submit(evidence: VisualReviewEvidence | undefined, status = 'green'): Promise<Result> {
+    async submit(
+        evidence: VisualReviewEvidence | undefined,
+        status = 'green',
+        id = 'visual',
+    ): Promise<Result> {
         this.stamp.write(
             this.root,
             new ReviewIdentityStamp(
-                'visual',
+                id,
                 'codex',
                 'sess',
                 'independent-reviewer',
@@ -265,13 +269,13 @@ class VisualFixture {
                 new Date().toISOString(),
             ),
         );
-        const args = ['--checklist', 'visual'];
+        const args = ['--checklist', id];
         if (this.stage === 'design') args.push('--stage', 'design');
         return this.cli(
             'wp-write-review',
             args,
             JSON.stringify({
-                id: 'visual',
+                id,
                 status,
                 agent: 'codex',
                 model: 'test',
@@ -283,9 +287,7 @@ class VisualFixture {
     async finishDesign(): Promise<Result> {
         return this.cli('wp-finish-design', ['gh', '1544']);
     }
-    async prBrief(): Promise<void> {
-        expect((await this.submit(this.evidence())).code).toBeNull();
-        expect((await this.finishDesign()).code).toBeNull();
+    beginImplementation(): void {
         this.record('IMPLEMENT');
         this.stage = 'pr';
         this.repo.write('screen.ts', 'export const actual=1;');
@@ -295,7 +297,14 @@ class VisualFixture {
             this.feature.git.ok(this.head.slice(0, 8) + '\n'),
         );
         this.feature.processes.respondToShell('fixture build', this.feature.processes.exited(0));
+    }
+    async prBrief(afterDesign?: () => void): Promise<Result> {
+        expect((await this.submit(this.evidence())).code).toBeNull();
+        expect((await this.finishDesign()).code).toBeNull();
+        afterDesign?.();
+        this.beginImplementation();
         const run = await this.cli('wp-review-upsert-pr', ['gh', '1544']);
+        if (afterDesign !== undefined) return run;
         expect(run.error).toBe('');
         expect(run.code).toBeNull();
         const source = path.join(
@@ -303,6 +312,7 @@ class VisualFixture {
             'instructions/visual.instructions.md',
         );
         fs.copyFileSync(source, path.join(path.dirname(this.prAnchor), 'visual.instructions.md'));
+        return run;
     }
 }
 
@@ -569,5 +579,133 @@ describe('source CLI visual evidence contract at both stages', () => {
             .digest('hex');
         f.saveScope();
         expect((await f.brief()).error).toContain(`missing from expected scope: ${locator}`);
+    });
+    it('rehashed resolved-wrapper scope tampering refuses in actual PR briefing', async () => {
+        await f.brief();
+        const result = await f.prBrief(() => {
+            const file = path.join(f.dir, 'visual-design-resolved.json');
+            const resolved = JSON.parse(fs.readFileSync(file, 'utf8'));
+            resolved.scope.pages[0].width++;
+            resolved.scopeHash = new ReviewVerdictHash().content([
+                resolved.scope,
+                resolved.workIdentity,
+            ]);
+            fs.writeFileSync(file, JSON.stringify(resolved));
+        });
+        expect(result.code).toBe(1);
+        expect(result.error).toMatch(/original independent scope/);
+    });
+    it('original independent verdict tampering after design finish refuses at handoff', async () => {
+        await f.brief();
+        const result = await f.prBrief(() => {
+            const file = path.join(f.dir, 'review-round1-visual.json');
+            const original = JSON.parse(fs.readFileSync(file, 'utf8'));
+            original.visualEvidence.rationale = 'Tampered after independent finish';
+            fs.writeFileSync(file, JSON.stringify(original));
+        });
+        expect(result.code).toBe(1);
+        expect(result.error).toMatch(/original independent design verdict hash/);
+    });
+    it('foreign/replayed design work identity refuses even with a rehashed wrapper', async () => {
+        await f.brief();
+        const result = await f.prBrief(() => {
+            const file = path.join(f.dir, 'visual-design-resolved.json');
+            const resolved = JSON.parse(fs.readFileSync(file, 'utf8'));
+            resolved.workIdentity.ticket = 'gh-9999';
+            resolved.scopeHash = new ReviewVerdictHash().content([
+                resolved.scope,
+                resolved.workIdentity,
+            ]);
+            fs.writeFileSync(file, JSON.stringify(resolved));
+        });
+        expect(result.code).toBe(1);
+        expect(result.error).toMatch(/Foreign\/replayed resolved design work identity/);
+    });
+    it('captured evidence for a foreign ticket cannot be briefed', async () => {
+        const capture = JSON.parse(fs.readFileSync(f.scope.source.path, 'utf8'));
+        f.scope.source.url = 'https://github.com/example/repo/issues/9999';
+        capture.url = f.scope.source.url;
+        fs.writeFileSync(f.scope.source.path, JSON.stringify(capture));
+        f.scope.source.sha256 = createHash('sha256')
+            .update(fs.readFileSync(f.scope.source.path))
+            .digest('hex');
+        f.saveScope();
+        expect((await f.brief()).error).toContain('foreign/replayed issue evidence');
+    });
+    it('original design provenance and source/render hashes are rechecked when PR positives load', async () => {
+        await f.brief();
+        await f.prBrief();
+        expect((await f.submit(f.evidence())).code).toBeNull();
+        const file = path.join(f.dir, 'review-round1-visual.provenance.json');
+        fs.appendFileSync(file, ' ');
+        const finish = await f.cli('wp-finish-upsert-pr', ['gh', '1544']);
+        expect(finish.code).toBe(1);
+        expect(finish.error).toMatch(/hash mismatch|NOT COUNTED/);
+    });
+    it('rehashing BOTH wrapper and original frozen scope cannot bypass the independent verdict hash', async () => {
+        await f.brief();
+        const result = await f.prBrief(() => {
+            const file = path.join(f.dir, 'visual-design-resolved.json');
+            const frozenFile = new VisualReviewContract().frozenPath(
+                path.join(f.dir, 'design.json'),
+                'visual',
+                1,
+            );
+            const resolved = JSON.parse(fs.readFileSync(file, 'utf8'));
+            const frozen = JSON.parse(fs.readFileSync(frozenFile, 'utf8'));
+            resolved.scope.pages[0].width++;
+            frozen.scope = resolved.scope;
+            resolved.scopeHash = new ReviewVerdictHash().content([
+                resolved.scope,
+                resolved.workIdentity,
+            ]);
+            frozen.scopeHash = resolved.scopeHash;
+            fs.writeFileSync(file, JSON.stringify(resolved));
+            fs.writeFileSync(frozenFile, JSON.stringify(frozen));
+        });
+        expect(result.code).toBe(1);
+        expect(result.error).toContain('evidence.scopeHash');
+    });
+    it('valid independently finished evidence from a foreign repository cannot be replayed', async () => {
+        const foreign = new VisualFixture(await PrGateFeature.create());
+        await foreign.brief();
+        expect((await foreign.submit(foreign.evidence())).code).toBeNull();
+        expect((await foreign.finishDesign()).code).toBeNull();
+        await f.brief();
+        const result = await f.prBrief(() =>
+            fs.copyFileSync(
+                path.join(foreign.dir, 'visual-design-resolved.json'),
+                path.join(f.dir, 'visual-design-resolved.json'),
+            ),
+        );
+        expect(result.code).toBe(1);
+        expect(result.error).toContain('Foreign/replayed resolved design work identity');
+    });
+    it('the original design artifact hash cannot change after independently finished handoff', async () => {
+        await f.brief();
+        const result = await f.prBrief(() =>
+            fs.appendFileSync(path.join(f.dir, 'design.json'), ' '),
+        );
+        expect(result.code).toBe(1);
+        expect(result.error).toContain('hash mismatch');
+    });
+    it('resolved handoff cannot drop an independently recorded ORANGE finding', async () => {
+        const configPath = path.join(f.root, 'webpieces.config.json');
+        const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+        const other = { ...config.commands['start-work'].checklists[0], id: 'other' };
+        config.commands['start-work'].checklists.push(other);
+        fs.writeFileSync(configPath, JSON.stringify(config));
+        await f.brief();
+        expect((await f.submit(f.evidence())).code).toBeNull();
+        expect((await f.submit(undefined, 'orange', 'other')).code).toBeNull();
+        expect((await f.finishDesign()).code).toBeNull();
+        const file = path.join(f.dir, 'visual-design-resolved.json');
+        const resolved = JSON.parse(fs.readFileSync(file, 'utf8'));
+        resolved.verdicts = resolved.verdicts.filter((entry) => entry.id !== 'other');
+        fs.writeFileSync(file, JSON.stringify(resolved));
+        f.beginImplementation();
+        const result = await f.cli('wp-review-upsert-pr', ['gh', '1544']);
+        expect(result.code).toBe(1);
+        expect(result.error).toContain('omitted original independent verdicts or ORANGE');
     });
 });
