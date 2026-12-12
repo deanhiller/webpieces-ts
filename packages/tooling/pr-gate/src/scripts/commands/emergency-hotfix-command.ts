@@ -6,6 +6,7 @@ import { InformAiError, NativeProcessApi } from '@webpieces/tooling-common';
 import { GitExec } from '../workflow/git-exec';
 import { HotfixPage } from '../workflow/hotfix-page';
 import { WorkTicket } from '../workflow/work-ticket';
+import { ArtifactJsonReader } from '@webpieces/rules-config';
 
 export class EmergencyHotfixOptions {
     constructor(
@@ -61,35 +62,31 @@ export class EmergencyHotfixCommand {
         const options = operation.options;
         const write = operation.write;
         const command = `pnpm wp-upsert-hotfix-pr ${options.ticket.args}`;
-            if (!options.base || options.base.startsWith('-'))
-                throw new InformAiError('Select the deployed base with --base <sha>.');
-            const base = await this.query(root, [
-                'rev-parse',
-                '--verify',
-                `${options.base}^{commit}`,
-            ]);
-            const head = await this.query(root, ['rev-parse', 'HEAD']);
-            const repo = await this.query(root, ['remote', 'get-url', 'origin']);
-            await this.query(root, ['merge-base', '--is-ancestor', base, head]);
-            const diff = await this.query(root, ['diff', '--binary', `${base}..${head}`]);
-            const scope = new HotfixScope(
-                root,
-                repo,
-                branch,
-                base,
-                head,
-                this.hash(diff),
-                options.ticket.args,
-            );
-            const file = path.join(directory, 'hotfix.html');
-            fs.writeFileSync(
-                file,
-                new HotfixPage().render(JSON.stringify(scope, null, 2), diff, command),
-            );
-            write(
-                `HOTFIX PAGE: ${file}\nOpen it without activating another desktop. No gates are disabled until its explicit scoped action.\n`,
-            );
-            return;
+        if (!options.base || options.base.startsWith('-'))
+            throw new InformAiError('Select the deployed base with --base <sha>.');
+        const base = await this.query(root, ['rev-parse', '--verify', `${options.base}^{commit}`]);
+        const head = await this.query(root, ['rev-parse', 'HEAD']);
+        const repo = await this.query(root, ['remote', 'get-url', 'origin']);
+        await this.query(root, ['merge-base', '--is-ancestor', base, head]);
+        const diff = await this.query(root, ['diff', '--binary', `${base}..${head}`]);
+        const scope = new HotfixScope(
+            root,
+            repo,
+            branch,
+            base,
+            head,
+            this.hash(diff),
+            options.ticket.args,
+        );
+        const file = path.join(directory, 'hotfix.html');
+        fs.writeFileSync(
+            file,
+            new HotfixPage().render(JSON.stringify(scope, null, 2), diff, command),
+        );
+        write(
+            `HOTFIX PAGE: ${file}\nOpen it without activating another desktop. No gates are disabled until its explicit scoped action.\n`,
+        );
+        return;
     }
 
     // webpieces-disable no-any-unknown -- opaque authorization/audit fields are narrowed before scope decisions
@@ -114,129 +111,159 @@ export class EmergencyHotfixCommand {
     }
 
     // webpieces-disable no-any-unknown -- opaque authorization/audit fields are narrowed before scope decisions
-    private async deliver(operation: HotfixOperation, auth: Record<string, unknown>): Promise<void> {
+    private async deliver(
+        operation: HotfixOperation,
+        auth: Record<string, unknown>,
+    ): Promise<void> {
         const root = operation.root;
         const directory = operation.directory;
         const write = operation.write;
         const restored = path.join(directory, 'restored.json');
-            if (fs.existsSync(restored))
-                throw new InformAiError(
-                    'Emergency scope ended. Create a new hotfix branch for a new emergency.',
-                );
-            await this.git.assertCleanTree(root);
-            const head = await this.query(root, ['rev-parse', 'HEAD']);
-            const base = this.text(auth, 'base');
-            if (!/^[a-f0-9]{40}$/.test(base) || head !== auth['head'])
-                throw new InformAiError(
-                    'Authorized HEAD/base mismatch. Reopen the page for the current diff.',
-                );
-            const diff = await this.query(root, ['diff', '--binary', `${base}..${head}`]);
-            if (this.hash(diff) !== auth['diffHash'])
-                throw new InformAiError('Authorized diff mismatch.');
-            // Write authorization BEFORE any external side effect; never overwrite an existing scope.
-            this.once(path.join(directory, 'authorization.json'), auth);
-            const bodyFile = path.join(directory, 'pr-body.md');
-            fs.writeFileSync(
-                bodyFile,
-                '# EMERGENCY HOTFIX — ALL NORMAL GATES SKIPPED\n\n' +
-                    'Designers, reviewers, build, config, publication and merge checks: SKIPPED.\n' +
-                    'Independent review AFTER DELIVERY and a follow-up PR are PENDING.\n\n' +
-                    JSON.stringify(auth, null, 2) +
-                    '\n',
+        if (fs.existsSync(restored))
+            throw new InformAiError(
+                'Emergency scope ended. Create a new hotfix branch for a new emergency.',
             );
+        await this.git.assertCleanTree(root);
+        const head = await this.query(root, ['rev-parse', 'HEAD']);
+        const base = this.text(auth, 'base');
+        if (!/^[a-f0-9]{40}$/.test(base) || head !== auth['head'])
+            throw new InformAiError(
+                'Authorized HEAD/base mismatch. Reopen the page for the current diff.',
+            );
+        const diff = await this.query(root, ['diff', '--binary', `${base}..${head}`]);
+        if (this.hash(diff) !== auth['diffHash'])
+            throw new InformAiError('Authorized diff mismatch.');
+        // Write authorization BEFORE any external side effect; never overwrite an existing scope.
+        this.once(path.join(directory, 'authorization.json'), auth);
+        const bodyFile = path.join(directory, 'pr-body.md');
+        fs.writeFileSync(
+            bodyFile,
+            '# EMERGENCY HOTFIX — ALL NORMAL GATES SKIPPED\n\n' +
+                'Designers, reviewers, build, config, publication and merge checks: SKIPPED.\n' +
+                'Independent review AFTER DELIVERY and a follow-up PR are PENDING.\n\n' +
+                JSON.stringify(auth, null, 2) +
+                '\n',
+        );
         const delivery = await this.land(operation, head, bodyFile);
         this.once(path.join(directory, 'delivered.json'), delivery);
-        write(`Emergency landed: ${delivery.pr}\nAll normal gates SKIPPED. Delivery verification, restoration and independent follow-up remain PENDING.\n`);
+        write(
+            `Emergency landed: ${delivery.pr}\nAll normal gates SKIPPED. Delivery verification, restoration and independent follow-up remain PENDING.\n`,
+        );
     }
 
-    private async land(operation: HotfixOperation, head: string, bodyFile: string): Promise<HotfixDelivery> {
+    private async land(
+        operation: HotfixOperation,
+        head: string,
+        bodyFile: string,
+    ): Promise<HotfixDelivery> {
         const root = operation.root;
         const branch = operation.branch;
         const options = operation.options;
-            await this.query(root, ['push', '-u', 'origin', `HEAD:${branch}`]);
-            let pr = await this.processes.run(
+        await this.query(root, ['push', '-u', 'origin', `HEAD:${branch}`]);
+        let pr = await this.processes.run(
+            'gh',
+            ['pr', 'view', branch, '--json', 'url', '--jq', '.url'],
+            root,
+        );
+        if (!pr.ok) {
+            await this.gh(root, [
+                'pr',
+                'create',
+                '--head',
+                branch,
+                '--base',
+                'main',
+                '--title',
+                `Emergency hotfix ${options.ticket.args}`,
+                '--body-file',
+                bodyFile,
+            ]);
+            pr = await this.processes.run(
                 'gh',
                 ['pr', 'view', branch, '--json', 'url', '--jq', '.url'],
                 root,
             );
-            if (!pr.ok) {
-                await this.gh(root, [
-                    'pr',
-                    'create',
-                    '--head',
-                    branch,
-                    '--base',
-                    'main',
-                    '--title',
-                    `Emergency hotfix ${options.ticket.args}`,
-                    '--body-file',
-                    bodyFile,
-                ]);
-                pr = await this.processes.run(
-                    'gh',
-                    ['pr', 'view', branch, '--json', 'url', '--jq', '.url'],
-                    root,
-                );
-            }
-            if (!pr.ok)
-                throw new InformAiError(
-                    'Could not resolve emergency PR; authorization remains recorded.',
-                );
-            const url = pr.stdout.trim();
-            await this.gh(root, [
-                'pr',
-                'merge',
-                url,
-                '--squash',
-                '--admin',
-                '--match-head-commit',
-                head,
-                '--body-file',
-                bodyFile,
-            ]);
-            const landed = this.parse(
-                await this.gh(root, ['pr', 'view', url, '--json', 'state,headRefOid,mergedAt']),
+        }
+        if (!pr.ok)
+            throw new InformAiError(
+                'Could not resolve emergency PR; authorization remains recorded.',
             );
-            if (
-                landed['state'] !== 'MERGED' ||
-                landed['headRefOid'] !== head ||
-                typeof landed['mergedAt'] !== 'string'
-            )
-                throw new InformAiError(
-                    'Emergency merge is not observed at the authorized HEAD. Delivery remains PENDING.',
-                );
-            return new HotfixDelivery(url, head, landed['mergedAt']);
+        const url = pr.stdout.trim();
+        await this.bannerExisting(root, url, bodyFile);
+        await this.gh(root, [
+            'pr',
+            'merge',
+            url,
+            '--squash',
+            '--admin',
+            '--match-head-commit',
+            head,
+            '--body-file',
+            bodyFile,
+        ]);
+        const landed = this.parse(
+            await this.gh(root, ['pr', 'view', url, '--json', 'state,headRefOid,mergedAt']),
+        );
+        if (
+            landed['state'] !== 'MERGED' ||
+            landed['headRefOid'] !== head ||
+            typeof landed['mergedAt'] !== 'string'
+        )
+            throw new InformAiError(
+                'Emergency merge is not observed at the authorized HEAD. Delivery remains PENDING.',
+            );
+        return new HotfixDelivery(url, head, landed['mergedAt']);
+    }
+
+    private async bannerExisting(root: string, pr: string, bodyFile: string): Promise<void> {
+        const original = await this.gh(root, ['pr', 'view', pr, '--json', 'body', '--jq', '.body']);
+        const body = fs.readFileSync(bodyFile, 'utf8');
+        if (original !== body.trim())
+            fs.writeFileSync(
+                bodyFile,
+                body +
+                    '\n## Prior PR body — historical evidence, not emergency gate approval\n\n' +
+                    original +
+                    '\n',
+            );
+        await this.gh(root, ['pr', 'edit', pr, '--body-file', bodyFile]);
     }
 
     // webpieces-disable no-any-unknown -- opaque authorization/audit fields are narrowed before scope decisions
-    private async restore(operation: HotfixOperation, delivery: Record<string, unknown>): Promise<void> {
+    private async restore(
+        operation: HotfixOperation,
+        delivery: Record<string, unknown>,
+    ): Promise<void> {
         const root = operation.root;
         const directory = operation.directory;
         const options = operation.options;
         const write = operation.write;
         const pr = this.text(delivery, 'pr');
         const restored = path.join(directory, 'restored.json');
-            const repositoryPr = pr.slice(0, pr.lastIndexOf('/') + 1);
-            if (
-                !/^https:\/\//.test(options.delivery) ||
-                !options.followUp.startsWith(repositoryPr) ||
-                !/^\d+$/.test(options.followUp.slice(repositoryPr.length)) ||
-                options.followUp === pr
-            )
-                throw new InformAiError(
-                    'Restore requires --delivery <verification URL> and a distinct --follow-up <PR URL>.',
-                );
-            const event = new HotfixRestoration(options.delivery, options.followUp);
-            await this.audit(root, pr, directory, 'restored', event);
-            this.once(restored, event);
-            write(
-                'Normal gates restored: this emergency authorization is consumed. Independent review/follow-up PR PENDING.\n',
+        const repositoryPr = pr.slice(0, pr.lastIndexOf('/') + 1);
+        if (
+            !/^https:\/\//.test(options.delivery) ||
+            !options.followUp.startsWith(repositoryPr) ||
+            !/^\d+$/.test(options.followUp.slice(repositoryPr.length)) ||
+            options.followUp === pr
+        )
+            throw new InformAiError(
+                'Restore requires --delivery <verification URL> and a distinct --follow-up <PR URL>.',
             );
-            return;
+        const event = new HotfixRestoration(options.delivery, options.followUp);
+        await this.audit(root, pr, directory, 'restored', event);
+        this.once(restored, event);
+        write(
+            'Normal gates restored: this emergency authorization is consumed. Independent review/follow-up PR PENDING.\n',
+        );
+        return;
     }
 
     // webpieces-disable no-any-unknown -- opaque authorization/audit fields are narrowed before scope decisions
-    private async complete(operation: HotfixOperation, delivery: Record<string, unknown>): Promise<void> {
+    private async complete(
+        operation: HotfixOperation,
+        delivery: Record<string, unknown>,
+    ): Promise<void> {
         const root = operation.root;
         const directory = operation.directory;
         const write = operation.write;
@@ -303,15 +330,11 @@ export class EmergencyHotfixCommand {
     private read(file: string): Record<string, unknown> {
         if (!file || !fs.existsSync(file))
             throw new InformAiError('Provide --authorization <page-downloaded JSON>.');
-        return this.parse(fs.readFileSync(file, 'utf8'));
+        return new ArtifactJsonReader().read(file);
     }
     // webpieces-disable no-any-unknown -- narrow external JSON to an object before field validation
     private parse(bytes: string): Record<string, unknown> {
-        const value = JSON.parse(bytes) as unknown;
-        if (!value || typeof value !== 'object' || Array.isArray(value))
-            throw new InformAiError('Invalid emergency JSON object.');
-        // webpieces-disable no-any-unknown -- the object boundary retains fields for explicit narrow checks
-        return value as Record<string, unknown>;
+        return new ArtifactJsonReader().parse(bytes, 'emergency GitHub response');
     }
     // webpieces-disable no-any-unknown -- narrow one persisted authorization field
     private text(value: Record<string, unknown>, key: string): string {
@@ -366,6 +389,11 @@ class HotfixRestoration {
 }
 
 class HotfixOperation {
-    constructor(readonly root: string, readonly branch: string, readonly directory: string,
-        readonly options: EmergencyHotfixOptions, readonly write: (text: string) => void) {}
+    constructor(
+        readonly root: string,
+        readonly branch: string,
+        readonly directory: string,
+        readonly options: EmergencyHotfixOptions,
+        readonly write: (text: string) => void,
+    ) {}
 }

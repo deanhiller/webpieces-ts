@@ -1,6 +1,7 @@
 /** Standalone recovery page. No server, config loader, designer or reviewer is needed to open it. */
 export class HotfixPage {
     render(context: string, diff: string, command: string): string {
+        const continuation = String.fromCharCode(92);
         return `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Emergency hotfix</title>
 <style>
@@ -23,12 +24,19 @@ Skipped means SKIPPED, never green. Repository permissions and fast-forward prot
 <label for="reason">Emergency reason</label><textarea id="reason" required></textarea>
 <label><input type="checkbox" required> I authorize delivery of this exact diff with all normal gates skipped.</label>
 <button>Authorize this hotfix · download authorization</button></form>
-<p id="next" role="status"></p></section>
+<pre id="next" role="status" hidden>${this.escape(command)} ${continuation}
+  --emergency deliver ${continuation}
+  --authorization /path/to/hotfix-authorization.json</pre></section>
 <section><h2>Restore and review after delivery</h2>
 <p>Record verified delivery, restore the scoped action, then complete an independently approved follow-up PR.
 The CLI keeps this work pending until the follow-up has merged. Normal client configuration is never changed.</p>
-<pre>${this.escape(command)} --emergency restore --authorization /path/to/hotfix-authorization.json
-${this.escape(command)} --emergency complete --authorization /path/to/hotfix-authorization.json</pre>
+<pre>${this.escape(command)} --emergency restore ${continuation}
+  --authorization /path/to/hotfix-authorization.json ${continuation}
+  --delivery https://incident.example/verified ${continuation}
+  --follow-up https://github.com/owner/repo/pull/124
+
+${this.escape(command)} --emergency complete ${continuation}
+  --authorization /path/to/hotfix-authorization.json</pre>
 </section></main><script>
 const scope=JSON.parse(document.getElementById('scope').textContent);
 document.getElementById('authorize').onsubmit=function(event){event.preventDefault();
@@ -36,7 +44,7 @@ const authorization={...scope,action:'deliver-all-normal-gates-skipped',operator
 reason:document.getElementById('reason').value,authorizedAt:new Date().toISOString()};
 const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(authorization,null,2)],{type:'application/json'}));
 a.download='hotfix-authorization.json';a.click();URL.revokeObjectURL(a.href);
-document.getElementById('next').textContent='Run the scoped delivery command: '+${JSON.stringify(command)}+' --emergency deliver --authorization /path/to/hotfix-authorization.json';};
+document.getElementById('next').hidden=false;};
 </script></html>`;
     }
 

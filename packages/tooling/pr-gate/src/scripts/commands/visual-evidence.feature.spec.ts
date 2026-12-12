@@ -325,6 +325,18 @@ afterEach(() => {
 });
 
 describe('source CLI visual evidence contract at both stages', () => {
+    it.each(['{', 'null', '[]'])('malformed selection JSON %s is a contextual rejection at actual design finish', async (bytes: string) => {
+        f.writeConfig(false);
+        await f.brief();
+        await f.submit(undefined);
+        const file = path.join(f.dir, 'review-selection-round1.json');
+        fs.writeFileSync(file, bytes);
+        const finish = await f.finishDesign();
+        expect(finish.code).toBe(1);
+        expect(finish.error).toContain('Invalid JSON artifact');
+        expect(finish.error).toContain(file);
+        expect(finish.error).not.toContain('TypeError');
+    });
     it.each(['green', 'yellow'])(
         'explicit none survives later visual policy at design finish (%s)',
         async (status: string) => {

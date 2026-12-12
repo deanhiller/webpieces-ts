@@ -1,5 +1,6 @@
 export { ResolvedConfig, ResolvedRuleConfig, RuleOptions } from './types';
 export { ReviewContractSelection } from './review-contract-selection';
+export { ArtifactJsonReader } from './artifact-json-reader';
 
 export { RuleFailError, renderRuleFailForAi, renderRuleFailForHuman } from './rule-fail-error';
 // THE one representation of a cure, shared by RuleFailError (build-time) and FixHint (edit-time), plus

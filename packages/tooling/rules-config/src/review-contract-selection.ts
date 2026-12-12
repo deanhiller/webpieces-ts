@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { InformAiError } from '@webpieces/tooling-common';
 import { VISUAL_CONTRACT } from './visual-review-data';
+import { ArtifactJsonReader } from './artifact-json-reader';
 
 /** Historical client policy, shared by submission, finish and archived recovery. */
 export class ReviewContractSelection {
@@ -15,15 +16,12 @@ export class ReviewContractSelection {
         const source = fs.existsSync(snapshot) ? snapshot : path.join(dir, 'review-stage.json');
         if (!fs.existsSync(source)) throw new InformAiError(this.unknown(round));
         // webpieces-disable no-any-unknown -- historical JSON is narrowed before deciding client policy
-        const raw = JSON.parse(fs.readFileSync(source, 'utf8')) as Record<string, unknown>;
+        const raw = new ArtifactJsonReader().read(source);
         const selected = this.fromReceipt(raw, id, round);
         const receiptFile = path.join(dir, 'review-stage.json');
         if (source !== receiptFile && fs.existsSync(receiptFile)) {
             // webpieces-disable no-any-unknown -- a matching-round live receipt must agree with the immutable snapshot
-            const receipt = JSON.parse(fs.readFileSync(receiptFile, 'utf8')) as Record<
-                string,
-                unknown
-            >;
+            const receipt = new ArtifactJsonReader().read(receiptFile);
             if (
                 receipt['round'] === round &&
                 receipt['evidenceContracts'] !== undefined &&
@@ -36,10 +34,7 @@ export class ReviewContractSelection {
         const provenance = path.join(dir, `review-round${round}-${id}.provenance.json`);
         if (fs.existsSync(provenance)) {
             // webpieces-disable no-any-unknown -- bind the historical policy to the independently stamped briefing
-            const stamp = JSON.parse(fs.readFileSync(provenance, 'utf8')) as Record<
-                string,
-                unknown
-            >;
+            const stamp = new ArtifactJsonReader().read(provenance);
             const scopes = raw['scopeHashes'];
             if (
                 stamp['headSha'] !== raw['headSha'] ||

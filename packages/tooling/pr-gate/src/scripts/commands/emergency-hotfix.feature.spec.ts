@@ -75,6 +75,12 @@ class EmergencyFixture {
         const gh = feature.processes;
         gh.respondToPrefix('gh', ['pr', 'view', this.branch], gh.ok(this.pr));
         gh.respondToPrefix('gh', ['pr', 'merge'], gh.ok());
+        gh.respond(
+            'gh',
+            ['pr', 'view', this.pr, '--json', 'body', '--jq', '.body'],
+            gh.ok('Prior PR evidence'),
+        );
+        gh.respondToPrefix('gh', ['pr', 'edit'], gh.ok());
         gh.respondToPrefix(
             'gh',
             ['pr', 'view', this.pr],
@@ -166,6 +172,18 @@ afterEach(() => {
 });
 
 describe('operator hotfix CLI with broken normal gates', () => {
+    it.each(['{', 'null', '[]'])(
+        'rejects malformed authorization JSON %s with artifact context before delivery',
+        async (bytes: string) => {
+            await f.page();
+            fs.writeFileSync(f.authorization, bytes);
+            const run = await f.action('deliver');
+            expect(run.code).toBe(1);
+            expect(run.error).toContain('Invalid JSON artifact');
+            expect(run.error).toContain(f.authorization);
+            expect(f.feature.git.callsStartingWith(['push'])).toHaveLength(0);
+        },
+    );
     it('delivers explicitly selected scope, restores gates, and keeps independent follow-up pending until approved AND merged', async () => {
         await f.page();
         expect(f.feature.git.callsStartingWith(['push'])).toHaveLength(0);
@@ -183,6 +201,9 @@ describe('operator hotfix CLI with broken normal gates', () => {
             '--match-head-commit',
         );
         expect(fs.readFileSync(path.join(f.dir, 'pr-body.md'), 'utf8')).not.toContain('GREEN');
+        expect(fs.readFileSync(path.join(f.dir, 'pr-body.md'), 'utf8')).toContain(
+            'Prior PR evidence',
+        );
         expect((await f.action('complete')).code).toBe(1);
         const restored = await f.action('restore', [
             '--delivery',
