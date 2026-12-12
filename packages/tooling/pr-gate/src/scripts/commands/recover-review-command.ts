@@ -68,10 +68,7 @@ export class RecoverReviewCommand {
         const slug = branch.replace(/\//g, '-');
         const source = path.resolve(options.cwd, options.source);
         const destination = this.reviews.prDirFor(root, slug);
-        if (fs.realpathSync(source) === destination || path.basename(source) !== slug)
-            throw new InformAiError(
-                'Recovery source must be the original directory for this feature identity',
-            );
+        this.assertSource(source, destination, slug);
         const response = await this.processes.run(
             'gh',
             ['pr', 'view', options.pr, '--json', 'url,headRefName,headRefOid,state'],
@@ -125,6 +122,12 @@ export class RecoverReviewCommand {
         process.stdout.write(
             `${options.apply ? 'Recovered' : 'Validated (dry run)'} ${pr.url}; original round ${audit.round}/${audit.maxReviewerRounds}, reviewed ${audit.historicalReviewedSha}.\nFresh normal pnpm wp-review-upsert-pr <tracker> <number> build REQUIRED; no reviewers re-briefed.\n${JSON.stringify(audit, null, 2)}\n`,
         );
+    }
+    private assertSource(source: string, destination: string, slug: string): void {
+        if (fs.realpathSync(source) === destination || path.basename(source) !== slug)
+            throw new InformAiError(
+                'Recovery source must be the original directory for this feature identity',
+            );
     }
     private async assertHistory(root: string, reviewed: string, published: string): Promise<void> {
         if (!/^[a-f0-9]{40}$/.test(published)) throw new InformAiError('Invalid published SHA');

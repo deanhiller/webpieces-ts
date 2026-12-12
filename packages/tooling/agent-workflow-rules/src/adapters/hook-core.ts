@@ -3,14 +3,7 @@ import * as path from 'path';
 import { run, runBash, runRead } from '../core/runner';
 import { branchStateHangTimeoutFor } from '../core/main-sync-timeout';
 import { logRejection, extractRuleNames } from '../core/rejection-log';
-import {
-    logGuardDecision,
-    GuardDecision,
-    branchForLog,
-    invocationLog,
-    MATRIX_L0_BLOCK,
-    matrixL2Row,
-} from '../core/decision-log';
+import { logGuardDecision, GuardDecision, branchForLog, invocationLog, MATRIX_L0_BLOCK, matrixL2Row } from '../core/decision-log';
 import { triggerMainSyncRefresh } from '../core/main-sync-refresh';
 import { CONFIG_FILENAME } from '@webpieces/rules-config';
 import { RepoRootFinder, renderRuleFailForAi } from '@webpieces/rules-config';
@@ -24,11 +17,7 @@ import { HookOutcome, HookTerminated } from '@webpieces/hook-runtime';
 import { AgentPayload, AgentPayloadParser } from '@webpieces/hook-runtime';
 import { AgentAdapters } from '@webpieces/hook-runtime';
 import { detectAiType } from '@webpieces/hook-runtime';
-import {
-    CodexSubagentSharedTreeGuard,
-    CODEX_SUBAGENT_RULE,
-    StartWorkConfigSource,
-} from './codex-subagent-guard';
+import { CodexSubagentSharedTreeGuard, CODEX_SUBAGENT_RULE, StartWorkConfigSource } from './codex-subagent-guard';
 import { WorktreeLocator } from '@webpieces/hook-runtime';
 import { ReviewIdentityStamper } from './review-identity-stamper';
 import { governingShimRoot, isAllowed, installedShimRulesVersion } from '../bin/shim';
@@ -49,10 +38,7 @@ import { L0_FAULT_SHIM_STALE, L0_FAULT_NONE } from '@webpieces/rules-config';
 export type { HookMode };
 
 const ADAPTERS = new AgentAdapters();
-const SUBAGENT_GUARD = new CodexSubagentSharedTreeGuard(
-    new WorktreeLocator(gitCheckout),
-    new StartWorkConfigSource(),
-);
+const SUBAGENT_GUARD = new CodexSubagentSharedTreeGuard(new WorktreeLocator(gitCheckout), new StartWorkConfigSource());
 const REVIEW_IDENTITY_STAMPER = new ReviewIdentityStamper();
 
 // The rule name for a block's audit line: the FIRST rule the report cites, or `fallback` when the
@@ -67,9 +53,7 @@ function blockingRule(report: string, fallback: string): string {
 // webpieces-disable no-function-outside-class -- sibling of handleRead()/handleFileTool() in this module; the adapter is module-scope functions by design
 function handleBash(event: AgentHookEvent, cwd: string, mode: HookMode): never {
     const command = event.bash === null ? '' : event.bash.command;
-    if (command.trim() === '') {
-        emitAllow();
-    }
+    if (command.trim() === '') { emitAllow(); }
 
     // READ PARITY, and it can only ever be reached from a Codex event: the adapter leaves `reads`
     // empty for Claude Code, which has a real `Read` tool and its own fast path. A Codex read arrives
@@ -165,9 +149,7 @@ function handleReadFastPath(event: AgentHookEvent, cwd: string, mode: HookMode):
  */
 // webpieces-disable no-function-outside-class -- sibling of handleBash()/handleRead() in this module; the adapter is module-scope functions by design
 function handleFileTool(event: AgentHookEvent, cwd: string, mode: HookMode): never {
-    if (event.files.length === 0) {
-        emitAllow();
-    }
+    if (event.files.length === 0) { emitAllow(); }
 
     // A Codex SUBAGENT writing into the tree it shares with its coordinator. Returns null for every
     // Claude Code event — that harness can hand a subagent its own worktree, and does.
@@ -184,12 +166,7 @@ function handleFileTool(event: AgentHookEvent, cwd: string, mode: HookMode): nev
 }
 
 // webpieces-disable no-function-outside-class -- sibling of handleBash()/handleFileTool() in this module; the adapter is module-scope functions by design
-function handleOneFile(
-    event: AgentHookEvent,
-    file: FileOperation,
-    cwd: string,
-    mode: HookMode,
-): void {
+function handleOneFile(event: AgentHookEvent, file: FileOperation, cwd: string, mode: HookMode): void {
     const input = file.input;
 
     // Always allow edits to webpieces.config.json — it's the fix target when the config is broken.
@@ -204,24 +181,13 @@ function handleOneFile(
             const root = new RepoRootFinder().resolveRepoRoot(cwd);
             logGuardDecision(
                 root,
-                new GuardDecision(
-                    'feature-branch-guard',
-                    file.toolKind,
-                    input.filePath,
-                    branchForLog(root),
-                    'ALLOW_EXEMPT',
-                    'config-bypass (feature-branch-guard skipped)',
-                    '-',
-                    L0_FAULT_NONE,
-                    matrixL2Row('config-bypass (feature-branch-guard skipped)'),
-                ),
+                new GuardDecision('feature-branch-guard', file.toolKind, input.filePath, branchForLog(root), 'ALLOW_EXEMPT', 'config-bypass (feature-branch-guard skipped)', '-', L0_FAULT_NONE, matrixL2Row('config-bypass (feature-branch-guard skipped)')),
             );
             // The guard's own refresh trigger lives inside its check(), which we skip here — so warm
             // the cache directly, otherwise a session that only edits webpieces.config.json never
             // refreshes the sync status. Fire-and-forget; never blocks the edit.
             const branch = gitCheckout.branch(root);
-            if (branch !== null)
-                triggerMainSyncRefresh(root, branch, branchStateHangTimeoutFor(cwd));
+            if (branch !== null) triggerMainSyncRefresh(root, branch, branchStateHangTimeoutFor(cwd));
         }
         return;
     }
@@ -269,12 +235,7 @@ function handleOneFile(
 //   - 'deny'       → all OTHER work: blocked until the committed shim matches renderShim() again.
 export type ShimStaleDecision = 'allow-cure' | 'pass' | 'deny';
 // webpieces-disable no-function-outside-class -- pure decision helper beside the adapter's other module-scope functions; exported for direct unit testing.
-export function shimStaleRecoveryDecision(
-    toolName: string,
-    command: string,
-    filePath: string,
-    aiType: AiType,
-): ShimStaleDecision {
+export function shimStaleRecoveryDecision(toolName: string, command: string, filePath: string, aiType: AiType): ShimStaleDecision {
     const allowed = isAllowed(toolName, command, filePath, aiType);
     if (allowed === 'pass') return 'pass';
     if (allowed === 'allow') return 'allow-cure';
@@ -298,12 +259,7 @@ export function shimStaleRecoveryDecision(
 // The raw fields are the same key names in both harnesses (measured), so one reading serves both, and
 // the answer cannot change because a normalizer changed. `event` is here only to decorate the deny.
 // webpieces-disable no-function-outside-class -- sibling of handleBash()/handleFileTool() in this module; the adapter is module-scope functions by design
-function enforceCommittedShim(
-    payload: AgentPayload,
-    event: AgentHookEvent,
-    cwd: string,
-    mode: HookMode,
-): void {
+function enforceCommittedShim(payload: AgentPayload, event: AgentHookEvent, cwd: string, mode: HookMode): void {
     // ONE root for the whole decision, resolved from the RUNNING MODULE (governingShimRoot), never from
     // `cwd`: the shim file we compare and the renderShim() we compare it TO must come from the same
     // install, or the check straddles two trees and can never converge (see governingShimRoot's header).
@@ -325,11 +281,8 @@ function enforceCommittedShim(
     // can only approximate. Reading it off the normalized event instead would put a normalizer between
     // L0 and its decision, which is the coupling the paragraph above exists to refuse.
     const decision = shimStaleRecoveryDecision(
-        payload.tool_name,
-        payload.tool_input.command ?? '',
-        payload.tool_input.file_path ?? '',
-        detectAiType(payload),
-    );
+        payload.tool_name, payload.tool_input.command ?? '', payload.tool_input.file_path ?? '',
+        detectAiType(payload));
     if (decision === 'pass') return;
     if (decision === 'allow-cure') emitAllow();
     // Drop the L0 matrix doc where the AI can read it and point the deny at it — a Read is entry 1 of
@@ -343,17 +296,7 @@ function enforceCommittedShim(
     const target = payload.tool_input.command ?? payload.tool_input.file_path ?? '';
     logGuardDecision(
         root,
-        new GuardDecision(
-            'committed-shim-stale',
-            payload.tool_name,
-            target,
-            branchForLog(root),
-            'BLOCK_AI_CURE',
-            'L0 fault S (committed shim != renderShim)',
-            '-',
-            L0_FAULT_SHIM_STALE,
-            MATRIX_L0_BLOCK,
-        ),
+        new GuardDecision('committed-shim-stale', payload.tool_name, target, branchForLog(root), 'BLOCK_AI_CURE', 'L0 fault S (committed shim != renderShim)', '-', L0_FAULT_SHIM_STALE, MATRIX_L0_BLOCK),
     );
     // L0 fault S in GUARD_MATRIX.md's codebook — named as the blocking rule so the invocation line
     // says WHAT stopped the call, not merely that something did, and stamped as `fault=S` so the same
@@ -362,13 +305,7 @@ function enforceCommittedShim(
     // main loop (main falls back to the session id / leaves it empty). Its cure differs: the hooks
     // blocking it resolve through CLAUDE_PROJECT_DIR, which names the MAIN tree.
     const inSubagent = event.agentId !== '';
-    emitDeny(
-        event,
-        shimStaleDenyReason(installedShimRulesVersion(), shimRoot ?? '', drifted, inSubagent) +
-            guardMatrixPointer(docPath),
-        'committed-shim-stale',
-        L0_FAULT_SHIM_STALE,
-    );
+    emitDeny(event, shimStaleDenyReason(installedShimRulesVersion(), shimRoot ?? '', drifted, inSubagent) + guardMatrixPointer(docPath), 'committed-shim-stale', L0_FAULT_SHIM_STALE);
 }
 
 /**
@@ -395,9 +332,7 @@ export function runPipeline(raw: string, mode: HookMode): HookOutcome {
     // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
     try {
         const payload = new AgentPayloadParser().parse(raw);
-        if (!payload) {
-            emitAllow();
-        }
+        if (!payload) { emitAllow(); }
         // The envelope shape first: it reads only `tool_name` and the identity fields, so it cannot
         // fail, and it is what the crash path needs. The full normalization below reads `tool_input`
         // and CAN fail (a malformed Codex patch envelope denies rather than being half-understood).
@@ -435,9 +370,7 @@ export function runPipeline(raw: string, mode: HookMode): HookOutcome {
 
         if (event.kind === 'Bash') {
             // No code-style rule is bash-scoped, so the rules hook ignores Bash.
-            if (mode === 'rules') {
-                emitAllow();
-            }
+            if (mode === 'rules') { emitAllow(); }
             handleBash(event, cwd, mode);
         }
 
@@ -481,9 +414,5 @@ function denyForCrash(error: Error, event: AgentHookEvent | null): HookOutcome {
     if (error instanceof InformAiError) {
         return denyOutcome(event, error.message, 'bad-config-or-stdin');
     }
-    return denyOutcome(
-        event,
-        `[ai-hooks] hook crashed unexpectedly — failing closed: ${error.message}`,
-        'hook-crash',
-    );
+    return denyOutcome(event, `[ai-hooks] hook crashed unexpectedly — failing closed: ${error.message}`, 'hook-crash');
 }

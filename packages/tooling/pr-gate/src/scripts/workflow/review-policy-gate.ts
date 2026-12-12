@@ -173,6 +173,11 @@ export class ReviewPolicyGate {
                         `Dedicated ${record.id} shares reviewer identity with ${other.id}; separate actual contexts are required.`,
                     );
         }
+        this.assertCapacity(anchor, records);
+    }
+
+    private assertCapacity(anchor: string, records: ActorVerdict[]): void {
+        const reader = new ReviewContractSelection();
         for (const activeRound of new Set(records.map((entry): number => entry.round))) {
             const snapshot = reader.receipt(anchor, activeRound);
             if (snapshot['reviewPolicyVersion'] !== 1) continue;

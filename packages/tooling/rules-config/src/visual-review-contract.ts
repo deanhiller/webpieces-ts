@@ -502,6 +502,10 @@ export class VisualReviewContract {
                 'Visual evidence must pair EVERY approved source reference; theme-only or missing browser/mobile comparisons cannot pass.',
             );
         for (const item of comparisons) this.comparison(item, frozen);
+        this.validateOriginalDesign(frozen);
+    }
+
+    private validateOriginalDesign(frozen: FrozenVisualReview): void {
         this.artifacts.validate(frozen.scope.source, false);
         if (frozen.designResolution !== null) {
             this.artifacts.validate(frozen.designResolution, false);

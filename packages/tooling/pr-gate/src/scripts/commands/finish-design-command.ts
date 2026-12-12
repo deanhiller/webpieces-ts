@@ -90,25 +90,7 @@ export class FinishDesignCommand {
         );
         this.assertSubmitted(anchor, roundResults);
         new ReviewPolicyGate().assert(anchor, loc.tree);
-        for (const result of roundResults)
-            if (
-                [VERDICT_ORANGE, VERDICT_RED].includes(result.status) &&
-                new ReviewContractSelection().policy(anchor, result.id, result.round)
-                    .repairAcceptance === 'independent'
-            ) {
-                const cap = Number(
-                    new ReviewContractSelection().receipt(anchor, result.round)[
-                        'maxReviewerRounds'
-                    ],
-                );
-                throw new InformAiError(
-                    `Incomplete independent visual acceptance: ${result.id}, round ${result.round} of ${cap}. ` +
-                        (result.round >= cap
-                            ? 'The frozen round budget is exhausted; no extra round is authorized. '
-                            : 'A focused RED follow-up remains within the original budget. ') +
-                        'Author fixes cannot close the required comparison; preserve original evidence.',
-                );
-            }
+        this.assertIndependentAcceptance(anchor, roundResults);
         const reds = roundResults
             .filter((r: ChecklistResult): boolean => r.status === VERDICT_RED)
             .map((r: ChecklistResult): string => r.id);
@@ -131,6 +113,28 @@ export class FinishDesignCommand {
             );
         }
         await this.implement(loc, startWork, options.ticket.args, snap, write);
+    }
+
+    private assertIndependentAcceptance(anchor: string, roundResults: ChecklistResult[]): void {
+        for (const result of roundResults)
+            if (
+                [VERDICT_ORANGE, VERDICT_RED].includes(result.status) &&
+                new ReviewContractSelection().policy(anchor, result.id, result.round)
+                    .repairAcceptance === 'independent'
+            ) {
+                const cap = Number(
+                    new ReviewContractSelection().receipt(anchor, result.round)[
+                        'maxReviewerRounds'
+                    ],
+                );
+                throw new InformAiError(
+                    `Incomplete independent visual acceptance: ${result.id}, round ${result.round} of ${cap}. ` +
+                        (result.round >= cap
+                            ? 'The frozen round budget is exhausted; no extra round is authorized. '
+                            : 'A focused RED follow-up remains within the original budget. ') +
+                        'Author fixes cannot close the required comparison; preserve original evidence.',
+                );
+            }
     }
 
     // eslint-disable-next-line @typescript-eslint/max-params

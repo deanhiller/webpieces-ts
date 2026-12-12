@@ -177,14 +177,19 @@ export class ReviewUpsertPrCommand {
             this.recordBriefing(repoRoot, scan, briefings, plan, receipt);
             this.receipts.write(repoRoot, featureName, receipt);
         } else if (previousReceipt !== null) {
-            previousReceipt.buildHeadSha = scan.basis.headSha;
-            previousReceipt.mergeValidated = mergeValidated;
-            previousReceipt.buildCommand = this.buildAffected.resolveBuildCommand(repoRoot);
-            previousReceipt.buildPassedAt = buildPassedAt;
-            this.receipts.write(repoRoot, featureName, previousReceipt);
+            this.refreshBuildReceipt(repoRoot, featureName, scan, previousReceipt, mergeValidated, buildPassedAt);
         }
         this.reportActiveHatches(repoRoot);
         this.report(repoRoot, featureName, scan, briefings, plan, config, ticket);
+    }
+
+    // eslint-disable-next-line @typescript-eslint/max-params
+    private refreshBuildReceipt(repoRoot: string, featureName: string, scan: ChecklistScan, previousReceipt: ReviewStageReceipt, mergeValidated: boolean, buildPassedAt: string): void {
+        previousReceipt.buildHeadSha = scan.basis.headSha;
+        previousReceipt.mergeValidated = mergeValidated;
+        previousReceipt.buildCommand = this.buildAffected.resolveBuildCommand(repoRoot);
+        previousReceipt.buildPassedAt = buildPassedAt;
+        this.receipts.write(repoRoot, featureName, previousReceipt);
     }
 
     private async preflightPolicy(
@@ -371,6 +376,10 @@ export class ReviewUpsertPrCommand {
      * The changed-file set and the basis both come off the SCAN rather than being recomputed, so the diff a
      * reviewer reads covers exactly the files its checklist matched against.
      */
+    // Write pr-context.json ONCE, here — after materializing, so `diffDir` is populated on the first
+    // write. The scan deliberately did not write it (ChecklistScanOptions.contextStage === ''); it used
+    // to, which meant this command wrote the same file twice, the first time with an empty diffDir.
+    // `scan.changedFiles` is passed through so the context is not recomputed from a second git call.
     private async briefReviewers(
         repoRoot: string,
         featureName: string,
@@ -388,10 +397,6 @@ export class ReviewUpsertPrCommand {
             config.reviewDiffExclude,
         );
         const diffDir = this.materializer.diffDirFor(repoRoot, featureName);
-        // Write pr-context.json ONCE, here — after materializing, so `diffDir` is populated on the first
-        // write. The scan deliberately did not write it (ChecklistScanOptions.contextStage === ''); it used
-        // to, which meant this command wrote the same file twice, the first time with an empty diffDir.
-        // `scan.changedFiles` is passed through so the context is not recomputed from a second git call.
         scan.context = await this.prContextWriter.ensure(
             repoRoot,
             featureName,

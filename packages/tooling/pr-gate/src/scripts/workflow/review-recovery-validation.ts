@@ -176,7 +176,12 @@ export class ReviewRecoveryValidation {
             )
                 throw new InformAiError(`Historical scope/briefing mismatch: ${id}`);
         }
-        if (fields[1] === 'orange') {
+        this.validateOrange(source, round, id, fields[1], selection, record);
+    }
+
+    // webpieces-disable no-any-unknown -- archived receipt and provenance validated before this closure check
+    private validateOrange(source: string, round: number, id: string, status: string, selection: Record<string, unknown>, record: Record<string, unknown>): void {
+        if (status === 'orange') {
             if (
                 new ReviewContractSelection().policiesFrom(selection)[id]?.repairAcceptance ===
                 'independent'
