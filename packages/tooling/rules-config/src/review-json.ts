@@ -517,6 +517,7 @@ export class ReviewJsonService {
             );
             if (parsed === null) continue;
             parsed.round = round;
+            if (parsed.problem !== '') { results.push(parsed); continue; }
             // webpieces-disable no-unmanaged-exceptions -- a persisted malformed verdict remains visible as a blocking format problem
             // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
             try {

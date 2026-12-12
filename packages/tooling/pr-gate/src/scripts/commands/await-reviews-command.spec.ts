@@ -21,6 +21,7 @@ function checklist(id: string, required = true): RequiredChecklist {
 }
 
 function writeVerdict(id: string, status: string, output: string, round = 1): void {
+    fs.writeFileSync(path.join(dir, `review-selection-round${round}.json`), JSON.stringify({ round, reviewersBriefed: ['a', 'b', 'opt'], evidenceContracts: {} }));
     fs.writeFileSync(path.join(dir, `review-round${round}-${id}.json`), JSON.stringify({ agent: 'claude', model: 'opus', id, status, output }));
 }
 

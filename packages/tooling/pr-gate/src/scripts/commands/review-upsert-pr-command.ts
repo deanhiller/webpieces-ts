@@ -93,11 +93,7 @@ export class ReviewUpsertPrCommand {
         await this.stageConsole.withCapture(repoRoot, REVIEW_CONSOLE_LOG, (): Promise<void> => this.runStage(repoRoot, ticket, priority));
     }
 
-    private async runStage(
-        repoRoot: string,
-        ticket: WorkTicket,
-        priority: QueuePriority,
-    ): Promise<void> {
+    private async runStage(repoRoot: string, ticket: WorkTicket, priority: QueuePriority): Promise<void> {
         writeTemplate(repoRoot, 'webpieces.git-workflow.md');
         writeTemplate(repoRoot, 'webpieces.review-checklists.md');
         const featureName = await this.aiBranchName.getFeatureName();
@@ -107,32 +103,13 @@ export class ReviewUpsertPrCommand {
         await this.gitExec.assertCleanTree(repoRoot);
         const buildPassedAt = await this.runBuildGate(repoRoot, ticket, priority);
 
-        const scan = await this.checklistScanner.scan(
-            repoRoot,
-            config.checklists,
-            new ChecklistScanOptions(config.maxReviewerRounds, false, ''),
-        ); // '' — THIS command writes the context itself, after materializing
+        const scan = await this.checklistScanner.scan(repoRoot, config.checklists, new ChecklistScanOptions(config.maxReviewerRounds, false, '')); // '' — THIS command writes the context itself, after materializing
         const previousReceipt = this.receipts.read(repoRoot, featureName);
-        const plan = await this.rounds.plan(
-            repoRoot,
-            scan.summaryPath,
-            previousReceipt,
-            config.maxReviewerRounds,
-            scan.basis,
-        );
+        const plan = await this.rounds.plan(repoRoot, scan.summaryPath, previousReceipt, config.maxReviewerRounds, scan.basis);
         if (plan.action === ROUND_ACTION_RESUME && previousReceipt !== null) {
-            this.resumeRound(
-                repoRoot,
-                featureName,
-                scan,
-                previousReceipt,
-                mergeValidated,
-                buildPassedAt,
-                ticket,
-            );
+            this.resumeRound(repoRoot, featureName, scan, previousReceipt, mergeValidated, buildPassedAt, ticket);
             this.reportActiveHatches(repoRoot);
-            if (scan.reviewersDisabled)
-                this.report(repoRoot, featureName, scan, [], plan, config, ticket);
+            if (scan.reviewersDisabled) this.report(repoRoot, featureName, scan, [], plan, config, ticket);
             return;
         }
         const shouldBrief = plan.action === ROUND_ACTION_REVIEW;
@@ -141,25 +118,15 @@ export class ReviewUpsertPrCommand {
             : [];
         const recordedReviewers = briefings.map((b: ReviewerBriefing): string => b.checklistId);
         if (shouldBrief) {
-            const receipt = new ReviewStageReceipt(
-                scan.basis.headSha,
-                mergeValidated,
-                this.buildAffected.resolveBuildCommand(repoRoot),
-                buildPassedAt,
-                recordedReviewers,
-            );
+            const receipt = new ReviewStageReceipt(scan.basis.headSha, mergeValidated, this.buildAffected.resolveBuildCommand(repoRoot), buildPassedAt, recordedReviewers);
             receipt.scopeHashes = scan.scopeHashes;
             // Which briefed checklists are OPTIONAL: a round is complete once every REQUIRED one has a
             // verdict, and an optional one joins the round only if it actually submitted (issue #1062).
-            receipt.optionalBriefed = briefings
-                .filter((b: ReviewerBriefing): boolean => !b.required)
-                .map((b: ReviewerBriefing): string => b.checklistId);
+            receipt.optionalBriefed = briefings.filter((b: ReviewerBriefing): boolean => !b.required).map((b: ReviewerBriefing): string => b.checklistId);
             // A global round begins only when a non-empty fixed roster is actually briefed.
             receipt.round = recordedReviewers.length === 0 ? 0 : plan.round;
             receipt.evidenceContracts = {};
-            for (const req of scan.applicable)
-                if (req.evidenceContract !== undefined)
-                    receipt.evidenceContracts[req.id] = req.evidenceContract;
+            for (const req of scan.applicable) if (req.evidenceContract !== undefined) receipt.evidenceContracts[req.id] = req.evidenceContract;
             receipt.maxReviewerRounds = plan.maxRounds;
             this.receipts.write(repoRoot, featureName, receipt);
         } else if (previousReceipt !== null) {

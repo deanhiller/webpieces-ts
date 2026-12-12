@@ -125,6 +125,7 @@ class Fixture {
             }),
         );
         const receipt = new ReviewStageReceipt(state.head, true, 'spec-build', 'now', ['ticket']);
+        receipt.scopeHashes = { ticket: 'scope' };
         receipt.round = 1;
         receipt.maxReviewerRounds = 1;
         this.receipts.write(this.root, 'feature', receipt);

@@ -15,6 +15,7 @@ afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: 
 function files(): string {
     const dir = specTempDirs.make('review-identity-');
     dirs.push(dir);
+    fs.writeFileSync(path.join(dir, 'review-stage.json'), JSON.stringify({ round: 1, reviewersBriefed: ['api'], evidenceContracts: {} }));
     fs.writeFileSync(path.join(dir, 'summary.json'), JSON.stringify({
         title: 'Record review identity', agent: 'codex', model: 'unknown', riskScore: 10, riskLevel: 'green', addressesIssues: [],
     }));
