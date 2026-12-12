@@ -41,11 +41,13 @@ export class MergeWorkAssociation {
             marker.conflictedFiles.length === 0
         )
             return null;
-        for (const [field, hashField] of [
+        for (const pair of [
             ['forkPoint', 'hashForkPoint'],
             ['featureHead', 'hashFeatureHead'],
             ['mainHead', 'hashMainHead'],
         ]) {
+            const field = pair[0];
+            const hashField = pair[1];
             if (
                 typeof marker[field] !== 'string' ||
                 !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(marker[field]) ||
@@ -91,9 +93,9 @@ export class MergeWorkAssociation {
             return typeof value === 'object' && value !== null && !Array.isArray(value)
                 ? (value as Record<string, unknown>)
                 : null;
-        } catch (err: unknown) {
-            // webpieces-disable catch-must-propagate -- corrupt context is no trusted association, never permission
-            void toError(err);
+        } catch (err: unknown) { // webpieces-disable catch-must-propagate -- corrupt context is no trusted association, never permission
+            const error = toError(err);
+            void error;
             return null;
         }
     }
@@ -102,9 +104,9 @@ export class MergeWorkAssociation {
         // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
         try {
             return fs.readFileSync(file, 'utf8').trim();
-        } catch (err: unknown) {
-            // webpieces-disable catch-must-propagate -- missing git/context evidence must reject recovery
-            void toError(err);
+        } catch (err: unknown) { // webpieces-disable catch-must-propagate -- missing git/context evidence must reject recovery
+            const error = toError(err);
+            void error;
             return null;
         }
     }

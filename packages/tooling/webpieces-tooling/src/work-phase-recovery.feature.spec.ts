@@ -7,17 +7,17 @@ import { gitCheckout } from '@webpieces/tooling-common';
 import { ReviewJsonService } from '@webpieces/rules-config';
 import { WorkRecordReader } from '@webpieces/repo-workflow-core';
 import { NormalizedToolInput, NormalizedEdit } from '@webpieces/hook-runtime';
-import { rulePackManifest } from '../../../../agent-workflow-rules/src/rule-pack';
-import { run as editHook } from '../../../../agent-workflow-rules/src/core/runner';
-import { CapturedOutput, PrGateFeature } from '../../__tests__/feature-harness';
-import { RepoConfigFixture } from '../workflow/repo-config-testkit';
-import { PrGateCliApp } from '../pr-gate-cli-app';
+import { rulePackManifest } from '../../agent-workflow-rules/src/rule-pack';
+import { run as editHook } from '../../agent-workflow-rules/src/core/runner';
+import { CapturedOutput, PrGateFeature } from '../../pr-gate/src/__tests__/feature-harness';
+import { RepoConfigFixture } from '../../pr-gate/src/scripts/workflow/repo-config-testkit';
+import { PrGateCliApp } from '../../pr-gate/src/scripts/pr-gate-cli-app';
 import {
     PrGateCliExit,
     PrGateCliInvocation,
     PrGateCliOutput,
     PrGateCliStdin,
-} from '../pr-gate-cli-invocation';
+} from '../../pr-gate/src/scripts/pr-gate-cli-invocation';
 
 const BRANCH = 'dean/1550-legacy';
 const FORK = 'a'.repeat(40),
