@@ -310,6 +310,7 @@ export class EmergencyHotfixCommand {
         const value = JSON.parse(bytes) as unknown;
         if (!value || typeof value !== 'object' || Array.isArray(value))
             throw new InformAiError('Invalid emergency JSON object.');
+        // webpieces-disable no-any-unknown -- the object boundary retains fields for explicit narrow checks
         return value as Record<string, unknown>;
     }
     // webpieces-disable no-any-unknown -- narrow one persisted authorization field
