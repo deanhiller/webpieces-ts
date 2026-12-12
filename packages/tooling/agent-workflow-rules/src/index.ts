@@ -11,3 +11,5 @@ export type { BranchGuardMode } from './configs/rule-configs';
 export { DEFAULT_MAX_COMMITS_BEHIND, BranchStateGuardConfig } from './configs/main-sync-guard-configs';
 
 export { BRANCH_STATE_GUARD_KEY, PR_LIFECYCLE_GUARD_KEY } from './policy-keys';
+
+export { WorkPhaseGuardConfig } from './configs/rule-configs';

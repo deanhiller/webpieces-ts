@@ -1,5 +1,5 @@
-import { specTempDirs } from '@webpieces/tooling-testkit';
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { checkoutLayout, specTempDirs } from '@webpieces/tooling-testkit';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import { PrGateFeature } from '../../__tests__/feature-harness';
 import { MergeEnd, MergeEndOptions } from './merge-end';
@@ -16,10 +16,13 @@ let feature: PrGateFeature;
 
 beforeEach(async (): Promise<void> => {
     repoRoot = specTempDirs.make('wp-merge-end-');
+    checkoutLayout.primary(repoRoot, 'dean/featSquash');
+    vi.spyOn(process, 'cwd').mockReturnValue(repoRoot);
     feature = await PrGateFeature.create();
 });
 
 afterEach((): void => {
+    vi.restoreAllMocks();
     fs.rmSync(repoRoot, { recursive: true, force: true });
 });
 

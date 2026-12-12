@@ -16,3 +16,5 @@ export * from './command-timeouts';
 export * from './main-sync-lock';
 export * from './worktree-state-archiver';
 export * from './work-record';
+
+export { MergeWorkAssociation } from './merge-work-association';

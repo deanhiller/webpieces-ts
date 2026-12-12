@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { MERGE_EXPLANATION_FILE, CliExitError } from '@webpieces/rules-config';
-import { MainSyncStatusService, MutationVerb, BranchMutationEvent, logBranchMutation } from '@webpieces/repo-workflow-core';
+import { MainSyncStatusService, MutationVerb, BranchMutationEvent, logBranchMutation, WorkRecordReader, WorkRecordService } from '@webpieces/repo-workflow-core';
 import { injectable, bindingScopeValues } from 'inversify';
 import { BranchNaming } from './branch-naming';
 import { CleanTmp } from './cleanTmp';
@@ -68,6 +68,8 @@ export class MergeEnd {
         private readonly gitExec: GitExec,
         private readonly mergeState: MergeState,
         private readonly mainSyncStatus: MainSyncStatusService,
+        private readonly workReader: WorkRecordReader,
+        private readonly workRecords: WorkRecordService,
     ) {}
 
     /**
@@ -162,6 +164,9 @@ export class MergeEnd {
     private async finalizeBranch(repoRoot: string, verb: MutationVerb, ctx: MergeContext, hadConflict: boolean, pushRemote: boolean): Promise<void> {
         process.stdout.write('\n' + SEP + '🗑️  Finalizing\n' + SEP + '\n');
         const base = this.branchNaming.baseBranchName(ctx.currentBranch);
+        // Also preserve association when resuming a merge created by an older release.
+        const ticket = this.workReader.ticketOfBranch(repoRoot, ctx.currentBranch);
+        if (ticket !== null) await this.workRecords.tagBranch(repoRoot, ctx.squashBranch, ticket);
         await this.gitExec.runGitChecked(['branch', '-D', ctx.currentBranch], 'Failed to delete old feature branch');
 
         const pushed = pushRemote ? await this.pushFinalized(ctx, base) : this.explainNoPush();

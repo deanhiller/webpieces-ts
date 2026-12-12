@@ -1,5 +1,5 @@
 import { OwnedRuleDefinition, RULE_SCHEMA_API_VERSION } from '@webpieces/rules-sdk';
-import { BranchCreationGuardConfig, PrLifecycleGuardConfig } from './configs/rule-configs';
+import { BranchCreationGuardConfig, PrLifecycleGuardConfig, WorkPhaseGuardConfig } from './configs/rule-configs';
 import { BranchStateGuardConfig } from './configs/main-sync-guard-configs';
 import { optionalTuning, recommendedSeeds } from './rule-settings';
 import { ruleHelp } from './rule-help';
@@ -25,6 +25,14 @@ export class WorkflowPolicy {
 }
 
 export const WORKFLOW_POLICIES: readonly WorkflowPolicy[] = [
+    new WorkflowPolicy(
+        new OwnedRuleDefinition(
+            'work-phase-guard', WorkPhaseGuardConfig.SCHEMA, RULE_SCHEMA_API_VERSION,
+            optionalTuning['work-phase-guard'], recommendedSeeds['work-phase-guard'],
+            'hookGuards', ruleHelp['work-phase-guard'],
+        ),
+        [new WorkflowImplementation('WorkPhaseGuardRule', 'startWork')],
+    ),
     new WorkflowPolicy(
         new OwnedRuleDefinition(
             'branch-creation-guard',

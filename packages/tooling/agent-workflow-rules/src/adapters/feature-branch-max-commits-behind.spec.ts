@@ -75,6 +75,9 @@ function layOut(branch: string, max: number | null): void {
     checkoutLayout.primary(repo, branch);
     // webpieces-disable no-any-unknown -- the frozen fixture config is JSON on disk, edited in place here
     const config = JSON.parse(fs.readFileSync(path.join(__dirname, '__goldens__', 'fixture-webpieces.config.json'), 'utf8')) as Record<string, Record<string, Record<string, unknown>>>;
+    config['hookGuards']['work-phase-guard'] = {
+        mode: 'OFF', unregisteredWork: 'ALLOW', turnOffRuleUntilEpoch: 0, turnOffRuleWhileOnBranch: null,
+    };
     const entry = config['hookGuards']['branch-state-guard'];
     if (max === null) delete entry['featureBranchMaxCommitsBehind'];
     else entry['featureBranchMaxCommitsBehind'] = max;

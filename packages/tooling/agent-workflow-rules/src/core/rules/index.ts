@@ -7,3 +7,4 @@ export { FeatureBranchGuardRule } from './feature-branch-guard';
 export { ReadStaleGuardRule } from './read-stale-guard';
 export { MergedBranchBashGuardRule } from './merged-branch-bash-guard';
 export { StaleMainBashGuardRule } from './stale-main-bash-guard';
+export { WorkPhaseGuardRule } from './work-phase-guard';

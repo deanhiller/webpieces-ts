@@ -46,3 +46,60 @@ On a missing/expired stamp, `wp-write-review` names the submission cwd and expec
 worktree stamp path. Check hook delivery and tree selection before reinstalling hooks.
 Never copy stamps between trees or substitute coordinator identity. This source change
 takes effect in consumers after publication and upgrade of `@webpieces/agent-workflow-rules`.
+
+## Rolling out design phases on an existing repository
+
+`work-phase-guard` is an explicit policy of this pack, independent of
+`commands.start-work` and the PR build/review gates. After installing the release
+that owns this schema, add this entry to this pack's file declared in `rulePacks`:
+
+```json
+"work-phase-guard": {
+  "mode": "ON",
+  "turnOffRuleUntilEpoch": 0,
+  "turnOffRuleWhileOnBranch": null,
+  "unregisteredWork": "ALLOW"
+}
+```
+
+Choose `ALLOW` for a prospective rollout: existing unregistered feature work can
+continue without synthesized work, design or review records. New branches still
+start through `wp-start-work` when start-work is enabled. Registered DESIGN and
+DESIGN_REVIEW work still blocks code edits. This choice applies to unregistered
+work, not to a broken association referencing a missing record, or to reserved
+merge/backup branch names.
+
+Choose `BLOCK` when every original feature branch must be registered. On an
+original branch already in flight, use its actual ticket, branch and kind:
+
+```sh
+pnpm wp-start-work gh 123 \
+  --branch dean/123-feature \
+  --kind feature --adopt
+```
+
+Adoption records the explicit migration to IMPLEMENT, or joins the ticket's
+existing phase. It preserves existing records and review provenance. It does not
+create design approvals or replay PR reviews. Do not adopt a Squash/PreMerge/wp
+branch: those names belong to the merge tooling.
+
+Sanctioned update and PR merges carry the original ticket to the temporary
+branch and preserve it at finish. Already-stranded conflict merges from an older
+release resolve the original association read-only while the guard remains ON.
+Recovery requires the latest staged run's marker and hash record to agree with
+the original, backup and Squash refs, plus git's ORIG_HEAD and squash state.
+Stale, mismatched, malformed and suffix-only contexts are refused. The original
+record still decides the phase, so a DESIGN merge cannot become IMPLEMENT.
+
+For deliberate rollback or an unrecoverable local merge context, set only this
+rule's `mode` to `OFF` in its owner file. That file remains editable even when the
+guard or config validation blocks source edits. Complete the sanctioned merge
+using its recorded command, then restore `ON`. Keep `commands.start-work`,
+`commands.pr-gate`, required reviewers and build settings unchanged. The
+work-record write guard remains active while start-work is enabled.
+
+Publish the source/schema first, install the released package, then add the new
+owner entry. Adding it while an older validator is running produces an unknown
+rule error; remove the premature entry until the fixed release is installed.
+Each client chooses its own rollout and reviewer policy. No consumer pins or
+live policy are changed by this source correction.

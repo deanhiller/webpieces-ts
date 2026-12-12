@@ -1,3 +1,4 @@
+import { rulePackManifest } from '../../rule-pack';
 import { policyFixture } from '@webpieces/tooling-testkit';
 import { RulePackRegistry } from '@webpieces/rules-config';
 const fixtureRuleRegistry = new RulePackRegistry(policyFixture.manifests());
@@ -265,7 +266,7 @@ describe('merge-in-progress-guard fixHint tells the truth about what is blocked'
 // Owner runtime entries must all have a validatable, seedable schema.
 describe('built-in rule registry is validatable', () => {
     it('every built-in rule name has a schema (allRuleNames), so its config entry can be validated and seeded', () => {
-        const schema = new Set(allRuleNames(fixtureRuleRegistry));
+        const schema = new Set(allRuleNames(new RulePackRegistry([rulePackManifest])));
         const missing = WORKFLOW_POLICIES.map((policy) => policy.definition.id).filter(
             (name: string): boolean => !schema.has(name),
         );

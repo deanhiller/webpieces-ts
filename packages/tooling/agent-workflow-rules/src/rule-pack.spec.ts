@@ -1,4 +1,4 @@
-import { loadKeylessBashRules, loadKeylessFileRules } from './core/load-rules';
+import { loadKeylessBashRules } from './core/load-rules';
 import { L0_FAULT_NAMES, buildCommandsConfig } from '@webpieces/rules-config';
 
 // commands.start-work ON, so the two guards it switches on (#1529) are constructed and cataloged too.
@@ -84,7 +84,7 @@ it('catalogs the actual keyless guards and reserves fixed invariants outside con
         (contribution) => contribution.ownerPack === rulePackManifest.packageName,
     );
     const registry = new RulePackRegistry([{ ...rulePackManifest, contributions: native }]);
-    for (const guard of [...loadKeylessBashRules('pnpm wp-ci', ON_START_WORK), ...loadKeylessFileRules(ON_START_WORK)]) {
+    for (const guard of [...loadKeylessBashRules('pnpm wp-ci', ON_START_WORK)]) {
         const entry = registry.safeguardCatalog().find((entry) => entry.id === guard.name)!;
         expect(entry).toBeDefined();
         expect(entry.activation).toBe('fixed');

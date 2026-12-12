@@ -94,3 +94,14 @@ export class PrLifecycleGuardConfig extends BaseRuleConfig {
         mode: new FieldDef('string', ON_OFF_MODES),
     };
 }
+
+/** Client-owned rollout: ALLOW preserves unregistered in-flight work without synthesizing records. */
+export class WorkPhaseGuardConfig extends BaseRuleConfig {
+    declare mode?: OnOffMode;
+    unregisteredWork!: 'ALLOW' | 'BLOCK';
+
+    static readonly SCHEMA: SchemaShape<WorkPhaseGuardConfig> = {
+        mode: new FieldDef('string', ON_OFF_MODES),
+        unregisteredWork: new FieldDef('string', ['ALLOW', 'BLOCK']),
+    };
+}

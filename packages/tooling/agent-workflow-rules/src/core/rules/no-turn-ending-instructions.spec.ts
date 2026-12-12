@@ -13,7 +13,7 @@ import { renderL2Doc } from '../l2-doc';
 import { renderGuardMatrixDoc } from '../l0-matrix';
 import { L0ToolingDoc } from '../l0-tooling-doc';
 import { GuardIndexDoc } from '../guard-index-doc';
-import { loadKeylessBashRules, loadKeylessFileRules } from '../load-rules';
+import { loadKeylessBashRules } from '../load-rules';
 import { renderEveryWorkPhaseDeny } from './work-phase-guard.spec';
 import { renderShim } from '../../bin/shim';
 import { shimStaleDenyReason } from '../../bin/shim-deny-reason';
@@ -213,7 +213,6 @@ const ruleHints = (commands = buildCommandsConfig(undefined), tag = ''): Map<str
             ),
         ),
         ...loadKeylessBashRules('pnpm wp-build', commands.startWork),
-        ...loadKeylessFileRules(commands.startWork),
     ];
     // #1529: the DESIGN-phase lock only exists while start-work is ON; render every deny it can print.
     if (commands.startWork.enabled) for (const [where, text] of renderEveryWorkPhaseDeny(commands.startWork)) hints.set(`${tag}${where}`, text);

@@ -63,7 +63,7 @@ describe('complete compatibility pack catalog', () => {
         }
         expect(registry.ruleIds().filter(id => !Object.hasOwn(RULE_SCHEMAS, id)).sort()).toEqual([
             'dependency-catalog', 'dependency-ownership', 'enforce-architecture', 'no-json-property-primitive-type',
-            'no-mat-cell-def', 'require-typed-template', 'root-runtime-freeze', 'wiring-format',
+            'no-mat-cell-def', 'require-typed-template', 'root-runtime-freeze', 'wiring-format', 'work-phase-guard',
         ]);
     });
 
