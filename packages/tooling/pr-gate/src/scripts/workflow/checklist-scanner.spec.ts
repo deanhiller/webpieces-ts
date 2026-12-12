@@ -615,6 +615,7 @@ describe('ChecklistScanner — verdict provenance and carry-over (issue #863)', 
 
     it('REJECTS a hand-written verdict — the forgery a Codex coordinator got through finish — and still owes it', async () => {
         const dir = repoForRoster();
+        fs.writeFileSync(path.join(path.dirname(await verdictPath(dir, 'db-reviewer')), 'review-stage.json'), JSON.stringify({ round: 1, reviewersBriefed: ['db-reviewer'], evidenceContracts: {} }));
         fs.writeFileSync(await verdictPath(dir, 'db-reviewer'),
             JSON.stringify({ agent: 'codex', model: 'gpt', id: 'db-reviewer', status: 'green', output: 'ok' }));
         const scan = await scannerFor().scan(dir, MIXED, new ChecklistScanOptions(1, true));

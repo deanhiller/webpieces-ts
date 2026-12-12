@@ -17,6 +17,7 @@ export class RecoverReviewOptions {
         readonly pr: string,
         readonly apply: boolean,
         readonly cwd: string,
+        readonly migrateSelection = false,
     ) {}
 }
 export class ReviewRecoveryAudit {
@@ -103,8 +104,10 @@ export class RecoverReviewCommand {
             );
         await this.assertHistory(root, this.validation.text(receipt, 'headSha'), pr.headRefOid);
         const files = this.files.collect(source);
-        this.validation.verdicts(source, files, receipt);
         const bindings = await this.evidence.validate(root, slug, files, pr.headRefOid, receipt);
+        if (options.migrateSelection)
+            files.push(await this.evidence.migrateSelection(root, files, receipt));
+        this.validation.verdicts(source, files, receipt);
         const audit = new ReviewRecoveryAudit(
             source,
             pr.url,
@@ -146,7 +149,8 @@ export class RecoverReviewCommand {
                 new RecoveryFile(path.join('recovered-original-state', file.name), file.bytes),
         );
         for (const file of files) {
-            if (/^review-round/.test(file.name)) active.push(file);
+            if (/^(review-round|review-selection-round|visual-round)/.test(file.name))
+                active.push(file);
             if (
                 file.name === 'issue-requirements-state.json' &&
                 !fs.existsSync(path.join(destination, file.name))

@@ -28,6 +28,7 @@ function reviewPathIn(dir: string): string {
 }
 
 function writeVerdict(dir: string, id: string, status: string, output: string, round = 1): void {
+    fs.writeFileSync(path.join(dir, `review-selection-round${round}.json`), JSON.stringify({ round, reviewersBriefed: ['db-reviewer', 'ops-reviewer'], evidenceContracts: {} }));
     fs.writeFileSync(svc.checklistResultPath(reviewPathIn(dir), id, round),
         JSON.stringify({ agent: 'claude', model: 'opus', id, status, output }));
 }

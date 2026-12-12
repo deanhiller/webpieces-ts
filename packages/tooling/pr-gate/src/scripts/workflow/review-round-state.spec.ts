@@ -114,6 +114,7 @@ function archive(dir: string, receipt: ReviewStageReceipt, status: string, check
     const record = new VerdictProvenance(checklistId, 'terminal', '', '', 'human', receipt.headSha, 'scope');
     record.round = receipt.round;
     provenance.write(summary(dir), verdict, record);
+    fs.writeFileSync(path.join(path.dirname(summary(dir)), `review-selection-round${receipt.round}.json`), JSON.stringify({ ...receipt, scopeHashes: Object.fromEntries(receipt.reviewersBriefed.map((id: string): [string, string] => [id, 'scope'])) }));
 }
 
 function basis(dir: string): DiffBasis {

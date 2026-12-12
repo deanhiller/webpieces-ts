@@ -1,7 +1,12 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { createHash } from 'crypto';
-import { ReviewVerdictHash, ReviewVerdictContent, VisualReviewContract } from '@webpieces/rules-config';
+import {
+    ReviewContractSelection,
+    ReviewVerdictHash,
+    ReviewVerdictContent,
+    VisualReviewContract,
+} from '@webpieces/rules-config';
 import { bindingScopeValues, injectable } from 'inversify';
 import { InformAiError } from '@webpieces/tooling-common';
 import { toError } from '@webpieces/tooling-common/to-error';
@@ -101,7 +106,7 @@ export class ReviewRecoveryValidation {
                 throw new InformAiError('Recovery verdict is outside the frozen roster');
             if (round < 1 || round > latest)
                 throw new InformAiError('Recovery cannot change the original round budget');
-            this.verdict(source, file, round, id, receipt);
+            this.verdict(source, file, round, id, receipt, files);
         }
     }
     private verdict(
@@ -111,6 +116,7 @@ export class ReviewRecoveryValidation {
         id: string,
         // webpieces-disable no-any-unknown -- untrusted archived receipt fields are narrowed and compared to canonical provenance
         receipt: Record<string, unknown>,
+        files: RecoveryFile[],
     ): void {
         const verdict = this.object(source, file.name);
         const record = this.object(source, file.name.replace('.json', '.provenance.json'));
@@ -130,9 +136,31 @@ export class ReviewRecoveryValidation {
                 (typeof record['agentId'] !== 'string' || !record['agentId']))
         )
             throw new InformAiError(`Recovery rejected invalid verdict/provenance: ${file.name}`);
-        const contracts = receipt['evidenceContracts'];
-        const selected = typeof contracts === 'object' && contracts !== null && Reflect.get(contracts, id) === 'visual-v1';
-        new VisualReviewContract().validate(path.join(source, 'summary.json'), id, round, verdict['visualEvidence'], fields[1], selected || verdict['visualEvidence'] !== undefined);
+        const anchor = path.join(source, 'summary.json');
+        const snapshot = files.find(
+            (item): boolean => item.name === `review-selection-round${round}.json`,
+        );
+        const selection = snapshot
+            ? this.parse(snapshot.bytes.toString('utf8'), snapshot.name)
+            : receipt;
+        const selected = new ReviewContractSelection().fromReceipt(selection, id, round);
+        if (
+            snapshot &&
+            receipt['round'] === round &&
+            receipt['evidenceContracts'] !== undefined &&
+            new ReviewContractSelection().fromReceipt(receipt, id, round) !== selected
+        )
+            throw new InformAiError(
+                `Original contract invalid: snapshot/receipt selection mismatch for ${id}`,
+            );
+        new VisualReviewContract().validate(
+            anchor,
+            id,
+            round,
+            verdict['visualEvidence'],
+            fields[1],
+            selected,
+        );
         if (!['green', 'yellow', 'orange', 'red'].includes(fields[1]))
             throw new InformAiError('Invalid review color');
         if (!/^[a-f0-9]{64}$/.test(this.text(record, 'scopeHash')))

@@ -158,7 +158,7 @@ class VisualFixture {
             `[wpwork "gh-1544"]\n phase = ${phase}\n kind = bug\n startedAt = 2026-12-11T00:00:00Z\n designDir = ${this.dir}\n[branch "dean/1544-fixture"]\n wpTicket = gh-1544\n`,
         );
     }
-    writeConfig(): void {
+    writeConfig(selected = true): void {
         const fixture = new RepoConfigFixture();
         const config = fixture.load();
         // webpieces-disable no-any-unknown -- external JSON/canonical data is opaque until the boundary validates its fields
@@ -167,7 +167,7 @@ class VisualFixture {
             id: 'visual',
             doc: '.claude/review/visual.md',
             required: true,
-            evidenceContract: 'visual-v1',
+            ...(selected ? { evidenceContract: 'visual-v1' } : {}),
         };
         commands['start-work'] = {
             maxDesignRounds: 1,
@@ -325,6 +325,89 @@ afterEach(() => {
 });
 
 describe('source CLI visual evidence contract at both stages', () => {
+    it.each(['{', 'null', '[]'])('malformed selection JSON %s is a contextual rejection at actual design finish', async (bytes: string) => {
+        f.writeConfig(false);
+        await f.brief();
+        await f.submit(undefined);
+        const file = path.join(f.dir, 'review-selection-round1.json');
+        fs.writeFileSync(file, bytes);
+        const finish = await f.finishDesign();
+        expect(finish.code).toBe(1);
+        expect(finish.error).toContain('Invalid JSON artifact');
+        expect(finish.error).toContain(file);
+        expect(finish.error).not.toContain('TypeError');
+    });
+    it.each(['green', 'yellow'])(
+        'explicit none survives later visual policy at design finish (%s)',
+        async (status: string) => {
+            f.writeConfig(false);
+            expect((await f.brief()).code).toBeNull();
+            expect((await f.submit(undefined, status)).code).toBeNull();
+            f.writeConfig(true);
+            expect((await f.finishDesign()).code).toBeNull();
+            const receipt = JSON.parse(
+                fs.readFileSync(path.join(f.dir, 'review-stage.json'), 'utf8'),
+            );
+            expect(receipt.evidenceContracts).toEqual({});
+            expect(
+                fs.existsSync(
+                    new VisualReviewContract().frozenPath(
+                        path.join(f.dir, 'design.json'),
+                        'visual',
+                        1,
+                    ),
+                ),
+            ).toBe(false);
+        },
+    );
+    it('PR max1 retains explicit none through repeated current-policy refresh', async () => {
+        f.writeConfig(false);
+        await f.brief();
+        expect((await f.submit(undefined)).code).toBeNull();
+        expect((await f.finishDesign()).code).toBeNull();
+        f.beginImplementation();
+        expect((await f.cli('wp-review-upsert-pr', ['gh', '1544'])).code).toBeNull();
+        expect((await f.submit(undefined)).code).toBeNull();
+        const file = f.reviewJson.checklistResultPath(f.prAnchor, 'visual', 1);
+        const original = fs.readFileSync(file, 'utf8');
+        f.writeConfig(true);
+        for (let update = 0; update < 2; update++) {
+            expect((await f.cli('wp-review-upsert-pr', ['gh', '1544'])).code).toBeNull();
+            const finish = await f.cli('wp-finish-upsert-pr', ['gh', '1544']);
+            expect(finish.error).not.toMatch(/never ran|Missing frozen|NO PR —/);
+            expect(finish.error).toContain('summary.json');
+        }
+        expect(fs.readFileSync(file, 'utf8')).toBe(original);
+    });
+    it('selected visual remains required after opt-out; missing supporting artifact is rejected, never an absent review', async () => {
+        await f.brief();
+        await f.prBrief();
+        expect((await f.submit(f.evidence())).code).toBeNull();
+        f.writeConfig(false);
+        fs.unlinkSync(new VisualReviewContract().frozenPath(f.prAnchor, 'visual', 1));
+        const finish = await f.cli('wp-finish-upsert-pr', ['gh', '1544']);
+        expect(finish.code).toBe(1);
+        expect(finish.error).toContain('Missing frozen visual');
+        expect(finish.error).toContain('existing review');
+        expect(finish.error).not.toContain('never ran');
+    });
+    // webpieces-disable no-any-unknown -- deliberately malformed JSON values exercise the persisted policy boundary
+    it.each([undefined, null, [], { visual: 4 }])(
+        'unknown/malformed policy %j cannot become explicit none',
+        async (selection: unknown) => {
+            f.writeConfig(false);
+            await f.brief();
+            await f.submit(undefined);
+            const receiptPath = path.join(f.dir, 'review-stage.json');
+            const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+            receipt.evidenceContracts = selection;
+            fs.writeFileSync(receiptPath, JSON.stringify(receipt));
+            fs.unlinkSync(path.join(f.dir, 'review-selection-round1.json'));
+            const finish = await f.finishDesign();
+            expect(finish.code).toBe(1);
+            expect(finish.error).toMatch(/Original contract/);
+        },
+    );
     it('generated design instructions freeze all body/comment references and require actual rendered comparisons', async () => {
         expect((await f.brief()).code).toBeNull();
         const instructions = fs.readFileSync(

@@ -23,6 +23,7 @@ export class ReviewRecoveryFiles {
             if (
                 /^review-round\d+-(?:[\w-]+)(?:\.provenance)?\.json$/.test(name) ||
                 /^visual-round\d+-[\w-]+\.json$/.test(name) ||
+                /^review-selection-round\d+\.json$/.test(name) ||
                 [
                     'review-stage.json',
                     'pr-context.json',

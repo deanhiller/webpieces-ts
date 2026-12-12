@@ -265,6 +265,7 @@ const REQ = (id: string): RequiredChecklist => new RequiredChecklist(id, agentPo
 function tmpReviewWith(results: Record<string, unknown>): string {
     const dir = specTempDirs.make('wp-review-pf-');
     const file = path.join(dir, 'summary.json');
+    fs.writeFileSync(path.join(dir, 'review-stage.json'), JSON.stringify({ round: 1, reviewersBriefed: Object.keys(results), evidenceContracts: {} }));
     fs.writeFileSync(file, validReview());
     for (const [id, body] of Object.entries(results)) {
         fs.writeFileSync(path.join(dir, `review-round1-${id}.json`), JSON.stringify({ agent: 'claude', model: 'opus', ...(body as object) }));
@@ -672,6 +673,7 @@ describe('loadSummaryJson — optional checklists', () => {
     });
     it('still refuses an optional checklist that RAN and went red', () => {
         const file = tmpFile(VALID);
+        fs.writeFileSync(path.join(path.dirname(file), 'review-stage.json'), JSON.stringify({ round: 1, reviewersBriefed: ['ops-reviewer'], evidenceContracts: {} }));
         fs.writeFileSync(
             svc.checklistResultPath(file, 'ops-reviewer', 1),
             JSON.stringify({

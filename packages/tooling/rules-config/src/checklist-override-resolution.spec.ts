@@ -31,6 +31,7 @@ const VALID_REVIEW = JSON.stringify({
 function tmpDirWith(id: string, verdict: unknown, override: unknown = null): string {
     const dir = specTempDirs.make('wp-override-res-');
     const file = path.join(dir, 'summary.json');
+    fs.writeFileSync(path.join(dir, 'review-stage.json'), JSON.stringify({ round: 1, reviewersBriefed: [id], evidenceContracts: {} }));
     fs.writeFileSync(file, VALID_REVIEW);
     fs.writeFileSync(path.join(dir, `review-round1-${id}.json`), JSON.stringify({ agent: 'claude', model: 'opus', ...(verdict as object) }));
     if (override !== null) fs.writeFileSync(path.join(dir, `override-${id}.json`), JSON.stringify(override));
