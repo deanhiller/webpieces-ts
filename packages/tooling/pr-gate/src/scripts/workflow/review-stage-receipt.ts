@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { ReviewJsonService } from '@webpieces/rules-config';
+import { ReviewContractSelection, ReviewJsonService } from '@webpieces/rules-config';
 import { toError } from '@webpieces/tooling-common/to-error';
 import { injectable, bindingScopeValues } from 'inversify';
 
@@ -10,7 +10,7 @@ export const RECEIPT_FILE = 'review-stage.json';
  * Proof that stage ② (`wp-review-upsert-pr`) actually ran, and on WHICH commit. Data-only (per CLAUDE.md).
  */
 export class ReviewStageReceipt {
-    evidenceContracts: Record<string, string> = {};
+    evidenceContracts: Record<string, string> | undefined = {};
     headSha: string;          // historical SHA the fixed roster was briefed on
     buildHeadSha: string;     // current SHA the merge validation and build evidence apply to
     mergeValidated: boolean;  // a 3-point merge was finalized here, or there was none to finalize
@@ -96,8 +96,28 @@ export class ReviewStageReceiptService {
     writeIn(dir: string, receipt: ReviewStageReceipt): string {
         const p = path.join(dir, RECEIPT_FILE);
         fs.mkdirSync(path.dirname(p), { recursive: true });
+        const previous = this.readIn(dir);
+        if (
+            previous !== null &&
+            previous.round > 0 &&
+            previous.round !== receipt.round &&
+            previous.evidenceContracts !== undefined
+        )
+            this.freezeSelection(dir, previous);
+        if (receipt.round > 0 && receipt.evidenceContracts !== undefined) {
+            this.freezeSelection(dir, receipt);
+        }
         fs.writeFileSync(p, JSON.stringify(receipt, null, 2) + '\n');
         return p;
+    }
+
+    private freezeSelection(dir: string, receipt: ReviewStageReceipt): void {
+        const selection = new ReviewContractSelection();
+        selection.contracts(receipt.evidenceContracts, receipt.round);
+        const snapshot = selection.file(dir, receipt.round);
+        // Exclusive creation preserves prior rounds when later briefings replace the live receipt.
+        if (!fs.existsSync(snapshot))
+            fs.writeFileSync(snapshot, JSON.stringify(receipt, null, 2) + '\n', { flag: 'wx' });
     }
 
     /** The receipt in `dir`, or null when none was written there (or it is unreadable). */
@@ -116,14 +136,28 @@ export class ReviewStageReceiptService {
                 typeof raw['buildPassedAt'] === 'string' ? (raw['buildPassedAt'] as string) : '',
                 Array.isArray(raw['reviewersBriefed']) ? (raw['reviewersBriefed'] as string[]) : [],
             );
-            receipt.buildHeadSha = typeof raw['buildHeadSha'] === 'string' ? raw['buildHeadSha'] as string : '';
+            receipt.buildHeadSha =
+                typeof raw['buildHeadSha'] === 'string' ? (raw['buildHeadSha'] as string) : '';
             receipt.optionalBriefed = Array.isArray(raw['optionalBriefed'])
-                ? (raw['optionalBriefed'] as string[]).filter((id: string): boolean => typeof id === 'string') : [];
+                ? (raw['optionalBriefed'] as string[]).filter(
+                      (id: string): boolean => typeof id === 'string',
+                  )
+                : [];
             receipt.scopeHashes = this.stringMap(raw['scopeHashes']);
-            receipt.evidenceContracts = this.stringMap(raw['evidenceContracts']);
-            receipt.round = typeof raw['round'] === 'number' && Number.isInteger(raw['round']) ? raw['round'] as number : 0;
-            receipt.maxReviewerRounds = typeof raw['maxReviewerRounds'] === 'number' && Number.isInteger(raw['maxReviewerRounds'])
-                ? raw['maxReviewerRounds'] as number : 0;
+            // Preserve unknown/malformed historical selection; the shared selection reader rejects it.
+            // webpieces-disable no-any-unknown -- retaining opaque persisted policy is not accepting it
+            receipt.evidenceContracts = raw['evidenceContracts'] as
+                | Record<string, string>
+                | undefined;
+            receipt.round =
+                typeof raw['round'] === 'number' && Number.isInteger(raw['round'])
+                    ? (raw['round'] as number)
+                    : 0;
+            receipt.maxReviewerRounds =
+                typeof raw['maxReviewerRounds'] === 'number' &&
+                Number.isInteger(raw['maxReviewerRounds'])
+                    ? (raw['maxReviewerRounds'] as number)
+                    : 0;
             return receipt;
         } catch (err: unknown) {
             const error = toError(err);

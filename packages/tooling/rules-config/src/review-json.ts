@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import { VisualReviewContract } from './visual-review-contract';
-import { VisualReviewEvidence, VISUAL_CONTRACT } from './visual-review-data';
+import { VisualReviewEvidence } from './visual-review-data';
+import { ReviewContractSelection } from './review-contract-selection';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { injectable, bindingScopeValues } from 'inversify';
@@ -498,7 +499,10 @@ export class ReviewJsonService {
     // summary.json (issue #1053). A checklist with no verdict file is simply absent from the result (→ MISSING);
     // a malformed one is skipped. The id is matched exactly (see latestVerdictRound), so neither the author's
     // `review-round<N>-fixes.json` nor a provenance file can ever resolve as a verdict.
-    loadChecklistResults(summaryJsonFilePath: string, required: readonly RequiredChecklist[]): ChecklistResult[] {
+    loadChecklistResults(
+        summaryJsonFilePath: string,
+        required: readonly RequiredChecklist[],
+    ): ChecklistResult[] {
         const results: ChecklistResult[] = [];
         for (const req of required) {
             const round = this.latestVerdictRound(summaryJsonFilePath, req.id);
@@ -506,14 +510,30 @@ export class ReviewJsonService {
             const p = this.checklistResultPath(summaryJsonFilePath, req.id, round);
             // The human's authorization is read from its OWN file beside the verdict, in the same pass, so
             // resolveVerdict never touches disk and every command resolves one outcome from one read.
-            const parsed = this.parseChecklistResult(p, req.id, this.overrides.load(summaryJsonFilePath, req.id));
+            const parsed = this.parseChecklistResult(
+                p,
+                req.id,
+                this.overrides.load(summaryJsonFilePath, req.id),
+            );
             if (parsed === null) continue;
             parsed.round = round;
             // webpieces-disable no-unmanaged-exceptions -- a persisted malformed verdict remains visible as a blocking format problem
             // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
             try {
-                new VisualReviewContract().validate(summaryJsonFilePath, req.id, round, parsed.visualEvidence, parsed.status, req.evidenceContract === VISUAL_CONTRACT);
-            // webpieces-disable catch-must-propagate -- malformed persisted evidence is a blocking verdict format result, not an operational exception
+                const selected = new ReviewContractSelection().selected(
+                    summaryJsonFilePath,
+                    req.id,
+                    round,
+                );
+                new VisualReviewContract().validate(
+                    summaryJsonFilePath,
+                    req.id,
+                    round,
+                    parsed.visualEvidence,
+                    parsed.status,
+                    selected,
+                );
+                // webpieces-disable catch-must-propagate -- malformed persisted evidence is a blocking verdict format result, not an operational exception
             } catch (err: unknown) {
                 const error = toError(err);
                 parsed.problem = error.message;
@@ -697,7 +717,12 @@ export class ReviewJsonService {
             return JSON.parse(raw) as Record<string, unknown>;
         } catch (err: unknown) {
             const error = toError(err);
-            throw new InformAiError(`summary.json is not valid JSON (${error.message}).\n\n` + `${this.summaryJsonSchemaHint(filePath, expectedMainAgentInstructions)}\n\n` + `Then re-run: ${retryCommand}`);
+            throw new InformAiError(
+                `summary.json is not valid JSON (${error.message}).\n\n` +
+                    `${this.summaryJsonSchemaHint(filePath, expectedMainAgentInstructions)}\n\n` +
+                    `Then re-run: ${retryCommand}`,
+                { cause: error },
+            );
         }
     }
 }

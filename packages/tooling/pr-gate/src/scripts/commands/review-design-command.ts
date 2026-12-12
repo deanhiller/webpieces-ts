@@ -136,7 +136,15 @@ export class ReviewDesignCommand {
     }
 
     // eslint-disable-next-line @typescript-eslint/max-params
-    private async brief(loc: DesignLocation, ticket: WorkTicket, startWork: StartWorkConfig, prGate: PrGateConfig, checklists: readonly RequiredChecklist[], round: number, write: (text: string) => void): Promise<void> {
+    private async brief(
+        loc: DesignLocation,
+        ticket: WorkTicket,
+        startWork: StartWorkConfig,
+        prGate: PrGateConfig,
+        checklists: readonly RequiredChecklist[],
+        round: number,
+        write: (text: string) => void,
+    ): Promise<void> {
         const anchor = loc.designPath;
         const hash = this.docs.hash(anchor);
         const briefings = this.briefingBuilder.buildDesign(loc.tree, checklists, anchor, prGate);
@@ -146,17 +154,40 @@ export class ReviewDesignCommand {
             b.round = round;
             b.maxRounds = startWork.maxDesignRounds;
             b.verdictPath = this.reviewJson.checklistResultPath(anchor, b.checklistId, round);
-            fs.writeFileSync(path.join(loc.instructionsDir, this.reviewerInstructions.fileNameFor(b.checklistId)), this.reviewerInstructions.render(b));
+            fs.writeFileSync(
+                path.join(
+                    loc.instructionsDir,
+                    this.reviewerInstructions.fileNameFor(b.checklistId),
+                ),
+                this.reviewerInstructions.render(b),
+            );
         }
         const ids = briefings.map((b: ReviewerBriefing): string => b.checklistId);
         const receipt = new ReviewStageReceipt(hash, true, '', '', ids);
         for (const id of ids) receipt.scopeHashes[id] = hash;
-        for (const b of briefings) if (b.evidenceContract !== undefined) receipt.evidenceContracts[b.checklistId] = b.evidenceContract;
+        receipt.evidenceContracts = {};
+        for (const b of briefings)
+            if (b.evidenceContract !== undefined)
+                receipt.evidenceContracts[b.checklistId] = b.evidenceContract;
         receipt.round = round;
         receipt.maxReviewerRounds = startWork.maxDesignRounds;
         this.receipts.writeIn(loc.designDir, receipt);
         await this.records.setPhase(loc.tree, loc.record.ticket, PHASE_DESIGN_REVIEW);
-        this.phase.log(loc, startWork, PHASE_DESIGN_REVIEW, `round=${round} briefed=${ids.join(',')} design=${hash.slice(0, 12)}`);
-        write(this.report.briefed(loc, ticket.args, briefings, startWork.reviewer, round, startWork.maxDesignRounds));
+        this.phase.log(
+            loc,
+            startWork,
+            PHASE_DESIGN_REVIEW,
+            `round=${round} briefed=${ids.join(',')} design=${hash.slice(0, 12)}`,
+        );
+        write(
+            this.report.briefed(
+                loc,
+                ticket.args,
+                briefings,
+                startWork.reviewer,
+                round,
+                startWork.maxDesignRounds,
+            ),
+        );
     }
 }

@@ -74,17 +74,36 @@ export class FinishDesignCommand {
     }
 
     // eslint-disable-next-line @typescript-eslint/max-params
-    private async implement(loc: DesignLocation, startWork: StartWorkConfig, ticketArgs: string, snap: RoundSnapshot, write: (text: string) => void): Promise<void> {
+    private async implement(
+        loc: DesignLocation,
+        startWork: StartWorkConfig,
+        ticketArgs: string,
+        snap: RoundSnapshot,
+        write: (text: string) => void,
+    ): Promise<void> {
         const anchor = loc.designPath;
         const doc = this.docs.read(anchor);
         // Each checklist's LATEST verdict, across every round — what design.md records as the review.
         const latest = this.results(startWork, anchor, this.rounds.verdictChecklistIds(anchor));
-        const verdicts = latest.map((r: ChecklistResult): DesignVerdict => new DesignVerdict(r.id, r.round, r.status, r.output));
+        this.assertSubmitted(anchor, latest);
+        const verdicts = latest.map(
+            (r: ChecklistResult): DesignVerdict =>
+                new DesignVerdict(r.id, r.round, r.status, r.output),
+        );
         // A red on the final round cannot be submitted, but one carried from it is treated as an orange: the
         // last round never deadlocks.
-        const mustApply = verdicts.filter((v: DesignVerdict): boolean =>
-            v.status === VERDICT_ORANGE || (v.status === VERDICT_RED && snap.round >= startWork.maxDesignRounds));
-        const designMd = await this.phase.toImplement(loc, startWork, doc, verdicts, `review rounds=${snap.round}`);
+        const mustApply = verdicts.filter(
+            (v: DesignVerdict): boolean =>
+                v.status === VERDICT_ORANGE ||
+                (v.status === VERDICT_RED && snap.round >= startWork.maxDesignRounds),
+        );
+        const designMd = await this.phase.toImplement(
+            loc,
+            startWork,
+            doc,
+            verdicts,
+            `review rounds=${snap.round}`,
+        );
         write(this.report.implement(ticketArgs, designMd, mustApply));
     }
 
@@ -99,12 +118,24 @@ export class FinishDesignCommand {
 
     /** Every verdict must have come through `wp-write-review --stage design`, unedited. */
     private assertSubmitted(anchor: string, results: readonly ChecklistResult[]): void {
+        const problems = results.filter((r: ChecklistResult): boolean => r.problem !== '');
+        if (problems.length > 0)
+            throw new InformAiError(
+                `${FINISH_DESIGN_COMMAND}: existing design review rejected:\n` +
+                    problems
+                        .map((r: ChecklistResult): string => `  • ${r.id}: ${r.problem}`)
+                        .join('\n'),
+            );
         const rejected = results
             .map((r: ChecklistResult): VerdictStanding => this.provenance.assess(anchor, r, ''))
             .filter((s: VerdictStanding): boolean => s.standing === STANDING_REJECTED);
         if (rejected.length === 0) return;
-        throw new InformAiError(`${FINISH_DESIGN_COMMAND}: these design verdicts do not count:\n`
-            + rejected.map((s: VerdictStanding): string => `  • ${s.checklistId}: ${s.reason}`).join('\n')
-            + '\nA verdict is submitted by the reviewer subagent itself with pnpm wp-write-review --checklist <id> --stage design.');
+        throw new InformAiError(
+            `${FINISH_DESIGN_COMMAND}: these design verdicts do not count:\n` +
+                rejected
+                    .map((s: VerdictStanding): string => `  • ${s.checklistId}: ${s.reason}`)
+                    .join('\n') +
+                '\nA verdict is submitted by the reviewer subagent itself with pnpm wp-write-review --checklist <id> --stage design.',
+        );
     }
 }

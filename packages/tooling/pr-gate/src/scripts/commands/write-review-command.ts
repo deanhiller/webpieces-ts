@@ -1,8 +1,23 @@
 import * as fs from 'fs';
-import { VisualReviewContract, VisualReviewEvidence, VISUAL_CONTRACT } from '@webpieces/rules-config';
+import {
+    ReviewContractSelection,
+    VisualReviewContract,
+    VisualReviewEvidence,
+} from '@webpieces/rules-config';
 import { InformAiError } from '@webpieces/tooling-common';
 import { toError } from '@webpieces/tooling-common/to-error';
-import { DESIGN_STAGE, DESIGN_STAGE_FLAG, RepoRootFinder, ReviewJsonService, ReviewStageName, VERDICT_ORANGE, VERDICT_RED, VERDICT_STATUSES, checklistOverrideService, summaryJsonPath } from '@webpieces/rules-config';
+import {
+    DESIGN_STAGE,
+    DESIGN_STAGE_FLAG,
+    RepoRootFinder,
+    ReviewJsonService,
+    ReviewStageName,
+    VERDICT_ORANGE,
+    VERDICT_RED,
+    VERDICT_STATUSES,
+    checklistOverrideService,
+    summaryJsonPath,
+} from '@webpieces/rules-config';
 import { WRITE_REVIEW_BIN } from '@webpieces/repo-workflow-core';
 import { injectable, bindingScopeValues } from 'inversify';
 import { AiBranchName } from '../workflow/git-readAiBranchName';
@@ -104,15 +119,35 @@ export class WriteReviewCommand {
         const who: ReviewerIdentity = this.identity.resolve(cwd, id);
         this.assertWithinBudget(place.anchorPath, receipt, id);
         const verdict = this.parse(opts.json, id, receipt);
-        new VisualReviewContract().validate(place.anchorPath, id, receipt.round, verdict.visualEvidence, verdict.status, receipt.evidenceContracts[id] === VISUAL_CONTRACT);
+        const selected = new ReviewContractSelection().selected(
+            place.anchorPath,
+            id,
+            receipt.round,
+        );
+        new VisualReviewContract().validate(
+            place.anchorPath,
+            id,
+            receipt.round,
+            verdict.visualEvidence,
+            verdict.status,
+            selected,
+        );
         const record = new VerdictProvenance(
-            id, who.harness, who.sessionId, who.agentId, who.agentType, receipt.headSha, receipt.scopeHashes[id] ?? '');
+            id,
+            who.harness,
+            who.sessionId,
+            who.agentId,
+            who.agentType,
+            receipt.headSha,
+            receipt.scopeHashes[id] ?? '',
+        );
         record.round = receipt.round;
         const written = this.provenance.write(place.anchorPath, verdict, record);
         process.stdout.write(
-            `✅ ${verdict.status.toUpperCase()} verdict for "${id}" submitted → ${written}\n`
-            + `   provenance: ${who.harness}${who.agentId === '' ? '' : ` agent ${who.agentId}`}, `
-            + `briefed at ${receipt.headSha.slice(0, 8)}, global round ${receipt.round} of ${receipt.maxReviewerRounds}\n`);
+            `✅ ${verdict.status.toUpperCase()} verdict for "${id}" submitted → ${written}\n` +
+                `   provenance: ${who.harness}${who.agentId === '' ? '' : ` agent ${who.agentId}`}, ` +
+                `briefed at ${receipt.headSha.slice(0, 8)}, global round ${receipt.round} of ${receipt.maxReviewerRounds}\n`,
+        );
     }
 
     /**

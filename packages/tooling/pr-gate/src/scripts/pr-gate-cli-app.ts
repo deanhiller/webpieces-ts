@@ -1,4 +1,8 @@
 import { RecoverReviewOptions } from './commands/recover-review-command';
+import {
+    EmergencyHotfixCommand,
+    EmergencyHotfixOptions,
+} from './commands/emergency-hotfix-command';
 import * as path from 'path';
 
 import {
@@ -75,6 +79,7 @@ export class PrGateCliApp {
         private readonly writeReviewFixesInput: WriteReviewFixesInput,
         private readonly workTicketArgs: WorkTicketArgs,
         private readonly escalation: PriorityEscalation,
+        private readonly emergencyHotfix: EmergencyHotfixCommand,
     ) {}
 
     async run(invocation: PrGateCliInvocation): Promise<void> {
@@ -182,7 +187,22 @@ export class PrGateCliApp {
             return true;
         }
         if (binName === 'wp-upsert-hotfix-pr') {
-            await this.app.upsertHotfixPr(this.ticketOf(invocation, this.hotfixUsage()));
+            const args = this.parse(invocation, this.hotfixUsage());
+            const ticket = this.workTicketArgs.parse(binName, args.positionals);
+            if (args.has('--emergency')) {
+                await this.emergencyHotfix.run(
+                    new EmergencyHotfixOptions(
+                        args.value('--emergency'),
+                        args.value('--authorization'),
+                        args.value('--base'),
+                        args.value('--delivery'),
+                        args.value('--follow-up'),
+                        invocation.cwd,
+                        ticket,
+                    ),
+                    (text: string): void => invocation.stdout.write(text),
+                );
+            } else await this.app.upsertHotfixPr(ticket);
             return true;
         }
         if (binName === 'wp-check-pr') {
@@ -197,7 +217,10 @@ export class PrGateCliApp {
             const usage = this.reviewUpsertUsage();
             const args = this.parse(invocation, usage);
             const ticket = this.workTicketArgs.parse(usage.command, args.positionals);
-            await this.app.reviewUpsertPr(ticket, await this.priorityOf(args, `pnpm ${usage.command} ${ticket.args}`));
+            await this.app.reviewUpsertPr(
+                ticket,
+                await this.priorityOf(args, `pnpm ${usage.command} ${ticket.args}`),
+            );
             return true;
         }
         if (binName === 'wp-await-reviews') {
@@ -301,13 +324,22 @@ export class PrGateCliApp {
             const args = this.parse(invocation, this.writeReviewUsage());
             if (args.has(CHECK)) {
                 await this.app.checkReviewBudget(
-                    new ReviewBudgetCheckOptions(args.value(CHECKLIST), invocation.cwd, this.stageOf(args)),
+                    new ReviewBudgetCheckOptions(
+                        args.value(CHECKLIST),
+                        invocation.cwd,
+                        this.stageOf(args),
+                    ),
                 );
                 return true;
             }
             const json = this.writeReviewInput.read(args.value(FILE), invocation.stdin);
             await this.app.writeReview(
-                new WriteReviewOptions(args.value(CHECKLIST), json, invocation.cwd, this.stageOf(args)),
+                new WriteReviewOptions(
+                    args.value(CHECKLIST),
+                    json,
+                    invocation.cwd,
+                    this.stageOf(args),
+                ),
             );
             return true;
         }
@@ -321,6 +353,10 @@ export class PrGateCliApp {
                         new CliFlag('--from', 'Original review directory', true),
                         new CliFlag(PR, 'Existing PR number', true),
                         new CliFlag('--apply', 'Restore validated historical state'),
+                        new CliFlag(
+                            '--migrate-selection',
+                            'Verify original briefing and Git configuration for a legacy single-round selection; preserves original receipt.',
+                        ),
                     ],
                 ),
             );
@@ -330,6 +366,7 @@ export class PrGateCliApp {
                     args.value(PR),
                     args.has('--apply'),
                     invocation.cwd,
+                    args.has('--migrate-selection'),
                 ),
             );
             return true;
@@ -337,7 +374,9 @@ export class PrGateCliApp {
         if (binName === 'wp-write-review-fixes') {
             const args = this.parse(invocation, this.writeReviewFixesUsage());
             const json = this.writeReviewFixesInput.read(args.value(FILE), invocation.stdin);
-            await this.app.writeReviewFixes(new WriteReviewFixesOptions(json, invocation.cwd, this.stageOf(args)));
+            await this.app.writeReviewFixes(
+                new WriteReviewFixesOptions(json, invocation.cwd, this.stageOf(args)),
+            );
             return true;
         }
         return false;
@@ -439,7 +478,25 @@ export class PrGateCliApp {
         return new CliUsage(
             'wp-upsert-hotfix-pr',
             'Publish the current /hotfix/ branch through the hotfix gate.',
-            [],
+            [
+                new CliFlag(
+                    '--emergency',
+                    'Scoped operator recovery: page | deliver | restore | complete. All normal gates are SKIPPED.',
+                    true,
+                ),
+                new CliFlag('--base', 'Deployed commit for the HOTFIX PAGE.', true),
+                new CliFlag(
+                    '--authorization',
+                    'Authorization downloaded by the explicit HOTFIX PAGE action.',
+                    true,
+                ),
+                new CliFlag('--delivery', 'Verified delivery evidence URL when restoring.', true),
+                new CliFlag(
+                    '--follow-up',
+                    'Independent post-delivery review/fix PR URL when restoring.',
+                    true,
+                ),
+            ],
             TICKET_POSITIONALS,
         );
     }

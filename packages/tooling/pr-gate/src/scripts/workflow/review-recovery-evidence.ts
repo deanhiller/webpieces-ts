@@ -31,6 +31,48 @@ export class ReviewRecoveryEvidence {
         private readonly scopes: ChecklistScopeHasher,
     ) {}
 
+    /** Explicit legacy migration: only a single original round with verified briefing/Git config. */
+    // webpieces-disable no-any-unknown -- original receipt fields are validated by recovery before migration
+    async migrateSelection(
+        root: string,
+        files: RecoveryFile[],
+        receipt: Record<string, unknown>,
+    ): Promise<RecoveryFile> {
+        if (receipt['evidenceContracts'] !== undefined || receipt['round'] !== 1)
+            throw new InformAiError(
+                'Selection migration requires absent metadata and one original round; malformed or multi-round state needs its original per-round archive.',
+            );
+        const reviewed = this.validation.text(receipt, 'headSha');
+        const config = await this.config(root, reviewed);
+        const selections: Record<string, string> = {};
+        for (const id of this.validation.strings(receipt, 'reviewersBriefed')) {
+            const row = config.entries.find((entry): boolean => entry['id'] === id);
+            if (!row)
+                throw new InformAiError(`Original configuration lacks ${id}; migration refused.`);
+            const declared = row['evidenceContract'];
+            const instructions = this.read(files, `instructions/${id}.instructions.md`);
+            const briefedVisual = instructions.includes(
+                '## REQUIRED structured visual evidence — visual-v1',
+            );
+            if (
+                (declared === 'visual-v1') !== briefedVisual ||
+                (declared !== undefined && declared !== 'visual-v1')
+            )
+                throw new InformAiError(
+                    `Original briefing/config contract mismatch: ${id}; migration refused.`,
+                );
+            if (declared === 'visual-v1') selections[id] = declared;
+        }
+        const snapshot = structuredClone(receipt);
+        snapshot['evidenceContracts'] = selections;
+        snapshot['selectionMigration'] =
+            `Verified original briefing and Git configuration at ${reviewed}; original receipt preserved`;
+        return new RecoveryFile(
+            'review-selection-round1.json',
+            Buffer.from(JSON.stringify(snapshot, null, 2) + '\n'),
+        );
+    }
+
     async validate(
         root: string,
         slug: string,

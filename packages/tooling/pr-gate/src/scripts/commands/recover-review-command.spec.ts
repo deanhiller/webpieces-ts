@@ -69,6 +69,7 @@ class RecoveryFixture {
             mergeValidated: true,
             buildCommand: 'pnpm build',
             reviewersBriefed: ['security', 'requirements'],
+            evidenceContracts: {},
             optionalBriefed: [],
             scopeHashes: { security: SCOPE, requirements: SCOPE },
             round: 1,
@@ -207,7 +208,7 @@ class RecoveryFixture {
             verdictHash: createHash('sha256').update(JSON.stringify(fields)).digest('hex'),
         });
     }
-    async cli(): Promise<RecoveryCliResult> {
+    async cli(extra: string[] = []): Promise<RecoveryCliResult> {
         const error = new RecoveryTestOutput();
         const exit = new RecoveryTestExit();
         const captured = CapturedOutput.start();
@@ -217,7 +218,7 @@ class RecoveryFixture {
                 .run(
                     new PrGateCliInvocation(
                         'wp-recover-review',
-                        ['--from', this.source, '--pr', '42'],
+                        ['--from', this.source, '--pr', '42', ...extra],
                         this.root,
                         new RecoveryTestInput(),
                         new RecoveryTestOutput(),
@@ -247,6 +248,39 @@ async function fixture(): Promise<RecoveryFixture> {
 }
 
 describe('recover an existing published review through the shipped program', () => {
+    it('legacy selection requires explicit migration verified against original briefing and immutable config', async () => {
+        const f = await fixture();
+        const file = path.join(f.source, 'review-stage.json');
+        const receipt = JSON.parse(fs.readFileSync(file, 'utf8'));
+        delete receipt.evidenceContracts;
+        fs.writeFileSync(file, JSON.stringify(receipt));
+        const original = fs.readFileSync(file, 'utf8');
+        expect((await f.cli()).error).toContain('Original contract selection unknown');
+        const run = await f.cli(['--migrate-selection', '--apply']);
+        expect(run.error).toBe('');
+        expect(run.code).toBe(0);
+        const selection = JSON.parse(
+            fs.readFileSync(path.join(f.destination, 'review-selection-round1.json'), 'utf8'),
+        );
+        expect(selection.evidenceContracts).toEqual({});
+        expect(selection.selectionMigration).toContain(HEAD);
+        expect(fs.readFileSync(file, 'utf8')).toBe(original);
+    });
+    it('legacy migration refuses a briefing/config contradiction without fabricating evidence', async () => {
+        const f = await fixture();
+        const file = path.join(f.source, 'review-stage.json');
+        const receipt = JSON.parse(fs.readFileSync(file, 'utf8'));
+        delete receipt.evidenceContracts;
+        fs.writeFileSync(file, JSON.stringify(receipt));
+        fs.appendFileSync(
+            path.join(f.source, 'instructions/security.instructions.md'),
+            '\n## REQUIRED structured visual evidence — visual-v1\n',
+        );
+        const run = await f.cli(['--migrate-selection', '--apply']);
+        expect(run.code).toBe(1);
+        expect(run.error).toContain('briefing/config contract mismatch');
+        expect(fs.existsSync(path.join(f.destination, 'review-stage.json'))).toBe(false);
+    });
     it('preserves original final-round verdict/provenance/fixes and requires a fresh build', async () => {
         const f = await fixture();
         fs.mkdirSync(f.destination, { recursive: true });
@@ -286,7 +320,9 @@ describe('recover an existing published review through the shipped program', () 
         expect(
             fs.readFileSync(path.join(f.destination, 'recovered-original-state/pr-context.json')),
         ).toEqual(fs.readFileSync(path.join(f.source, 'pr-context.json')));
-        expect(output).toContain('Fresh normal pnpm wp-review-upsert-pr <tracker> <number> build REQUIRED');
+        expect(output).toContain(
+            'Fresh normal pnpm wp-review-upsert-pr <tracker> <number> build REQUIRED',
+        );
         expect(f.feature.processes.commandLines()).toHaveLength(1);
     });
     it('the normal review stage builds current source and carries the frozen final round without re-briefing', async () => {
@@ -332,7 +368,9 @@ describe('recover an existing published review through the shipped program', () 
         const output = CapturedOutput.start();
         const cwd = vi.spyOn(process, 'cwd').mockReturnValue(f.root);
         try {
-            await f.feature.container.get(PrGateApp).reviewUpsertPr(new WorkTicket('none', ''), QueuePriority.NORMAL);
+            await f.feature.container
+                .get(PrGateApp)
+                .reviewUpsertPr(new WorkTicket('none', ''), QueuePriority.NORMAL);
             const saved = JSON.parse(
                 fs.readFileSync(path.join(f.destination, 'review-stage.json'), 'utf8'),
             );

@@ -44,18 +44,37 @@ export class ReviewerVerdictGate {
         // "outstanding" per one read and "clear" per another belongs to neither section of the message.
         const refused = this.reviewJsonService.refusedChecklists(scan.outstanding, scan.results);
         const oranges = this.reviewJsonService.orangeChecklists(scan.outstanding, scan.results);
-        const answered = new Set([...refused, ...oranges].map((r: RequiredChecklist): string => r.id));
-        const neverRan = scan.outstanding.filter((r: RequiredChecklist): boolean => !answered.has(r.id));
+        const answered = new Set(
+            [...refused, ...oranges].map((r: RequiredChecklist): string => r.id),
+        );
+        const existing = new Set([
+            ...scan.results.map((r): string => r.id),
+            ...scan.standings.map((s): string => s.checklistId),
+        ]);
+        const neverRan = scan.outstanding.filter(
+            (r: RequiredChecklist): boolean => !answered.has(r.id) && !existing.has(r.id),
+        );
+        const rejected = scan.outstanding.filter(
+            (r): boolean => !answered.has(r.id) && existing.has(r.id),
+        );
         const refusals = refused.map((req: RequiredChecklist): string =>
-            this.reviewJsonService.refusalError(req, this.reviewJsonService.resolveVerdict(req, scan.results), scan.summaryPath));
+            this.reviewJsonService.refusalError(
+                req,
+                this.reviewJsonService.resolveVerdict(req, scan.results),
+                scan.summaryPath,
+            ),
+        );
         throw new InformAiError(
-            this.headline(scan, refused, oranges, neverRan)
-            + this.unreadableSection(scan)
-            + this.orangeSection(scan, oranges)
-            + this.refusedSection(refusals)
-            + this.discountedSection(scan, neverRan)
-            + this.neverRanSection(scan, neverRan)
-            + this.footer(refused.length > 0, oranges.length > 0),
+            this.headline(scan, refused, oranges, neverRan) +
+                (rejected.length === 0
+                    ? ''
+                    : `  • ${rejected.length} existing review(s) REJECTED: ${this.instructions.names(rejected)}\n\n`) +
+                this.unreadableSection(scan) +
+                this.orangeSection(scan, oranges) +
+                this.refusedSection(refusals) +
+                this.discountedSection(scan, rejected) +
+                this.neverRanSection(scan, neverRan) +
+                this.footer(refused.length > 0, oranges.length > 0),
         );
     }
 
@@ -105,8 +124,11 @@ export class ReviewerVerdictGate {
     // of correcting four characters of JSON.
     private unreadableSection(scan: ChecklistScan): string {
         if (scan.formatErrors.length === 0) return '';
-        return `${scan.formatErrors.length} verdict file(s) are in an UNREADABLE format:\n\n`
-            + scan.formatErrors.map((e: string): string => `  • ${e}`).join('\n') + '\n\n';
+        return (
+            `${scan.formatErrors.length} existing review(s) rejected — invalid verdict or supporting contract artifact:\n\n` +
+            scan.formatErrors.map((e: string): string => `  • ${e}`).join('\n') +
+            '\n\n'
+        );
     }
 
     /**
