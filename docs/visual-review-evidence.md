@@ -273,3 +273,6 @@ stamps. Start fresh author/engineering/UX contexts in that isolated environment,
 exercise nonopted clientA and cap2/maxRounds2 clientB through real supported design,
 review/write/fixes/finish commands. Use a separate max1 fixture for exhausted ORANGE.
 Do not replay historical consumer reviews or silently change consumer/global pins.
+# Optional author observation failures
+
+Author observation remains optional for unselected clients: malformed observation state does not block ordinary edits or nonopted publication. Configuration repair remains reachable. The hook retains failed original evidence; it never clears it to make validation pass. Current or historically selected dedicated reviews still refuse source edits or publication when author evidence cannot be trusted, including after a current config opt-out. Recover authenticated original evidence before accepting selected work.

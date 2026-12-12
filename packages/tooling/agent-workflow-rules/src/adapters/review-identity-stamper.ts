@@ -3,10 +3,14 @@ import {
     ReviewIdentityStampService,
     reviewIdentityStamps,
     REVIEW_AUTHOR_CONTEXT,
+    WorkRecordReader,
 } from '@webpieces/repo-workflow-core';
 
 import { AgentHookEvent, EffectiveTreeResolver } from '@webpieces/hook-runtime';
 import { gitCheckout } from '@webpieces/tooling-common';
+import { toError } from '@webpieces/tooling-common/to-error';
+import { ReviewContractSelection, loadAndValidate, summaryJsonPath } from '@webpieces/rules-config';
+import * as fs from 'fs';
 import * as path from 'path';
 
 /**
@@ -63,6 +67,46 @@ export class ReviewIdentityStamper {
             );
         });
         if (!sourceEdit) return;
+        // webpieces-disable no-unmanaged-exceptions -- optional observation must not become a global edit gate; selected work still fails closed and original corrupt state is retained
+        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
+        try {
+            this.observeAuthor(event, cwd);
+        } catch (err: unknown) {
+            const error = toError(err);
+            const configRepair = event.files.every((file): boolean => {
+                const relative = path.relative(root, path.resolve(cwd, file.input.filePath));
+                return (
+                    relative === 'webpieces.config.json' ||
+                    relative.startsWith(`.webpieces-config${path.sep}`)
+                );
+            });
+            if (!configRepair && this.selected(cwd)) throw error;
+            // Never delete/rewrite failed evidence. Selected CLI enforcement reads it strictly,
+            // including after current opt-out; allowing config repair cannot certify publication.
+        }
+    }
+
+    private selected(cwd: string): boolean {
+        const branch = gitCheckout.branch(cwd) ?? '';
+        const record = new WorkRecordReader().forBranch(cwd, branch);
+        const anchors = [summaryJsonPath(cwd, branch.replace(/\//g, '-'))];
+        if (record !== null) anchors.push(record.designPath());
+        const reader = new ReviewContractSelection();
+        for (const anchor of anchors)
+            if (
+                fs.existsSync(reader.file(path.dirname(anchor), 1)) &&
+                Object.values(reader.policies(anchor, 1)).some(
+                    (policy): boolean => policy.reviewerAssignment === 'dedicated',
+                )
+            )
+                return true;
+        const config = loadAndValidate(cwd);
+        return [...config.prGate.checklists, ...config.commands.startWork.checklists].some(
+            (entry): boolean => entry.reviewerAssignment === 'dedicated',
+        );
+    }
+
+    private observeAuthor(event: AgentHookEvent, cwd: string): void {
         this.stamps.observeAuthor(
             cwd,
             new ReviewIdentityStamp(

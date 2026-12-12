@@ -149,10 +149,13 @@ export class ReviewPolicyGate {
                     ),
                 ),
             );
-        const observed = new ReviewIdentityStampService().observedAuthors(cwd);
-        for (const record of records) {
-            const policy = reader.policy(anchor, record.id, record.round);
-            if (policy.reviewerAssignment !== 'dedicated') continue;
+        const dedicated = records.filter(
+            (record): boolean =>
+                reader.policy(anchor, record.id, record.round).reviewerAssignment === 'dedicated',
+        );
+        const observed =
+            dedicated.length > 0 ? new ReviewIdentityStampService().observedAuthors(cwd) : [];
+        for (const record of dedicated) {
             const snapshot = reader.receipt(anchor, record.round);
             const authors = [...this.authors(snapshot), ...observed];
             if (

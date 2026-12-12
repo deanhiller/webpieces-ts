@@ -24,6 +24,83 @@ afterEach(() => {
 });
 
 describe('client-selected independent visual acceptance through hook and CLI', () => {
+    it.each(['screen.ts', 'webpieces.config.json'])(
+        'keeps nonopted %s edits and publication usable with corrupt optional telemetry',
+        async (file: string) => {
+            f.writeConfig(false);
+            const authors = path.join(
+                path.dirname(f.stamp.stampPath(f.root, 'visual')),
+                'authors-gh-1544.json',
+            );
+            fs.mkdirSync(path.dirname(authors), { recursive: true });
+            fs.writeFileSync(authors, '{corrupt external observation');
+            const event = f.adapter.toEvent(
+                {
+                    tool_name: 'apply_patch',
+                    tool_input: {
+                        command: `*** Begin Patch\n*** Update File: ${path.join(f.root, file)}\n@@\n-old\n+new\n*** End Patch`,
+                    },
+                    session_id: 'mock-harness-session',
+                    agent_id: 'mock-author',
+                    cwd: f.root,
+                },
+                f.root,
+            );
+            expect((): void => f.stamper.observeEdit(event, f.root)).not.toThrow();
+            expect((await f.brief()).error).toBe('');
+            expect((await f.verdict('visual')).error).toBe('');
+            expect((await f.finishDesign()).error).toBe('');
+            f.beginImplementation();
+            f.currentActor = 'mock-author';
+            expect((await f.cli('wp-review-upsert-pr', ['gh', '1544'])).error).toBe('');
+            expect((await f.verdict('visual')).error).toBe('');
+            f.publishing();
+            expect((await f.finish()).error).toBe('');
+            expect(fs.readFileSync(authors, 'utf8')).toBe('{corrupt external observation');
+        },
+    );
+    it('allows config repair but refuses selected source edits and publication after current opt-out with corrupt author state', async () => {
+        await f.implementation();
+        await f.verdict('engineering');
+        await f.verdict('visual', 'green', 'mock-ux', f.evidence());
+        f.writeConfig(false);
+        const authors = path.join(
+            path.dirname(f.stamp.stampPath(f.root, 'visual')),
+            'authors-gh-1544.json',
+        );
+        fs.writeFileSync(authors, 'null');
+        const event = f.adapter.toEvent(
+            {
+                tool_name: 'apply_patch',
+                tool_input: {
+                    command: `*** Begin Patch\n*** Update File: ${path.join(f.root, 'webpieces.config.json')}\n@@\n-old\n+new\n*** End Patch`,
+                },
+                session_id: 'mock-harness-session',
+                agent_id: 'mock-author',
+                cwd: f.root,
+            },
+            f.root,
+        );
+        expect((): void => f.stamper.observeEdit(event, f.root)).not.toThrow();
+        const sourceEvent = f.adapter.toEvent(
+            {
+                tool_name: 'apply_patch',
+                tool_input: {
+                    command: `*** Begin Patch\n*** Update File: ${path.join(f.root, 'screen.ts')}\n@@\n-old\n+new\n*** End Patch`,
+                },
+                session_id: 'mock-harness-session',
+                agent_id: 'mock-author',
+                cwd: f.root,
+            },
+            f.root,
+        );
+        expect((): void => f.stamper.observeEdit(sourceEvent, f.root)).toThrow(
+            'Invalid author identity state',
+        );
+        f.publishing();
+        expect((await f.finish()).error).toContain('Invalid author identity state');
+        expect(fs.readFileSync(authors, 'utf8')).toBe('null');
+    });
     it.each(['{', 'null', '[]', '42'])(
         'reports contextual malformed application manifest %s through submission',
         async (bytes: string) => {
