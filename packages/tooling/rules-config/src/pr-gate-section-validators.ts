@@ -183,11 +183,11 @@ function checklistEntryErrors(e: Record<string, unknown>, i: number, block: Conf
             `${block.tag} checklists[${i}].doc must be a string — the REPO-relative path to the checklist's guidance doc.`,
         );
     }
-    // webpieces-disable no-any-unknown -- opaque array element, narrowed by the typeof guard
     if (
         e['patterns'] !== undefined &&
         !(
             Array.isArray(e['patterns']) &&
+            // webpieces-disable no-any-unknown -- opaque array element, narrowed by the typeof guard
             e['patterns'].every((p: unknown): boolean => typeof p === 'string')
         )
     ) {
@@ -207,9 +207,9 @@ function checklistEntryErrors(e: Record<string, unknown>, i: number, block: Conf
 // Structurally check each entry, then hand the narrowed defs to ChecklistValidator for the id rules and the
 // checks only the filesystem can answer (the guidance doc exists). The reviewer agent itself is repo-wide
 // and is validated once, beside `overrideReviewerAgent` / `reviewerAgentName`, by validateReviewerAgentKeys.
-// webpieces-disable no-any-unknown -- opaque consumer JSON entries, narrowed per-field below
 // webpieces-disable no-function-outside-class -- module-level config validator, matches the rest of this file
 function validateChecklistArray(
+    // webpieces-disable no-any-unknown -- opaque consumer JSON entries, narrowed per-field below
     value: readonly unknown[],
     block: ConfigBlock,
     repoRoot?: string,
