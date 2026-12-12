@@ -1,8 +1,23 @@
 import { InformAiError } from '@webpieces/tooling-common';
-import { VisualReviewScope, VisualWorkIdentity, VisualReference } from './visual-review-data';
+import {
+    FrozenVisualReview,
+    VisualReviewScope,
+    VisualWorkIdentity,
+    VisualReference,
+} from './visual-review-data';
+
+import { ReviewVerdictHash } from './review-verdict-hash';
 
 /** Source issue identity and locator inventory, independent of submitted comparisons. */
 export class VisualSourceInventory {
+    digest(frozen: FrozenVisualReview): string {
+        return new ReviewVerdictHash().content(
+            frozen.expectations === undefined
+                ? [frozen.scope, frozen.workIdentity]
+                : [frozen.scope, frozen.workIdentity, frozen.expectations],
+        );
+    }
+
     assertIssue(scope: VisualReviewScope, identity: VisualWorkIdentity): void {
         const separator = identity.ticket.indexOf('-');
         const id = identity.ticket.slice(separator + 1).toLowerCase();

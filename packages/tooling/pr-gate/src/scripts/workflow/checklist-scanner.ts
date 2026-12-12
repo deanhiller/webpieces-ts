@@ -310,72 +310,67 @@ export class ChecklistScanner {
         const projectDisabled =
             !selectedHistory &&
             defined.some((d: ChecklistDefinition): boolean => d.reviewer.maxAgents === 0);
-        if (projectDisabled) {
-            // EMPTY: applicable, reviewed, outstanding, formatErrors, results, optionalNotRun. INTACT:
-            // defined, roster, basis, changedFiles, context — so every downstream reader can still say
-            // WHAT was suppressed, which is the difference between an honest record and a silent one.
-            return new ChecklistScan(
-                defined,
-                [],
-                [],
-                [],
-                context,
-                summaryPath,
-                base,
-                roster,
-                [],
-                true,
-                matched,
-                basis,
-                changedFiles,
-                [],
-                [],
-            );
-        }
-        const judged = this.judgedScope(repoRoot, featureName, summaryPath, roster, matched);
-        const applicable = judged.applicable;
-        if (historical !== null) new ReviewPolicyGate().applyHistorical(summaryPath, applicable);
-        const scopeHashes = await this.scopeHasher.hashes(repoRoot, basis, applicable);
-        const loaded = this.reviewJsonService.loadChecklistResults(summaryPath, applicable);
-        const orangeFixes = await this.rounds.orangeFixes(
-            this.rounds.gitRevision(repoRoot),
-            summaryPath,
-            loaded,
-        );
-        for (const result of loaded) result.remediation = orangeFixes[result.id] ?? '';
-        const standings = this.standingsOf(summaryPath, loaded, scopeHashes).map(
-            (s: VerdictStanding): VerdictStanding =>
-                this.carried(s, loaded, opts.maxReviewerRounds),
-        );
-        const results = this.liveResults(loaded, standings);
-        const stillOwed = this.reviewJsonService.pendingChecklists(applicable, results);
-        const owedIds = new Set(stillOwed.map((r: RequiredChecklist): string => r.id));
-        // NOT `!owedIds.has(...)`-with-the-optional-exemption-folded-in: an optional checklist nobody ran is
-        // neither reviewed nor blocking, and calling it "reviewed" would put a ✓ on the dashboard for a review
-        // that never happened.
-        const reviewed = applicable.filter((r: RequiredChecklist): boolean => !owedIds.has(r.id));
-        const optionalNotRun = this.reviewJsonService.optionalWithoutVerdict(applicable, results);
         const scan = new ChecklistScan(
             defined,
-            applicable,
-            reviewed,
-            opts.filterAlreadyReviewed ? this.blocking(stillOwed, optionalNotRun) : applicable,
+            matched,
+            [],
+            [],
             context,
             summaryPath,
             base,
             roster,
-            this.reviewJsonService.checklistFormatErrors(applicable, results),
-            false,
             [],
+            projectDisabled,
+            projectDisabled ? matched : [],
             basis,
             changedFiles,
-            results,
-            optionalNotRun,
         );
-        scan.standings = standings;
-        scan.scopeHashes = scopeHashes;
+        if (projectDisabled) {
+            scan.applicable = [];
+            return scan;
+        }
+        const judged = this.judgedScope(repoRoot, featureName, summaryPath, roster, matched);
+        scan.applicable = judged.applicable;
+        if (historical !== null)
+            new ReviewPolicyGate().applyHistorical(summaryPath, scan.applicable);
+        scan.scopeHashes = await this.scopeHasher.hashes(repoRoot, basis, scan.applicable);
         scan.notBriefed = judged.notBriefed;
-        scan.orangeFixes = orangeFixes;
+        return this.assessScan(repoRoot, scan, opts);
+    }
+
+    private async assessScan(
+        repoRoot: string,
+        scan: ChecklistScan,
+        opts: ChecklistScanOptions,
+    ): Promise<ChecklistScan> {
+        const loaded = this.reviewJsonService.loadChecklistResults(
+            scan.summaryPath,
+            scan.applicable,
+        );
+        scan.orangeFixes = await this.rounds.orangeFixes(
+            this.rounds.gitRevision(repoRoot),
+            scan.summaryPath,
+            loaded,
+        );
+        for (const result of loaded) result.remediation = scan.orangeFixes[result.id] ?? '';
+        scan.standings = this.standingsOf(scan.summaryPath, loaded, scan.scopeHashes).map(
+            (standing): VerdictStanding => this.carried(standing, loaded, opts.maxReviewerRounds),
+        );
+        scan.results = this.liveResults(loaded, scan.standings);
+        const stillOwed = this.reviewJsonService.pendingChecklists(scan.applicable, scan.results);
+        const owedIds = new Set(stillOwed.map((entry): string => entry.id));
+        scan.reviewed = scan.applicable.filter((entry): boolean => !owedIds.has(entry.id));
+        scan.optionalNotRun = this.reviewJsonService.optionalWithoutVerdict(
+            scan.applicable,
+            scan.results,
+        );
+        scan.outstanding = opts.filterAlreadyReviewed
+            ? this.blocking(stillOwed, scan.optionalNotRun)
+            : scan.applicable;
+        scan.formatErrors = this.reviewJsonService.checklistFormatErrors(
+            scan.applicable,
+            scan.results,
+        );
         return scan;
     }
 

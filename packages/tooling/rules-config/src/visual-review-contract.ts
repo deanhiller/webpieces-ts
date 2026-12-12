@@ -41,14 +41,6 @@ export class VisualReviewContract {
     constructor(
         private readonly artifacts: VisualArtifactContract = new VisualArtifactContract(),
     ) {}
-    private scopeDigest(frozen: FrozenVisualReview): string {
-        return new ReviewVerdictHash().content(
-            frozen.expectations === undefined
-                ? [frozen.scope, frozen.workIdentity]
-                : [frozen.scope, frozen.workIdentity, frozen.expectations],
-        );
-    }
-
     private expectedInventory(frozen: FrozenVisualReview): void {
         if (frozen.expectations === undefined)
             throw new InformAiError('Missing original client-authoritative visual expectations.');
@@ -111,50 +103,9 @@ export class VisualReviewContract {
                 'Approved visual pages require the resolved independent design-review handoff before implementation review.',
             );
         context.scope = scope;
-        if (context.independentAcceptance === true) {
-            const expectedFile = path.join(
-                path.dirname(context.workIdentity.designPath),
-                'visual-expectations.json',
-            );
-            context.expectations = this.artifactIdentity(expectedFile);
-            const initial = this.frozenPath(anchor, id, 1);
-            if (round > 1 && fs.existsSync(initial)) {
-                const original = this.object(
-                    this.read(initial),
-                    'original independent expectations',
-                );
-                this.equal(
-                    new ReviewVerdictHash().content(context.expectations),
-                    new ReviewVerdictHash().content(original['expectations']),
-                    'original frozen expectation identity across focused rounds',
-                );
-            }
-            const expected = this.readScope(expectedFile, context.workIdentity);
-            this.equal(
-                new ReviewVerdictHash().content(scope),
-                new ReviewVerdictHash().content(expected),
-                'client-authoritative expected inventory',
-            );
-            if (scope.pages.length > 0 && scope.expectedApplication === undefined)
-                throw new InformAiError(
-                    'Independent visual acceptance requires client-authoritative expectedApplication shell/style/asset identities.',
-                );
-            if (context.stage === 'pr' && scope.pages.length > 0) {
-                const source = path.join(path.dirname(anchor), 'visual-application.json');
-                const retained = path.join(
-                    path.dirname(anchor),
-                    `visual-application-round${round}-${id}.json`,
-                );
-                if (!fs.existsSync(retained))
-                    fs.copyFileSync(source, retained, fs.constants.COPYFILE_EXCL);
-                else if (!fs.readFileSync(retained).equals(fs.readFileSync(source)))
-                    throw new InformAiError(
-                        'Application provenance changed inside an immutable review round.',
-                    );
-                context.applicationManifest = this.artifactIdentity(retained);
-            }
-        }
-        context.scopeHash = this.scopeDigest(context);
+        if (context.independentAcceptance === true)
+            this.freezeExpectations(anchor, id, round, context);
+        context.scopeHash = new VisualSourceInventory().digest(context);
         const target = this.frozenPath(anchor, id, round);
         if (fs.existsSync(target)) {
             const previous = this.object(this.read(target), 'frozen visual contract');
@@ -170,6 +121,53 @@ export class VisualReviewContract {
         fs.mkdirSync(path.dirname(target), { recursive: true });
         fs.writeFileSync(target, JSON.stringify(context, null, 2) + '\n');
         return target;
+    }
+
+    private freezeExpectations(
+        anchor: string,
+        id: string,
+        round: number,
+        context: FrozenVisualReview,
+    ): void {
+        const scope = context.scope;
+        const expectedFile = path.join(
+            path.dirname(context.workIdentity.designPath),
+            'visual-expectations.json',
+        );
+        context.expectations = this.artifactIdentity(expectedFile);
+        const initial = this.frozenPath(anchor, id, 1);
+        if (round > 1 && fs.existsSync(initial)) {
+            const original = this.object(this.read(initial), 'original independent expectations');
+            this.equal(
+                new ReviewVerdictHash().content(context.expectations),
+                new ReviewVerdictHash().content(original['expectations']),
+                'original frozen expectation identity across focused rounds',
+            );
+        }
+        const expected = this.readScope(expectedFile, context.workIdentity);
+        this.equal(
+            new ReviewVerdictHash().content(scope),
+            new ReviewVerdictHash().content(expected),
+            'client-authoritative expected inventory',
+        );
+        if (scope.pages.length > 0 && scope.expectedApplication === undefined)
+            throw new InformAiError(
+                'Independent visual acceptance requires client-authoritative expectedApplication shell/style/asset identities.',
+            );
+        if (context.stage === 'pr' && scope.pages.length > 0) {
+            const source = path.join(path.dirname(anchor), 'visual-application.json');
+            const retained = path.join(
+                path.dirname(anchor),
+                `visual-application-round${round}-${id}.json`,
+            );
+            if (!fs.existsSync(retained))
+                fs.copyFileSync(source, retained, fs.constants.COPYFILE_EXCL);
+            else if (!fs.readFileSync(retained).equals(fs.readFileSync(source)))
+                throw new InformAiError(
+                    'Application provenance changed inside an immutable review round.',
+                );
+            context.applicationManifest = this.artifactIdentity(retained);
+        }
     }
 
     readScope(file: string, expectedWork?: VisualWorkIdentity): VisualReviewScope {
@@ -474,7 +472,7 @@ export class VisualReviewContract {
             throw new InformAiError(
                 'Originally selected independent acceptance cannot lose its frozen visual expectations.',
             );
-        if (this.scopeDigest(frozen) !== frozen.scopeHash)
+        if (new VisualSourceInventory().digest(frozen) !== frozen.scopeHash)
             throw new InformAiError('Frozen visual scope hash mismatch.');
         if (frozen.independentAcceptance === true) this.expectedInventory(frozen);
         if (status !== 'green' && status !== 'yellow') return;
@@ -510,7 +508,7 @@ export class VisualReviewContract {
             const resolved = this.readScope(frozen.designResolution.path, frozen.workIdentity);
             const resolvedContext = Object.assign(new FrozenVisualReview(), frozen);
             resolvedContext.scope = resolved;
-            if (this.scopeDigest(resolvedContext) !== frozen.scopeHash)
+            if (new VisualSourceInventory().digest(resolvedContext) !== frozen.scopeHash)
                 throw new InformAiError(
                     'PR frozen scope differs from original independently reviewed design scope.',
                 );

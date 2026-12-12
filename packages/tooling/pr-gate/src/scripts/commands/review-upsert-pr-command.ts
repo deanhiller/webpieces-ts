@@ -125,26 +125,7 @@ export class ReviewUpsertPrCommand {
         const featureName = await this.aiBranchName.getFeatureName();
         const config = loadAndValidate(repoRoot).prGate;
 
-        // Selected groups are diagnosed before merge mutation, build or diff materialization.
-        let capturedAuthors: string[] | undefined;
-        const historical = this.receipts.read(repoRoot, featureName);
-        if (
-            config.checklists.some((entry): boolean => entry.reviewerAssignment !== undefined) ||
-            Object.keys(historical?.reviewPolicies ?? {}).length > 0
-        ) {
-            const early = await this.checklistScanner.scan(
-                repoRoot,
-                config.checklists,
-                new ChecklistScanOptions(config.maxReviewerRounds, false, ''),
-            );
-            new ReviewPolicyGate().applyHistorical(early.summaryPath, early.applicable);
-            new ReviewPolicyGate().capacity(
-                early.applicable,
-                historical?.reviewerAgentCap || config.reviewer.maxAgents,
-            );
-            if (early.applicable.some((entry): boolean => entry.reviewerAssignment !== undefined))
-                capturedAuthors = new ReviewPolicyGate().author(repoRoot);
-        }
+        const capturedAuthors = await this.preflightPolicy(repoRoot, featureName, config);
 
         const mergeValidated = await this.finalizeAnyInProgressMerge(repoRoot);
         await this.gitExec.assertCleanTree(repoRoot);
@@ -184,36 +165,16 @@ export class ReviewUpsertPrCommand {
         const briefings = shouldBrief
             ? await this.briefReviewers(repoRoot, featureName, scan, config, plan)
             : [];
-        const recordedReviewers = briefings.map((b: ReviewerBriefing): string => b.checklistId);
         if (shouldBrief) {
             const receipt = new ReviewStageReceipt(
                 scan.basis.headSha,
                 mergeValidated,
                 this.buildAffected.resolveBuildCommand(repoRoot),
                 buildPassedAt,
-                recordedReviewers,
             );
-            receipt.scopeHashes = scan.scopeHashes;
-            // Which briefed checklists are OPTIONAL: a round is complete once every REQUIRED one has a
-            // verdict, and an optional one joins the round only if it actually submitted (issue #1062).
-            receipt.optionalBriefed = briefings
-                .filter((b: ReviewerBriefing): boolean => !b.required)
-                .map((b: ReviewerBriefing): string => b.checklistId);
-            // A global round begins only when a non-empty fixed roster is actually briefed.
-            receipt.round = recordedReviewers.length === 0 ? 0 : plan.round;
-            receipt.evidenceContracts = {};
-            for (const req of scan.applicable)
-                if (req.evidenceContract !== undefined)
-                    receipt.evidenceContracts[req.id] = req.evidenceContract;
-            receipt.maxReviewerRounds = plan.maxRounds;
-            new ReviewPolicyGate().prepare(
-                repoRoot,
-                scan.summaryPath,
-                receipt,
-                scan.applicable,
-                config.reviewer.maxAgents,
-                capturedAuthors,
-            );
+            receipt.authorIdentities = capturedAuthors ?? [];
+            receipt.reviewerAgentCap = config.reviewer.maxAgents;
+            this.recordBriefing(repoRoot, scan, briefings, plan, receipt);
             this.receipts.write(repoRoot, featureName, receipt);
         } else if (previousReceipt !== null) {
             previousReceipt.buildHeadSha = scan.basis.headSha;
@@ -224,6 +185,61 @@ export class ReviewUpsertPrCommand {
         }
         this.reportActiveHatches(repoRoot);
         this.report(repoRoot, featureName, scan, briefings, plan, config, ticket);
+    }
+
+    private async preflightPolicy(
+        repoRoot: string,
+        featureName: string,
+        config: PrGateConfig,
+    ): Promise<string[] | undefined> {
+        const historical = this.receipts.read(repoRoot, featureName);
+        if (
+            config.checklists.some((entry): boolean => entry.reviewerAssignment !== undefined) ||
+            Object.keys(historical?.reviewPolicies ?? {}).length > 0
+        ) {
+            const early = await this.checklistScanner.scan(
+                repoRoot,
+                config.checklists,
+                new ChecklistScanOptions(config.maxReviewerRounds, false, ''),
+            );
+            new ReviewPolicyGate().applyHistorical(early.summaryPath, early.applicable);
+            new ReviewPolicyGate().capacity(
+                early.applicable,
+                historical?.reviewerAgentCap || config.reviewer.maxAgents,
+            );
+            if (early.applicable.some((entry): boolean => entry.reviewerAssignment !== undefined))
+                return new ReviewPolicyGate().author(repoRoot);
+        }
+
+        return undefined;
+    }
+
+    private recordBriefing(
+        repoRoot: string,
+        scan: ChecklistScan,
+        briefings: readonly ReviewerBriefing[],
+        plan: ReviewRoundPlan,
+        receipt: ReviewStageReceipt,
+    ): void {
+        receipt.reviewersBriefed = briefings.map((b): string => b.checklistId);
+        receipt.scopeHashes = scan.scopeHashes;
+        receipt.optionalBriefed = briefings
+            .filter((b): boolean => !b.required)
+            .map((b): string => b.checklistId);
+        receipt.round = receipt.reviewersBriefed.length === 0 ? 0 : plan.round;
+        receipt.evidenceContracts = {};
+        for (const req of scan.applicable)
+            if (req.evidenceContract !== undefined)
+                receipt.evidenceContracts[req.id] = req.evidenceContract;
+        receipt.maxReviewerRounds = plan.maxRounds;
+        new ReviewPolicyGate().prepare(
+            repoRoot,
+            scan.summaryPath,
+            receipt,
+            scan.applicable,
+            receipt.reviewerAgentCap,
+            receipt.authorIdentities.length > 0 ? receipt.authorIdentities : undefined,
+        );
     }
 
     /** Keep the original briefing, diff, roster and provenance intact while refreshing build evidence. */
