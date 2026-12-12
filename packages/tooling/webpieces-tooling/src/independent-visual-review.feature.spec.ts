@@ -24,6 +24,88 @@ afterEach(() => {
 });
 
 describe('client-selected independent visual acceptance through hook and CLI', () => {
+    it.each(['{', 'null', '[]', '42'])(
+        'reports contextual malformed application manifest %s through submission',
+        async (bytes: string) => {
+            await f.brief();
+            await f.verdict('engineering');
+            await f.verdict('visual', 'green', 'mock-ux', f.evidence());
+            await f.finishDesign();
+            f.beginImplementation();
+            const file = path.join(path.dirname(f.prAnchor), 'visual-application.json');
+            fs.mkdirSync(path.dirname(file), { recursive: true });
+            fs.writeFileSync(file, bytes);
+            f.currentActor = 'mock-author';
+            await f.cli('wp-review-upsert-pr', ['gh', '1544']);
+            const result = await f.verdict('visual', 'green', 'mock-ux', f.evidence());
+            expect(result.code).toBe(1);
+            expect(result.error).toContain('Invalid JSON artifact:');
+            expect(result.error).toContain('visual-application-round1-visual.json');
+        },
+    );
+    it.each(['null', '42', '[]', '"primitive"'])(
+        'reports invalid runtime artifact %s through submission',
+        async (bytes: string) => {
+            await f.brief();
+            await f.verdict('engineering');
+            await f.verdict('visual', 'green', 'mock-ux', f.evidence());
+            await f.finishDesign();
+            f.beginImplementation();
+            f.manifest();
+            const file = path.join(path.dirname(f.prAnchor), 'visual-application.json');
+            const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+            manifest.inputs = [JSON.parse(bytes)];
+            fs.writeFileSync(file, JSON.stringify(manifest));
+            f.currentActor = 'mock-author';
+            await f.cli('wp-review-upsert-pr', ['gh', '1544']);
+            const result = await f.verdict('visual', 'green', 'mock-ux', f.evidence());
+            expect(result.code).toBe(1);
+            expect(result.error).toContain('Invalid application artifact in');
+            expect(result.error).toContain('visual-application-round1-visual.json');
+        },
+    );
+    it.each(['{', 'null', '[]', '42'])(
+        'reports malformed historical policy state %s through submission',
+        async (bytes: string) => {
+            await f.implementation();
+            const evidence = f.evidence();
+            const file = path.join(path.dirname(f.prAnchor), 'review-selection-round1.json');
+            fs.writeFileSync(file, bytes);
+            const result = await f.verdict('visual', 'green', 'mock-ux', evidence);
+            expect(result.code).toBe(1);
+            expect(result.error).toContain(`Invalid JSON artifact: ${file}`);
+        },
+    );
+    it.each(['{', 'null', '{}', '42', '[null]'])(
+        'reports malformed observed author state %s through briefing',
+        async (bytes: string) => {
+            const file = path.join(
+                path.dirname(f.stamp.stampPath(f.root, 'visual')),
+                'authors-gh-1544.json',
+            );
+            fs.mkdirSync(path.dirname(file), { recursive: true });
+            fs.writeFileSync(file, bytes);
+            const result = await f.brief();
+            expect(result.code).toBe(1);
+            expect(result.error).toContain(`Invalid author identity state: ${file}`);
+        },
+    );
+    it.each(['null', '42', '[]'])(
+        'refuses malformed expected application %s before briefing',
+        async (bytes: string) => {
+            Reflect.set(f.scope, 'expectedApplication', JSON.parse(bytes));
+            f.saveExpected();
+            expect((await f.brief()).error).toContain('Invalid expectedApplication in');
+        },
+    );
+    it.each(['shell', 'globalStyles', 'assets'])(
+        'refuses malformed expected %s artifact before briefing',
+        async (field: string) => {
+            Reflect.set(f.scope.expectedApplication!, field, field === 'shell' ? null : [null]);
+            f.saveExpected();
+            expect((await f.brief()).error).toContain('Invalid application artifact in');
+        },
+    );
     it('normalizes the same Codex context across main-session and child-agent transport', async () => {
         f.currentSession = 'same-codex-context';
         f.currentActor = '';

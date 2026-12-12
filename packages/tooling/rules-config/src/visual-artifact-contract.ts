@@ -18,6 +18,10 @@ export class VisualArtifactContract {
 
     // webpieces-disable no-any-unknown -- opaque artifact JSON is validated against retained filesystem bytes
     validate(raw: VisualArtifact | Record<string, unknown>, image: boolean): void {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+            throw new InformAiError(
+                'Visual artifact must be a nonnull object with path and sha256.',
+            );
         const file = String(Reflect.get(raw, 'path'));
         const hash = Reflect.get(raw, 'sha256');
         if (!path.isAbsolute(file) || !fs.existsSync(file) || !fs.statSync(file).isFile())

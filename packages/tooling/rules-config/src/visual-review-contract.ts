@@ -150,9 +150,11 @@ export class VisualReviewContract {
             new ReviewVerdictHash().content(expected),
             'client-authoritative expected inventory',
         );
-        if (scope.pages.length > 0 && scope.expectedApplication === undefined)
-            throw new InformAiError(
-                'Independent visual acceptance requires client-authoritative expectedApplication shell/style/asset identities.',
+        if (scope.pages.length > 0)
+            new VisualApplicationContract().expected(
+                scope.expectedApplication,
+                anchor,
+                (value): void => this.artifacts.validate(value, false),
             );
         if (context.stage === 'pr' && scope.pages.length > 0) {
             const source = path.join(path.dirname(anchor), 'visual-application.json');

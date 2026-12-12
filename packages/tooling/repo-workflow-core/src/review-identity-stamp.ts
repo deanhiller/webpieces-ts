@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import { injectable, bindingScopeValues } from 'inversify';
-import { AtomicFile } from '@webpieces/tooling-common';
+import { AtomicFile, InformAiError } from '@webpieces/tooling-common';
 import { DotWebpieces, dotWebpieces } from '@webpieces/tooling-common';
 import { toError } from '@webpieces/tooling-common/to-error';
 import { WorkRecordReader } from './work-record';
@@ -91,9 +91,19 @@ export class ReviewIdentityStampService {
     observedAuthors(startDir: string): string[] {
         const file = this.authorFile(startDir);
         if (!fs.existsSync(file)) return [];
-        // webpieces-disable no-any-unknown -- tool-owned external state is narrowed before use
-        const raw: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
-        return Array.isArray(raw) ? raw.filter((entry): entry is string => typeof entry === 'string') : [];
+        // webpieces-disable no-any-unknown -- tool-owned author list is narrowed at its owning boundary
+        let raw: unknown;
+        // webpieces-disable no-unmanaged-exceptions -- lower-layer author state cannot depend on rules-config; translate parse errors with original path and cause
+        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
+        try {
+            raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+        } catch (err: unknown) {
+            const error = toError(err);
+            throw new InformAiError(`Invalid author identity state: ${file}. Preserve original hook evidence; recover authenticated state, never infer authors.`, { cause: error });
+        }
+        if (!Array.isArray(raw) || raw.some((entry): boolean => typeof entry !== 'string' || !entry.trim()))
+            throw new InformAiError(`Invalid author identity state: ${file}; expected an array of authenticated identity strings. Preserve original hook evidence.`);
+        return raw;
     }
 
     private authorFile(startDir: string): string {
