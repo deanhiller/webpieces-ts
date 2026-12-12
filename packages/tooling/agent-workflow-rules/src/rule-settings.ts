@@ -4,11 +4,18 @@ import { ConfigObject } from '@webpieces/rules-sdk';
 export const optionalTuning: Readonly<Record<string, ConfigObject>> = {
     "branch-creation-guard": {},
     "pr-lifecycle-guard": {},
-    "branch-state-guard": {}
+    "branch-state-guard": {},
+    "work-phase-guard": {}
 };
 
 /** Written for review by setup/sync; never used as a loader fallback. */
 export const recommendedSeeds: Readonly<Record<string, ConfigObject>> = {
+    "work-phase-guard": {
+        "mode": "OFF",
+        "turnOffRuleUntilEpoch": 0,
+        "turnOffRuleWhileOnBranch": null,
+        "unregisteredWork": "ALLOW"
+    },
     "branch-creation-guard": {
         "mode": "ON",
         "turnOffRuleUntilEpoch": 0,

@@ -23,7 +23,7 @@ import { GovernedPath, TargetTreeResolver } from '@webpieces/hook-runtime';
 import { bashGovernedPath, filterByExcludedPaths } from '@webpieces/hook-runtime';
 import { ExcludedPathEscapeHint } from './excluded-path-escape';
 import { gitFromSubdirBlock } from './force-to-root';
-import { loadKeylessBashRules, loadKeylessFileRules } from './load-rules';
+import { loadKeylessBashRules } from './load-rules';
 import { WorkflowHookRules } from './workflow-hook-rules';
 import { missingDirectoryBlock } from './missing-directory';
 import { branchStateHangTimeout, maybeRefreshMainSync } from './main-sync-timeout';
@@ -144,11 +144,7 @@ function runInternal(
     // Built-in/custom rules PLUS the client-authored match-rules (content guards). Match-rules run only
     // in the file-edit path (they are code-style, so filterByMode keeps them out of the bash/guards path).
     const allRules = [...new WorkflowHookRules().load(loaded).rules];
-    // The KEYLESS file rules (#1529's DESIGN-phase lock) join AFTER filterByMode: they have no config key,
-    // so isHookGuard() would misclassify them. Guards hook (and 'all') only, like the keyless bash rules.
-    // [] while commands.start-work.maxDesignRounds is 0, so the early return below is unchanged when OFF.
-    const keylessFile = mode === 'rules' ? [] : loadKeylessFileRules(loaded.commands.startWork);
-    const modeRules = [...filterByMode(allRules, mode, loaded.ruleRegistry), ...keylessFile];
+    const modeRules = filterByMode(allRules, mode, loaded.ruleRegistry);
     if (modeRules.length === 0) return null;
 
     // Suppress enforcement for files under this category's excludePaths (e.g. vendored repos under

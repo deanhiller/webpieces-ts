@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import { checkoutLayout, specTempDirs } from '@webpieces/tooling-testkit';
@@ -7,16 +7,12 @@ import {
     BashContext, DeleteScopedRules, FileContext, Rule, TargetTreeResolver, Violation, filterByExcludedPaths,
 } from '@webpieces/hook-runtime';
 
-import { loadKeylessBashRules, loadKeylessFileRules } from '../load-rules';
+import { loadKeylessBashRules } from '../load-rules';
+import { WorkflowRuleRuntime } from '../../rule-runtime';
+import { PolicyRuntimeRequest } from '@webpieces/rules-sdk';
+import { HookPolicyRuntimeRequest } from '@webpieces/hook-runtime';
 import { WORK_PHASE_GUARD } from './work-phase-guard';
 import { WORK_PHASE_BASH_GUARD } from './work-phase-bash-guard';
-
-// The decision log is this rule's only write; it is not what this file is about.
-type DecisionLogModule = typeof import('../decision-log');
-vi.mock('../decision-log', async (importActual: () => Promise<DecisionLogModule>) => {
-    const actual = await importActual();
-    return { ...actual, logGuardDecision: (): void => undefined };
-});
 
 /**
  * work-phase-guard (#1529): the DESIGN-phase lock, judged over a checkout laid out on disk without git
@@ -28,6 +24,17 @@ const ON: StartWorkConfig = buildCommandsConfig({
     'start-work': { maxDesignRounds: 1, designReviewMinFiles: 4, reviewerAgents: 1, prompts: { common: 'c', bug: 'b', feature: 'f' } },
 }).startWork;
 const OFF: StartWorkConfig = buildCommandsConfig({ 'start-work': { maxDesignRounds: 0 } }).startWork;
+
+
+export function loadWorkPhaseRules(startWork: StartWorkConfig, mode = 'ON', unregisteredWork = 'BLOCK'): Rule[] {
+    const commands = buildCommandsConfig({ 'start-work': { maxDesignRounds: 0 } });
+    commands.startWork = startWork;
+    return [...new WorkflowRuleRuntime().create(new HookPolicyRuntimeRequest(
+        new PolicyRuntimeRequest('/repo', {
+            'work-phase-guard': { mode, unregisteredWork, turnOffRuleUntilEpoch: 0, turnOffRuleWhileOnBranch: null },
+        }, ['work-phase-guard'], []), commands,
+    ))];
+}
 
 class Repo {
     constructor(readonly primary: string, readonly worktree: string) {}
@@ -71,7 +78,7 @@ function bash(command: string, startWork: StartWorkConfig = ON): string[] {
  */
 export function renderEveryWorkPhaseDeny(startWork: StartWorkConfig): Map<string, string> {
     const out = new Map<string, string>();
-    const rule = loadKeylessFileRules(startWork)[0];
+    const rule = loadWorkPhaseRules(startWork)[0];
     const designDir = '/r/.webpieces/design-review/dean-1529-x';
     for (const phase of ['DESIGN', 'DESIGN_REVIEW', 'none']) {
         const config = phase === 'none' ? '' : record('gh-1529', phase, designDir) + tag('dean/1529-x', 'gh-1529');
@@ -83,16 +90,16 @@ export function renderEveryWorkPhaseDeny(startWork: StartWorkConfig): Map<string
 }
 
 describe('work-phase-guard — the DESIGN-phase lock (#1529)', () => {
-    it('is never constructed while commands.start-work is OFF (maxDesignRounds 0)', () => {
-        expect(loadKeylessFileRules(OFF)).toEqual([]);
+    it('is inert while commands.start-work is OFF (maxDesignRounds 0)', () => {
+        expect(loadWorkPhaseRules(OFF)[0].check(new FileContext('Edit', '/r/a.ts', 'a.ts', '/r', null, 0, 0, 0, 0))).toEqual([]);
         expect(loadKeylessBashRules('pnpm wp-build', OFF).map((r: Rule): string => r.name)).not.toContain(WORK_PHASE_BASH_GUARD);
-        expect(loadKeylessFileRules(ON).map((r: Rule): string => r.name)).toEqual([WORK_PHASE_GUARD]);
+        expect(loadWorkPhaseRules(ON).map((r: Rule): string => r.name)).toEqual([WORK_PHASE_GUARD]);
     });
 
     it('refuses a code edit in DESIGN, naming the design file and wp-review-design', () => {
         const designDir = '/x/.webpieces/design-review/dean-1529-x';
         const r = repo('dean/1529-x', 'worktree-agent-w1', record('gh-1529', 'DESIGN', designDir) + tag('dean/1529-x', 'gh-1529'));
-        const [deny] = edit(loadKeylessFileRules(ON)[0], r.primary, path.join(r.primary, 'src', 'a.ts'));
+        const [deny] = edit(loadWorkPhaseRules(ON)[0], r.primary, path.join(r.primary, 'src', 'a.ts'));
         expect(deny).toContain('is in the DESIGN phase');
         expect(deny).toContain(path.join(designDir, 'design.json'));
         expect(deny).toContain(path.join(designDir, 'spike'));
@@ -101,19 +108,19 @@ describe('work-phase-guard — the DESIGN-phase lock (#1529)', () => {
 
     it('refuses in DESIGN_REVIEW, naming the next command and never telling the agent to wait', () => {
         const r = repo('dean/1529-x', 'worktree-agent-w1', record('gh-1529', 'DESIGN_REVIEW', '/d') + tag('dean/1529-x', 'gh-1529'));
-        const [deny] = edit(loadKeylessFileRules(ON)[0], r.primary, path.join(r.primary, 'src', 'a.ts'));
+        const [deny] = edit(loadWorkPhaseRules(ON)[0], r.primary, path.join(r.primary, 'src', 'a.ts'));
         expect(deny).toContain('pnpm wp-finish-design gh 1529');
         expect(deny).not.toMatch(/\bwait\b/i);
     });
 
     it('allows every edit in IMPLEMENT', () => {
         const r = repo('dean/1529-x', 'worktree-agent-w1', record('gh-1529', 'IMPLEMENT', '/d') + tag('dean/1529-x', 'gh-1529'));
-        expect(edit(loadKeylessFileRules(ON)[0], r.primary, path.join(r.primary, 'src', 'a.ts'))).toEqual([]);
+        expect(edit(loadWorkPhaseRules(ON)[0], r.primary, path.join(r.primary, 'src', 'a.ts'))).toEqual([]);
     });
 
     it('refuses a feature branch with no record, naming wp-start-work for that branch (and --adopt)', () => {
         const r = repo('dean/by-hand', 'worktree-agent-w1', '');
-        const [deny] = edit(loadKeylessFileRules(ON)[0], r.primary, path.join(r.primary, 'src', 'a.ts'));
+        const [deny] = edit(loadWorkPhaseRules(ON)[0], r.primary, path.join(r.primary, 'src', 'a.ts'));
         expect(deny).toContain('pnpm wp-start-work <tracker> <number> --branch dean/by-hand --kind bug|feature');
         expect(deny).toContain('--adopt');
     });
@@ -122,14 +129,14 @@ describe('work-phase-guard — the DESIGN-phase lock (#1529)', () => {
         const config = record('gh-1', 'DESIGN', '/d') + tag('dean/1-design', 'gh-1')
             + record('gh-2', 'IMPLEMENT', '/e') + tag('dean/2-helper', 'gh-2');
         const r = repo('dean/1-design', 'dean/2-helper', config);
-        const rule = loadKeylessFileRules(ON)[0];
+        const rule = loadWorkPhaseRules(ON)[0];
         // The session sits in the primary clone (workspaceRoot), but the file belongs to the worktree.
         expect(edit(rule, r.primary, path.join(r.worktree, 'src', 'a.ts'))).toEqual([]);
         expect(edit(rule, r.primary, path.join(r.primary, 'src', 'a.ts'))).toHaveLength(1);
     });
 
     it('is not its call on main, on a detached HEAD, or on a /hotfix/ branch', () => {
-        const rule = loadKeylessFileRules(ON)[0];
+        const rule = loadWorkPhaseRules(ON)[0];
         const onMain = repo('main', 'worktree-agent-w1', '');
         expect(edit(rule, onMain.primary, path.join(onMain.primary, 'a.ts'))).toEqual([]);
         const hotfix = repo('prod/dean/hotfix/2026-12-09/x', 'worktree-agent-w1', '');
@@ -141,7 +148,7 @@ describe('work-phase-guard — the DESIGN-phase lock (#1529)', () => {
 
     it('judges a Codex delete, and the design file (and its spike/) under .webpieces/ is never governed', () => {
         const r = repo('dean/1529-x', 'worktree-agent-w1', record('gh-1529', 'DESIGN', '/d') + tag('dean/1529-x', 'gh-1529'));
-        const rules = loadKeylessFileRules(ON);
+        const rules = loadWorkPhaseRules(ON);
         expect(new DeleteScopedRules().narrow('Delete', rules).map((x: Rule): string => x.name)).toEqual([WORK_PHASE_GUARD]);
         expect(edit(rules[0], r.primary, path.join(r.primary, 'src', 'a.ts'), 'Delete')).toHaveLength(1);
 
@@ -178,5 +185,88 @@ describe('work-phase-bash-guard — no hand-written work record (#1529)', () => 
 
     it('does not exist while commands.start-work is OFF', () => {
         expect(bash('git config wpwork.gh-1529.phase IMPLEMENT', OFF)).toEqual([]);
+    });
+});
+
+
+// Explicit synthetic merge fixture; the independent installed probe accepts the frozen real snapshot.
+function stranded(phase = 'IMPLEMENT'): Repo {
+    const original = 'dean/legacy';
+    const r = repo(`${original}Squash`, 'worktree-agent-w1', record('gh-1', phase, '/original/design') + tag(original, 'gh-1'));
+    const dir = path.join(r.primary, '.webpieces/merge-info/staged/dean-legacy/merge-2');
+    fs.mkdirSync(dir, { recursive: true });
+    const fork = 'a'.repeat(40), feature = 'b'.repeat(40), main = 'c'.repeat(40);
+    fs.writeFileSync(path.join(dir, 'merge-in-progress.json'), JSON.stringify({
+        currentBranch: original, squashBranch: `${original}Squash`, backupBranch: `${original}PreMerge2`,
+        conflictedFiles: ['src/a.ts'], forkPoint: fork, featureHead: feature, mainHead: main, validated: false,
+    }));
+    fs.writeFileSync(path.join(dir, 'updatemain-hashes.json'), JSON.stringify({
+        hashForkPoint: fork, hashFeatureHead: feature, hashMainHead: main,
+    }));
+    for (const [branch, sha] of [[original, feature], [`${original}PreMerge2`, feature], [`${original}Squash`, main]]) {
+        const ref = path.join(r.primary, '.git/refs/heads', branch);
+        fs.mkdirSync(path.dirname(ref), { recursive: true });
+        fs.writeFileSync(ref, sha + '\n');
+    }
+    fs.writeFileSync(path.join(r.primary, '.git/ORIG_HEAD'), main + '\n');
+    fs.writeFileSync(path.join(r.primary, '.git/SQUASH_MSG'), 'Squashed commit of the following: genuine git state fixture\n');
+    return r;
+}
+
+describe('client migration and existing merge recovery (#1550)', () => {
+    it('allows legacy unregistered work only by explicit client policy without creating records', () => {
+        const r = repo('dean/legacy', 'worktree-agent-w1', '');
+        const config = path.join(r.primary, '.git/config');
+        const file = path.join(r.primary, 'src/a.ts');
+        expect(edit(loadWorkPhaseRules(ON, 'ON', 'ALLOW')[0], r.primary, file)).toEqual([]);
+        expect(fs.readFileSync(config, 'utf8')).toBe('');
+        expect(edit(loadWorkPhaseRules(ON, 'ON', 'BLOCK')[0], r.primary, file)[0]).toContain('--adopt');
+    });
+
+    it('OFF releases only the phase edit guard, leaving the record write lock ON', () => {
+        const r = stranded('DESIGN');
+        expect(edit(loadWorkPhaseRules(ON, 'OFF')[0], r.primary, path.join(r.primary, 'src/a.ts'))).toEqual([]);
+        expect(bash('git config wpwork.gh-1.phase IMPLEMENT')).toHaveLength(1);
+        expect(edit(loadWorkPhaseRules(ON)[0], r.primary, path.join(r.primary, 'src/a.ts'))[0]).toContain('DESIGN');
+    });
+
+    it.each(['IMPLEMENT', 'DESIGN', 'DESIGN_REVIEW'])('resolves an already stranded merge to the real %s record while ON', (phase) => {
+        const r = stranded(phase);
+        const before = fs.readFileSync(path.join(r.primary, '.git/config'), 'utf8');
+        const violations = edit(loadWorkPhaseRules(ON)[0], r.primary, path.join(r.primary, 'src/a.ts'));
+        expect(violations.length).toBe(phase === 'IMPLEMENT' ? 0 : 1);
+        if (phase !== 'IMPLEMENT') expect(violations[0]).toContain(phase === 'DESIGN' ? 'DESIGN phase' : 'Design review');
+        expect(fs.readFileSync(path.join(r.primary, '.git/config'), 'utf8')).toBe(before);
+    });
+
+    it.each([
+        '.git/refs/heads/dean/legacy', '.git/refs/heads/dean/legacyPreMerge2',
+        '.git/refs/heads/dean/legacySquash', '.git/ORIG_HEAD', '.git/SQUASH_MSG',
+        '.webpieces/merge-info/staged/dean-legacy/merge-2/merge-in-progress.json',
+        '.webpieces/merge-info/staged/dean-legacy/merge-2/updatemain-hashes.json',
+    ])('rejects missing or mismatched evidence %s even during prospective rollout', (file) => {
+        const r = stranded();
+        fs.writeFileSync(path.join(r.primary, file), file.endsWith('SQUASH_MSG') ? '' : 'mismatch');
+        const deny = edit(loadWorkPhaseRules(ON, 'ON', 'ALLOW')[0], r.primary, path.join(r.primary, 'src/a.ts'))[0];
+        expect(deny).toContain('no trusted work association');
+        expect(deny).toContain('Do not adopt');
+    });
+
+    it('rejects a stale marker when a later run exists and rejects suffix-only spoofing', () => {
+        const r = stranded();
+        fs.mkdirSync(path.join(r.primary, '.webpieces/merge-info/staged/dean-legacy/merge-3'));
+        expect(edit(loadWorkPhaseRules(ON)[0], r.primary, path.join(r.primary, 'src/a.ts'))).toHaveLength(1);
+        const spoof = repo('dean/legacySquash', 'worktree-agent-w1', record('gh-1', 'IMPLEMENT', '/d') + tag('dean/legacy', 'gh-1'));
+        expect(edit(loadWorkPhaseRules(ON)[0], spoof.primary, path.join(spoof.primary, 'src/a.ts'))).toHaveLength(1);
+    });
+
+    it('supports packed refs without caching branch state', () => {
+        const r = stranded();
+        const refs = ['b'.repeat(40) + ' refs/heads/dean/legacy', 'b'.repeat(40) + ' refs/heads/dean/legacyPreMerge2', 'c'.repeat(40) + ' refs/heads/dean/legacySquash'];
+        fs.rmSync(path.join(r.primary, '.git/refs'), { recursive: true });
+        fs.writeFileSync(path.join(r.primary, '.git/packed-refs'), refs.join('\n') + '\n');
+        expect(edit(loadWorkPhaseRules(ON)[0], r.primary, path.join(r.primary, 'src/a.ts'))).toEqual([]);
+        fs.writeFileSync(path.join(r.primary, '.git/ORIG_HEAD'), 'd'.repeat(40));
+        expect(edit(loadWorkPhaseRules(ON)[0], r.primary, path.join(r.primary, 'src/a.ts'))).toHaveLength(1);
     });
 });
