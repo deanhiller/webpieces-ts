@@ -170,6 +170,40 @@ class Lifecycle {
         git.respondToPrefix(['merge-base'], git.ok(FORK + '\n'));
         git.respondToPrefix(['fetch'], git.ok());
         git.respondToPrefix(['log'], git.ok());
+        this.scriptBranchWrites();
+        git.respond(['merge', '--squash', BRANCH], () => {
+            fs.writeFileSync(path.join(this.root, '.git/ORIG_HEAD'), MAIN + '\n');
+            fs.writeFileSync(path.join(this.root, '.git/SQUASH_MSG'), 'Squashed commit fixture\n');
+            const ref = path.join(this.root, '.git/refs/heads', BRANCH);
+            fs.writeFileSync(ref, FEATURE + '\n');
+            return this.conflict ? git.fail(1) : git.ok();
+        });
+        git.respond(['diff', '--name-only', '--diff-filter=U'], () =>
+            git.ok(this.resolved ? '' : 'src/a.ts\n'),
+        );
+        git.respondToPrefix(['diff-index'], git.fail(1));
+        git.respondToPrefix(['diff'], (call) =>
+            git.ok(
+                call.args.includes('--name-only')
+                    ? 'src/a.ts\n'
+                    : 'diff --git a/src/a.ts b/src/a.ts\n+resolved\n',
+            ),
+        );
+        git.respondToPrefix(['ls-files'], git.ok('src/a.ts\n'));
+        git.respondToPrefix(['show'], git.ok('original\n'));
+        git.respondToPrefix(['commit'], git.ok());
+        git.respondToPrefix(['add'], git.ok());
+        git.respondToPrefix(['push'], git.ok());
+        this.feature.processes.respondToPrefix('gh', ['pr', 'list'], this.feature.processes.ok(''));
+        this.feature.processes.respondToShell(BUILD, () =>
+            this.feature.processes.exited(
+                this.buildExit,
+                this.buildExit === 0 ? 'compiled fixture\n' : 'fixture compile failed\n',
+            ),
+        );
+    }
+    private scriptBranchWrites(): void {
+        const git = this.feature.git;
         git.respondToPrefix(['config'], (call) => {
             const key = call.args[1],
                 value = call.args[2];
@@ -212,37 +246,8 @@ class Lifecycle {
             checkoutLayout.checkoutBranch(this.root, this.branch);
             return git.ok();
         });
-        git.respond(['merge', '--squash', BRANCH], () => {
-            fs.writeFileSync(path.join(this.root, '.git/ORIG_HEAD'), MAIN + '\n');
-            fs.writeFileSync(path.join(this.root, '.git/SQUASH_MSG'), 'Squashed commit fixture\n');
-            const ref = path.join(this.root, '.git/refs/heads', BRANCH);
-            fs.writeFileSync(ref, FEATURE + '\n');
-            return this.conflict ? git.fail(1) : git.ok();
-        });
-        git.respond(['diff', '--name-only', '--diff-filter=U'], () =>
-            git.ok(this.resolved ? '' : 'src/a.ts\n'),
-        );
-        git.respondToPrefix(['diff-index'], git.fail(1));
-        git.respondToPrefix(['diff'], (call) =>
-            git.ok(
-                call.args.includes('--name-only')
-                    ? 'src/a.ts\n'
-                    : 'diff --git a/src/a.ts b/src/a.ts\n+resolved\n',
-            ),
-        );
-        git.respondToPrefix(['ls-files'], git.ok('src/a.ts\n'));
-        git.respondToPrefix(['show'], git.ok('original\n'));
-        git.respondToPrefix(['commit'], git.ok());
-        git.respondToPrefix(['add'], git.ok());
-        git.respondToPrefix(['push'], git.ok());
-        this.feature.processes.respondToPrefix('gh', ['pr', 'list'], this.feature.processes.ok(''));
-        this.feature.processes.respondToShell(BUILD, () =>
-            this.feature.processes.exited(
-                this.buildExit,
-                this.buildExit === 0 ? 'compiled fixture\n' : 'fixture compile failed\n',
-            ),
-        );
     }
+
 }
 
 afterEach(() => vi.restoreAllMocks());

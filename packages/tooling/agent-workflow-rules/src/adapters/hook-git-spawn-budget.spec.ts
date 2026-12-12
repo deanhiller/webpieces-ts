@@ -212,6 +212,11 @@ describe('wp-ai-guards-hook git-process budget (#1355)', () => {
             prompts: { common: 'c', bug: 'b', feature: 'f' },
         };
         fs.writeFileSync(configFile, JSON.stringify(config, null, 2) + '\n');
+        const declaration = config.rulePacks.find((entry: { package: string }) => entry.package === './fixture-policy-2.cjs');
+        const ownerFile = path.join(prepared.repo, declaration.config);
+        const owner = JSON.parse(fs.readFileSync(ownerFile, 'utf8'));
+        owner['work-phase-guard'].mode = 'ON';
+        fs.writeFileSync(ownerFile, JSON.stringify(owner));
         execFileSync('git', ['-C', prepared.repo, 'config', 'wpwork.gh-1529.phase', 'DESIGN'], { encoding: 'utf8' });
         execFileSync('git', ['-C', prepared.repo, 'config', 'wpwork.gh-1529.designDir', '/d'], { encoding: 'utf8' });
         execFileSync('git', ['-C', prepared.repo, 'config', 'branch.dean/fixture.wpTicket', 'gh-1529'], { encoding: 'utf8' });

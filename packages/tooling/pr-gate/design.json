@@ -1150,7 +1150,7 @@
                     "kind": "class",
                     "scope": "singleton",
                     "file": "packages/tooling/repo-workflow-core/src/work-record.ts",
-                    "level": 3
+                    "level": 4
                 },
                 {
                     "id": "WorkRecordService",
@@ -1158,7 +1158,7 @@
                     "kind": "class",
                     "scope": "singleton",
                     "file": "packages/tooling/repo-workflow-core/src/work-record.ts",
-                    "level": 3
+                    "level": 4
                 },
                 {
                     "id": "WorkTicketArgs",
@@ -3386,6 +3386,24 @@
                     "paramType": "MergeState"
                 },
                 {
+                    "from": "MergeEnd",
+                    "to": "WorkRecordReader",
+                    "injection": "type",
+                    "token": "WorkRecordReader",
+                    "tokenKey": "class:packages/tooling/repo-workflow-core/src/work-record.ts#WorkRecordReader",
+                    "paramName": "workReader",
+                    "paramType": "WorkRecordReader"
+                },
+                {
+                    "from": "MergeEnd",
+                    "to": "WorkRecordService",
+                    "injection": "type",
+                    "token": "WorkRecordService",
+                    "tokenKey": "class:packages/tooling/repo-workflow-core/src/work-record.ts#WorkRecordService",
+                    "paramName": "workRecords",
+                    "paramType": "WorkRecordService"
+                },
+                {
                     "from": "MergeInfoIndex",
                     "to": "AtomicFile",
                     "injection": "type",
@@ -3474,6 +3492,24 @@
                     "tokenKey": "class:packages/tooling/tooling-common/src/process/native-process-api.ts#NativeProcessApi",
                     "paramName": "processes",
                     "paramType": "NativeProcessApi"
+                },
+                {
+                    "from": "MergeStart",
+                    "to": "WorkRecordReader",
+                    "injection": "type",
+                    "token": "WorkRecordReader",
+                    "tokenKey": "class:packages/tooling/repo-workflow-core/src/work-record.ts#WorkRecordReader",
+                    "paramName": "workReader",
+                    "paramType": "WorkRecordReader"
+                },
+                {
+                    "from": "MergeStart",
+                    "to": "WorkRecordService",
+                    "injection": "type",
+                    "token": "WorkRecordService",
+                    "tokenKey": "class:packages/tooling/repo-workflow-core/src/work-record.ts#WorkRecordService",
+                    "paramName": "workRecords",
+                    "paramType": "WorkRecordService"
                 },
                 {
                     "from": "MergeState",

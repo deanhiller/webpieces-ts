@@ -404,6 +404,8 @@ graph TD
     MergeEnd --> GitExec
     MergeEnd --> MainSyncStatusService
     MergeEnd --> MergeState
+    MergeEnd --> WorkRecordReader
+    MergeEnd --> WorkRecordService
     MergeInfoIndex --> AtomicFile
     MergeInfoIndex --> MergeState
     MergeInfoLocator --> MergeState
@@ -414,6 +416,8 @@ graph TD
     MergeStart --> GitProcessApi
     MergeStart --> MergeState
     MergeStart --> NativeProcessApi
+    MergeStart --> WorkRecordReader
+    MergeStart --> WorkRecordService
     MergeState --> DotWebpieces
     MergedBranchesService --> AtomicFile
     MergedBranchesService --> CommandTimeouts

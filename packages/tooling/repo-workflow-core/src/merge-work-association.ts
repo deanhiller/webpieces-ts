@@ -33,12 +33,12 @@ export class MergeWorkAssociation {
         const hashes = this.json(path.join(run, 'updatemain-hashes.json'));
         if (marker === null || hashes === null) return null;
         if (
-            marker.currentBranch !== original ||
-            marker.squashBranch !== branch ||
-            marker.backupBranch !== `${original}PreMerge${n}` ||
-            marker.validated !== false ||
-            !Array.isArray(marker.conflictedFiles) ||
-            marker.conflictedFiles.length === 0
+            marker['currentBranch'] !== original ||
+            marker['squashBranch'] !== branch ||
+            marker['backupBranch'] !== `${original}PreMerge${n}` ||
+            marker['validated'] !== false ||
+            !Array.isArray(marker['conflictedFiles']) ||
+            marker['conflictedFiles'].length === 0
         )
             return null;
         for (const pair of [
@@ -56,10 +56,10 @@ export class MergeWorkAssociation {
                 return null;
         }
         if (
-            this.ref(facts.commonDir, original) !== marker.featureHead ||
-            this.ref(facts.commonDir, `${original}PreMerge${n}`) !== marker.featureHead ||
-            this.ref(facts.commonDir, branch) !== marker.mainHead ||
-            this.text(path.join(facts.gitDir, 'ORIG_HEAD')) !== marker.mainHead ||
+            this.ref(facts.commonDir, original) !== marker['featureHead'] ||
+            this.ref(facts.commonDir, `${original}PreMerge${n}`) !== marker['featureHead'] ||
+            this.ref(facts.commonDir, branch) !== marker['mainHead'] ||
+            this.text(path.join(facts.gitDir, 'ORIG_HEAD')) !== marker['mainHead'] ||
             !this.text(path.join(facts.gitDir, 'SQUASH_MSG'))
         )
             return null;

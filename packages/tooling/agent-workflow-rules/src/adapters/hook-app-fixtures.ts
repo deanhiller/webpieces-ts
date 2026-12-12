@@ -259,10 +259,12 @@ export class GoldenRepoBuilder {
     }
 
     private repoConfig(fixture: GoldenFixture): string {
-        if (!fixture.crashingRuntime) return this.configJson;
         // webpieces-disable no-any-unknown -- the frozen fixture config is data on disk; re-parsing it into a named type here would be a second declaration of a file whose whole point is being literal
         const parsed = JSON.parse(this.configJson) as Record<string, unknown>;
-        (parsed['rules'] as Record<string, ConfigObject>)['client-crash'] = Object.assign(
+        (parsed['hookGuards'] as Record<string, ConfigObject>)['work-phase-guard'] = Object.assign(
+            new ConfigObject(), { mode: 'OFF', unregisteredWork: 'ALLOW', turnOffRuleUntilEpoch: 0, turnOffRuleWhileOnBranch: null },
+        );
+        if (fixture.crashingRuntime) (parsed['rules'] as Record<string, ConfigObject>)['client-crash'] = Object.assign(
             new ConfigObject(),
             { mode: 'ON', turnOffRuleUntilEpoch: 0, turnOffRuleWhileOnBranch: null },
         );

@@ -122,15 +122,7 @@ export class MergeStart {
         // Branch the squash off origin/main directly — worktree-native. origin/main was already fetched
         // in gatherInfo(), and A/B/C are computed purely from origin/main, so the merge base is identical
         // to the old checkout-main + pull path.
-        const originMainSha = await this.shortSha('origin/main');
-        await this.gitExec.runGitChecked(['checkout', '-b', squashBranch, 'origin/main'], 'Failed to create squash branch off origin/main');
-        // Only the sanctioned creator copies association. No suffix-based lookup, no new record,
-        // and no phase change. Git's branch -m carries this association back during merge-END.
-        const ticket = this.workReader.ticketOfBranch(repoRoot, currentBranch);
-        if (ticket !== null) await this.workRecords.tagBranch(repoRoot, squashBranch, ticket);
-        const baseEvent = new BranchMutationEvent(verb, 'PULL');
-        baseEvent.newMain = originMainSha;
-        logBranchMutation(repoRoot, baseEvent);
+        await this.createSquashBranch(repoRoot, currentBranch, squashBranch, verb);
 
         process.stdout.write('\n' + SEP + `🔀 Squash merging ${currentBranch}\n` + SEP + '\n');
         const merge = await this.git.passThrough(['merge', '--squash', currentBranch]);
@@ -153,6 +145,18 @@ export class MergeStart {
             this.mergeState.recordCleanMerge(mergeDir, hashes.hashForkPoint, hashes.hashFeatureHead, hashes.hashMainHead);
         }
         return new MergeStartResult('clean', new MergeContext(currentBranch, squashBranch, backupBranch, prNumber), mergeDir);
+    }
+
+    private async createSquashBranch(repoRoot: string, currentBranch: string, squashBranch: string, verb: MutationVerb): Promise<void> {
+        const originMainSha = await this.shortSha('origin/main');
+        await this.gitExec.runGitChecked(['checkout', '-b', squashBranch, 'origin/main'], 'Failed to create squash branch off origin/main');
+        // Only the sanctioned creator copies association. No suffix-based lookup, no new record,
+        // and no phase change. Git's branch -m carries this association back during merge-END.
+        const ticket = this.workReader.ticketOfBranch(repoRoot, currentBranch);
+        if (ticket !== null) await this.workRecords.tagBranch(repoRoot, squashBranch, ticket);
+        const baseEvent = new BranchMutationEvent(verb, 'PULL');
+        baseEvent.newMain = originMainSha;
+        logBranchMutation(repoRoot, baseEvent);
     }
 
     // Detect the PR by its STABLE feature branch (a leftover `…wpN` still resolves to the one name the
