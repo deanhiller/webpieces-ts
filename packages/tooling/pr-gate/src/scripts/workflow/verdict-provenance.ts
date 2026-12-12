@@ -1,4 +1,4 @@
-import { ReviewVerdictHash, VisualReviewEvidence } from '@webpieces/rules-config';
+import { ReviewContractSelection, ReviewVerdictHash, VisualReviewEvidence } from '@webpieces/rules-config';
 import * as fs from 'fs';
 import * as path from 'path';
 import { AtomicFile } from '@webpieces/tooling-common';
@@ -41,6 +41,7 @@ export class SubmittedVerdict {
  * the JSON keys, `_WHAT_THIS_IS` first so a reader learns what the file is before anything it might act on.
  */
 export class VerdictProvenance {
+    policyHash?: string;
     // webpieces-disable naming-convention -- the leading underscore marks a note-to-the-reader key, not data
     _WHAT_THIS_IS = WHAT_THIS_IS;
     writer: string;          // always WRITE_REVIEW_BIN — a record naming anything else was not written by it
@@ -140,6 +141,9 @@ export class VerdictProvenanceService {
         provenance.status = verdict.status;
         provenance.verdictHash = new ReviewVerdictHash().canonical(verdict);
         provenance.writtenAt = new Date().toISOString();
+        const selection = new ReviewContractSelection();
+        if (fs.existsSync(selection.file(path.dirname(summaryPath), provenance.round)))
+            provenance.policyHash = selection.binding(selection.receipt(summaryPath, provenance.round));
         this.atomicFile.writeJsonAtomic(verdictPath, verdict);
         this.atomicFile.writeJsonAtomic(this.provenancePath(summaryPath, verdict.id, provenance.round), provenance);
         return verdictPath;
@@ -158,6 +162,7 @@ export class VerdictProvenanceService {
                 this.str(raw['checklistId']), this.str(raw['harness']), this.str(raw['sessionId']),
                 this.str(raw['agentId']), this.str(raw['agentType']), this.str(raw['headSha']), this.str(raw['scopeHash']));
             record.writer = this.str(raw['writer']);
+            if (typeof raw['policyHash'] === 'string') record.policyHash = raw['policyHash'];
             record.status = this.str(raw['status']);
             record.verdictHash = this.str(raw['verdictHash']);
             record.writtenAt = this.str(raw['writtenAt']);

@@ -27,6 +27,8 @@ export class VisualPage {
 
 /** A source locator remains visible even when it is context rather than an approved mock. */
 export class VisualReference {
+    authority?: 'composition' | 'theme-controls';
+    availability?: 'accessible' | 'inaccessible';
     sourcePath = '';
     id = '';
     locator = '';
@@ -48,6 +50,7 @@ export class VisualDecision {
 
 /** Authored before briefing, then frozen by the tool. Source is a captured live issue body, not a summary. */
 export class VisualReviewScope {
+    expectedApplication?: VisualApplicationIdentity;
     contract: typeof VISUAL_CONTRACT = VISUAL_CONTRACT;
     source = new VisualIssueSource();
     references: VisualReference[] = [];
@@ -62,6 +65,7 @@ export class VisualRender extends VisualArtifact {
 }
 
 export class VisualObservations {
+    actions?: string;
     geometry = '';
     background = '';
     copy = '';
@@ -73,6 +77,7 @@ export class VisualObservations {
 }
 
 export class VisualComparison {
+    application?: VisualApplicationIdentity;
     referenceId = '';
     page = new VisualPage();
     referenceRender = new VisualRender();
@@ -108,6 +113,9 @@ export class VisualWorkIdentity {
 
 /** The exact source/design scope and revision given to ONE reviewer in ONE immutable round. */
 export class FrozenVisualReview {
+    independentAcceptance?: true;
+    expectations?: VisualArtifact;
+    applicationManifest?: VisualArtifact;
     workIdentity = new VisualWorkIdentity();
     scope = new VisualReviewScope();
     scopeHash = '';
@@ -132,4 +140,13 @@ export class VisualDesignVerdict {
     round = 0;
     status = '';
     output = '';
+}
+
+/** Client-authoritative shell/style/asset identity, independent of submitted comparisons. */
+export class VisualApplicationIdentity {
+    shellId = '';
+    sourcePaths: string[] = [];
+    shell = new VisualArtifact();
+    globalStyles: VisualArtifact[] = [];
+    assets: VisualArtifact[] = [];
 }

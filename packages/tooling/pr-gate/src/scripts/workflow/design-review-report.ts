@@ -1,8 +1,15 @@
 import * as path from 'path';
 import { injectable, bindingScopeValues } from 'inversify';
 import {
-    ChecklistInstructionsService, DESIGN_STAGE_FLAG, ReviewerAgentPolicy, ReviewerBriefing, ReviewerInstructionsService,
-    VERDICT_ORANGE, VERDICT_RED, WP_FINISH_DESIGN, WP_REVIEW_DESIGN,
+    ChecklistInstructionsService,
+    DESIGN_STAGE_FLAG,
+    ReviewerAgentPolicy,
+    ReviewerBriefing,
+    ReviewerInstructionsService,
+    VERDICT_ORANGE,
+    VERDICT_RED,
+    WP_FINISH_DESIGN,
+    WP_REVIEW_DESIGN,
 } from '@webpieces/rules-config';
 import { WRITE_REVIEW_BIN } from '@webpieces/repo-workflow-core';
 import { DesignDoc, DeclaredFile, DeclaredProject } from './design-doc';
@@ -57,27 +64,43 @@ export class DesignReviewReport {
 
     /** Round `round` was briefed: who to spawn, and what comes after. */
     // eslint-disable-next-line @typescript-eslint/max-params
-    briefed(loc: DesignLocation, ticketArgs: string, briefings: readonly ReviewerBriefing[], reviewer: ReviewerAgentPolicy, round: number, maxRounds: number): string {
+    briefed(
+        loc: DesignLocation,
+        ticketArgs: string,
+        briefings: readonly ReviewerBriefing[],
+        reviewer: ReviewerAgentPolicy,
+        round: number,
+        maxRounds: number,
+    ): string {
         const cap = Math.min(reviewer.maxAgents, briefings.length);
-        const final = round >= maxRounds
-            ? ` This is the FINAL design round: reviewers mark must-fix findings ${VERDICT_ORANGE}, never ${VERDICT_RED}, and there is no re-review.`
-            : '';
+        const final =
+            round >= maxRounds
+                ? ` This is the FINAL design round: reviewers mark must-fix findings ${VERDICT_ORANGE}, never ${VERDICT_RED}, and there is no re-review.`
+                : '';
         return [
             `wp-review-design: design review round ${round} of ${maxRounds} for ${loc.record.ticket}.${final}`,
             `Design: ${loc.designPath}`,
             'Code edits stay refused until this review is finished.',
             '',
             `STEP 1 — review these ${briefings.length} design checklist(s) with AT MOST ${cap} subagent(s) of type \`${reviewer.agentName}\``,
-            `         (commands.start-work.reviewerAgents = ${reviewer.maxAgents}). ${this.checklistInstructions.groupingHint(briefings.length, cap)}`,
+            `         (commands.start-work.reviewerAgents = ${reviewer.maxAgents}). ${this.checklistInstructions.groupingHint(
+                briefings.length,
+                cap,
+                briefings
+                    .filter((b): boolean => b.reviewerAssignment === 'dedicated')
+                    .map((b): string => b.checklistId),
+            )}`,
             '         Spawn each one as:',
             `             subagent_type: ${reviewer.agentName}`,
             '             prompt:        Read EACH instructions file below FIRST and follow it exactly. Submit ONE verdict',
             `                            per checklist with pnpm ${WRITE_REVIEW_BIN} --checklist <id> ${DESIGN_STAGE_FLAG}.`,
             '                            <then list the instructions file of every checklist this subagent covers>',
-            '         You may NOT review your own design, and you may NOT submit a verdict on a reviewer\'s behalf.',
+            "         You may NOT review your own design, and you may NOT submit a verdict on a reviewer's behalf.",
             '',
-            ...briefings.map((b: ReviewerBriefing): string =>
-                `  ▶ ${b.checklistId}\n      instructions:  ${path.join(loc.instructionsDir, this.reviewerInstructions.fileNameFor(b.checklistId))}`),
+            ...briefings.map(
+                (b: ReviewerBriefing): string =>
+                    `  ▶ ${b.checklistId}\n      instructions:  ${path.join(loc.instructionsDir, this.reviewerInstructions.fileNameFor(b.checklistId))}`,
+            ),
             '',
             '         Then wait on the subagents you spawned. Be efficient with tokens: do NOT send status checks',
             '         every few seconds, and do NOT run `echo` to keep your turn alive.',
@@ -88,12 +111,21 @@ export class DesignReviewReport {
     }
 
     /** The round is briefed and some verdicts are still owed. */
-    pending(loc: DesignLocation, ticketArgs: string, owed: readonly string[], round: number, maxRounds: number): string {
+    pending(
+        loc: DesignLocation,
+        ticketArgs: string,
+        owed: readonly string[],
+        round: number,
+        maxRounds: number,
+    ): string {
         return [
             `wp-review-design: design review round ${round} of ${maxRounds} is still open — owed: ${owed.join(', ')}.`,
             'Its reviewers keep their briefing; do not respawn one that is still running. A reviewer that has not',
             'started yet reads its instructions file:',
-            ...owed.map((id: string): string => `  ▶ ${id}: ${path.join(loc.instructionsDir, this.reviewerInstructions.fileNameFor(id))}`),
+            ...owed.map(
+                (id: string): string =>
+                    `  ▶ ${id}: ${path.join(loc.instructionsDir, this.reviewerInstructions.fileNameFor(id))}`,
+            ),
             '',
             `Once every verdict is in: ${WP_FINISH_DESIGN.replace('<tracker> <number>', ticketArgs)}`,
             '',
@@ -101,11 +133,21 @@ export class DesignReviewReport {
     }
 
     /** Reds are in and the design has not been revised yet — or its fixes are not recorded yet. */
-    fixFirst(loc: DesignLocation, ticketArgs: string, reds: readonly string[], round: number, revised: boolean): string {
+    fixFirst(
+        loc: DesignLocation,
+        ticketArgs: string,
+        reds: readonly string[],
+        round: number,
+        revised: boolean,
+    ): string {
         const steps = revised
-            ? [`  1. Record what you changed for each: pnpm wp-write-review-fixes ${DESIGN_STAGE_FLAG} (JSON on stdin; one response per red).`]
-            : [`  1. Revise ${loc.designPath} to address each finding (the verdicts are beside it).`,
-                `  2. Record what you changed for each: pnpm wp-write-review-fixes ${DESIGN_STAGE_FLAG} (JSON on stdin; one response per red).`];
+            ? [
+                  `  1. Record what you changed for each: pnpm wp-write-review-fixes ${DESIGN_STAGE_FLAG} (JSON on stdin; one response per red).`,
+              ]
+            : [
+                  `  1. Revise ${loc.designPath} to address each finding (the verdicts are beside it).`,
+                  `  2. Record what you changed for each: pnpm wp-write-review-fixes ${DESIGN_STAGE_FLAG} (JSON on stdin; one response per red).`,
+              ];
         return [
             `wp-review-design: design review round ${round} found ${VERDICT_RED} on ${reds.join(', ')}. Code edits stay refused.`,
             ...steps,
@@ -116,17 +158,24 @@ export class DesignReviewReport {
 
     /** Every round is done: finishing is the next step. */
     readyToFinish(ticketArgs: string, round: number): string {
-        return `wp-review-design: design review round ${round} is complete with nothing left to re-review. `
-            + `Next: ${WP_FINISH_DESIGN.replace('<tracker> <number>', ticketArgs)}\n`;
+        return (
+            `wp-review-design: design review round ${round} is complete with nothing left to re-review. ` +
+            `Next: ${WP_FINISH_DESIGN.replace('<tracker> <number>', ticketArgs)}\n`
+        );
     }
 
     /** wp-finish-design moved the work to IMPLEMENT. */
     implement(ticketArgs: string, designMd: string, oranges: readonly DesignVerdict[]): string {
-        const carried = oranges.length === 0 ? [] : [
-            `Apply these ${VERDICT_ORANGE} findings while you implement (the final round has no re-review):`,
-            ...oranges.map((v: DesignVerdict): string => `  • ${v.checklistId}: ${v.output}`),
-            '',
-        ];
+        const carried =
+            oranges.length === 0
+                ? []
+                : [
+                      `Apply these ${VERDICT_ORANGE} findings while you implement (the final round has no re-review):`,
+                      ...oranges.map(
+                          (v: DesignVerdict): string => `  • ${v.checklistId}: ${v.output}`,
+                      ),
+                      '',
+                  ];
         return [
             'wp-finish-design: the design is reviewed. This work is now in IMPLEMENT: code edits are allowed.',
             '',
@@ -148,17 +197,36 @@ export class DesignMarkdown {
             '',
             `Ticket: \`${ticketLabel}\` · kind: ${doc.kind}`,
             '',
-            '## Problem', '', doc.problem, '',
-            '## Design', '', doc.design, '',
-            '## What changes', '',
-            ...doc.projects.map((p: DeclaredProject): string => `- project \`${p.project}\`${p.why === '' ? '' : ` — ${p.why}`}`),
-            ...doc.files.map((f: DeclaredFile): string => `- ${f.change} \`${f.path}\`${f.why === '' ? '' : ` — ${f.why}`}`),
+            '## Problem',
             '',
-            '## Test plan', '', doc.testPlan, '',
+            doc.problem,
+            '',
+            '## Design',
+            '',
+            doc.design,
+            '',
+            '## What changes',
+            '',
+            ...doc.projects.map(
+                (p: DeclaredProject): string =>
+                    `- project \`${p.project}\`${p.why === '' ? '' : ` — ${p.why}`}`,
+            ),
+            ...doc.files.map(
+                (f: DeclaredFile): string =>
+                    `- ${f.change} \`${f.path}\`${f.why === '' ? '' : ` — ${f.why}`}`,
+            ),
+            '',
+            '## Test plan',
+            '',
+            doc.testPlan,
+            '',
         ];
         if (verdicts.length > 0) {
             lines.push('## Design review', '');
-            for (const v of verdicts) lines.push(`- **${v.checklistId}** (round ${v.round}): ${v.status} — ${v.output.replace(/\s*\n\s*/g, ' ')}`);
+            for (const v of verdicts)
+                lines.push(
+                    `- **${v.checklistId}** (round ${v.round}): ${v.status} — ${v.output.replace(/\s*\n\s*/g, ' ')}`,
+                );
             lines.push('');
         }
         return lines.join('\n');

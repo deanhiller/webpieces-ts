@@ -1,6 +1,13 @@
 import {
-    ChangedFilesOptions, ChecklistDefinition, ChecklistResult, ChecklistReviewContext, DiffScope,
-    RequiredChecklist, ReviewJsonService, VERDICT_RED, summaryJsonPath,
+    ChangedFilesOptions,
+    ChecklistDefinition,
+    ChecklistResult,
+    ChecklistReviewContext,
+    DiffScope,
+    RequiredChecklist,
+    ReviewJsonService,
+    VERDICT_RED,
+    summaryJsonPath,
 } from '@webpieces/rules-config';
 import { injectable, bindingScopeValues } from 'inversify';
 import { AiBranchName } from './git-readAiBranchName';
@@ -9,10 +16,15 @@ import { DiffBasis, DiffBasisResolver } from './diff-basis';
 import { PrContextWriter } from './pr-context-writer';
 import { ChecklistScopeHasher } from './checklist-scope-hasher';
 import {
-    STANDING_CARRIED, STANDING_REJECTED, STANDING_STALE, VerdictProvenanceService, VerdictStanding,
+    STANDING_CARRIED,
+    STANDING_REJECTED,
+    STANDING_STALE,
+    VerdictProvenanceService,
+    VerdictStanding,
 } from './verdict-provenance';
 import { ReviewStageReceiptService } from './review-stage-receipt';
 import { ReviewRoundStateService } from './review-round-state';
+import { ReviewPolicyGate } from './review-policy-gate';
 
 /** How a caller wants the scan filtered. Data-only (per CLAUDE.md). */
 export class ChecklistScanOptions {
@@ -43,7 +55,11 @@ export class ChecklistScanOptions {
      */
     maxReviewerRounds: number;
 
-    constructor(maxReviewerRounds: number, filterAlreadyReviewed = false, contextStage = 'stage-scan') {
+    constructor(
+        maxReviewerRounds: number,
+        filterAlreadyReviewed = false,
+        contextStage = 'stage-scan',
+    ) {
         this.maxReviewerRounds = maxReviewerRounds;
         this.filterAlreadyReviewed = filterAlreadyReviewed;
         this.contextStage = contextStage;
@@ -58,13 +74,13 @@ export class ChecklistScanOptions {
  * Data-only.
  */
 export class ChecklistScan {
-    defined: ChecklistDefinition[];      // X
-    applicable: RequiredChecklist[];     // N
-    reviewed: RequiredChecklist[];       // N − Z: already have a passing/warned/overridden verdict
-    outstanding: RequiredChecklist[];    // Z (== applicable when not filtering)
-    context: ChecklistReviewContext;     // fork-point sha + pr-context.json path
-    summaryPath: string;                  // the branch's summary.json; verdict files sit beside it
-    forkPoint: string;                   // '' when no fork point resolved
+    defined: ChecklistDefinition[]; // X
+    applicable: RequiredChecklist[]; // N
+    reviewed: RequiredChecklist[]; // N − Z: already have a passing/warned/overridden verdict
+    outstanding: RequiredChecklist[]; // Z (== applicable when not filtering)
+    context: ChecklistReviewContext; // fork-point sha + pr-context.json path
+    summaryPath: string; // the branch's summary.json; verdict files sit beside it
+    forkPoint: string; // '' when no fork point resolved
     // ALL X, matched or not, with why — what the PR comment publishes as its roster. Skipped checklists are
     // absent from `applicable` by construction, and recovering them downstream would mean a second
     // changed-file computation with different semantics (see the class comment).
@@ -79,7 +95,7 @@ export class ChecklistScan {
      * exactly how the changed-file set and the printed `git diff` command came to disagree.
      */
     basis: DiffBasis;
-    changedFiles: string[];              // the full changed-file set the matching ran against
+    changedFiles: string[]; // the full changed-file set the matching ran against
     /**
      * The verdict files the scan ALREADY read, carried out rather than dropped.
      *
@@ -253,7 +269,11 @@ export class ChecklistScanner {
      * reviewer-agent file exists), both callers already run it for other fields, and keeping the read out of
      * here leaves this a function of its inputs rather than of the filesystem.
      */
-    async scan(repoRoot: string, defined: ChecklistDefinition[], opts: ChecklistScanOptions): Promise<ChecklistScan> {
+    async scan(
+        repoRoot: string,
+        defined: ChecklistDefinition[],
+        opts: ChecklistScanOptions,
+    ): Promise<ChecklistScan> {
         const featureName = await this.aiBranchName.getFeatureName();
         const summaryPath = summaryJsonPath(repoRoot, featureName);
         // ONE basis for the file set, the reproduce command and any downstream materialization. The fork
@@ -264,32 +284,69 @@ export class ChecklistScanner {
         // pure and defined as the roster minus its empty entries, so the two cannot disagree about a match.
         const changedFiles = await this.changedFiles(repoRoot, base);
         const roster = new ChecklistRoster(
-            this.checklistDetector.roster(defined, changedFiles), changedFiles.length, base !== '');
-        const matched = this.checklistDetector.toRequired(this.checklistDetector.detect(defined, changedFiles));
+            this.checklistDetector.roster(defined, changedFiles),
+            changedFiles.length,
+            base !== '',
+        );
+        const matched = this.checklistDetector.toRequired(
+            this.checklistDetector.detect(defined, changedFiles),
+        );
         // THE ONE CHOKE POINT for both reviewer opt-outs. Suppressing HERE — rather than in
         // `wp-review-upsert-pr` and again in `wp-finish-upsert-pr` — is what keeps the command that LISTS
         // and the command that BLOCKS in agreement by construction, which is this class's whole reason for
         // existing. A second check in either command would be a second answer to one question.
-        const context = opts.contextStage === ''
-            ? this.prContextWriter.contextFor(repoRoot, featureName, basis)
-            : await this.prContextWriter.ensure(repoRoot, featureName, basis, opts.contextStage, changedFiles);
-        const projectDisabled = defined.some((d: ChecklistDefinition): boolean => d.reviewer.maxAgents === 0);
+        const context =
+            opts.contextStage === ''
+                ? this.prContextWriter.contextFor(repoRoot, featureName, basis)
+                : await this.prContextWriter.ensure(
+                      repoRoot,
+                      featureName,
+                      basis,
+                      opts.contextStage,
+                      changedFiles,
+                  );
+        const historical = this.receipts.read(repoRoot, featureName);
+        const selectedHistory = Object.keys(historical?.reviewPolicies ?? {}).length > 0;
+        const projectDisabled =
+            !selectedHistory &&
+            defined.some((d: ChecklistDefinition): boolean => d.reviewer.maxAgents === 0);
         if (projectDisabled) {
             // EMPTY: applicable, reviewed, outstanding, formatErrors, results, optionalNotRun. INTACT:
             // defined, roster, basis, changedFiles, context — so every downstream reader can still say
             // WHAT was suppressed, which is the difference between an honest record and a silent one.
             return new ChecklistScan(
-                defined, [], [], [], context, summaryPath, base, roster, [], true, matched, basis,
-                changedFiles, [], []);
+                defined,
+                [],
+                [],
+                [],
+                context,
+                summaryPath,
+                base,
+                roster,
+                [],
+                true,
+                matched,
+                basis,
+                changedFiles,
+                [],
+                [],
+            );
         }
         const judged = this.judgedScope(repoRoot, featureName, summaryPath, roster, matched);
         const applicable = judged.applicable;
+        if (historical !== null) new ReviewPolicyGate().applyHistorical(summaryPath, applicable);
         const scopeHashes = await this.scopeHasher.hashes(repoRoot, basis, applicable);
         const loaded = this.reviewJsonService.loadChecklistResults(summaryPath, applicable);
-        const orangeFixes = await this.rounds.orangeFixes(this.rounds.gitRevision(repoRoot), summaryPath, loaded);
+        const orangeFixes = await this.rounds.orangeFixes(
+            this.rounds.gitRevision(repoRoot),
+            summaryPath,
+            loaded,
+        );
         for (const result of loaded) result.remediation = orangeFixes[result.id] ?? '';
-        const standings = this.standingsOf(summaryPath, loaded, scopeHashes)
-            .map((s: VerdictStanding): VerdictStanding => this.carried(s, loaded, opts.maxReviewerRounds));
+        const standings = this.standingsOf(summaryPath, loaded, scopeHashes).map(
+            (s: VerdictStanding): VerdictStanding =>
+                this.carried(s, loaded, opts.maxReviewerRounds),
+        );
         const results = this.liveResults(loaded, standings);
         const stillOwed = this.reviewJsonService.pendingChecklists(applicable, results);
         const owedIds = new Set(stillOwed.map((r: RequiredChecklist): string => r.id));
@@ -330,14 +387,23 @@ export class ChecklistScanner {
      * Before any round starts, the set is simply what the diff matches.
      */
     // eslint-disable-next-line @typescript-eslint/max-params
-    private judgedScope(repoRoot: string, featureName: string, summaryPath: string, roster: ChecklistRoster, matched: RequiredChecklist[]): JudgedScope {
+    private judgedScope(
+        repoRoot: string,
+        featureName: string,
+        summaryPath: string,
+        roster: ChecklistRoster,
+        matched: RequiredChecklist[],
+    ): JudgedScope {
         const receipt = this.receipts.read(repoRoot, featureName);
         if (!this.rounds.roundStarted(summaryPath, receipt)) return new JudgedScope(matched, []);
         const briefedIds = new Set(this.rounds.briefedChecklistIds(summaryPath, receipt));
-        const briefed = roster.entries.filter((t: TriggeredChecklist): boolean => briefedIds.has(t.def.id));
+        const briefed = roster.entries.filter((t: TriggeredChecklist): boolean =>
+            briefedIds.has(t.def.id),
+        );
         return new JudgedScope(
             this.checklistDetector.toRequired(briefed),
-            matched.filter((r: RequiredChecklist): boolean => !briefedIds.has(r.id)));
+            matched.filter((r: RequiredChecklist): boolean => !briefedIds.has(r.id)),
+        );
     }
 
     /**
@@ -346,12 +412,16 @@ export class ChecklistScanner {
      */
     // eslint-disable-next-line @typescript-eslint/max-params
     private standingsOf(
-        summaryPath: string, loaded: readonly ChecklistResult[], scopeHashes: Record<string, string>,
+        summaryPath: string,
+        loaded: readonly ChecklistResult[],
+        scopeHashes: Record<string, string>,
     ): VerdictStanding[] {
         return loaded
             .filter((r: ChecklistResult): boolean => r.problem === '')
-            .map((r: ChecklistResult): VerdictStanding =>
-                this.verdictProvenance.assess(summaryPath, r, scopeHashes[r.id] ?? ''));
+            .map(
+                (r: ChecklistResult): VerdictStanding =>
+                    this.verdictProvenance.assess(summaryPath, r, scopeHashes[r.id] ?? ''),
+            );
     }
 
     /**
@@ -367,18 +437,32 @@ export class ChecklistScanner {
      * A RED stays STALE: it still refuses, and stage ② re-briefs it while a round remains. A REJECTED verdict
      * is never carried: it is not a review.
      */
-    private carried(s: VerdictStanding, loaded: readonly ChecklistResult[], maxRounds: number): VerdictStanding {
+    private carried(
+        s: VerdictStanding,
+        loaded: readonly ChecklistResult[],
+        maxRounds: number,
+    ): VerdictStanding {
         if (s.standing !== STANDING_STALE) return s;
         const result = loaded.find((r: ChecklistResult): boolean => r.id === s.checklistId);
         const override = result?.override ?? null;
         if (override !== null && override.problem === '') {
-            return new VerdictStanding(s.checklistId, STANDING_CARRIED, s.status, s.fromSha,
-                `${s.reason}, but a human override (authorized by ${override.authorizedBy}) stands — the verdict counts`);
+            return new VerdictStanding(
+                s.checklistId,
+                STANDING_CARRIED,
+                s.status,
+                s.fromSha,
+                `${s.reason}, but a human override (authorized by ${override.authorizedBy}) stands — the verdict counts`,
+            );
         }
         if (s.status === VERDICT_RED) return s;
-        return new VerdictStanding(s.checklistId, STANDING_CARRIED, s.status, s.fromSha,
-            `${s.reason}; CARRIED FORWARD without re-review — a ${s.status} verdict stands whatever round it came from, `
-            + `and only a red opens another of the ${maxRounds} allowed round(s)`);
+        return new VerdictStanding(
+            s.checklistId,
+            STANDING_CARRIED,
+            s.status,
+            s.fromSha,
+            `${s.reason}; CARRIED FORWARD without re-review — a ${s.status} verdict stands whatever round it came from, ` +
+                `and only a red opens another of the ${maxRounds} allowed round(s)`,
+        );
     }
 
     /**
@@ -386,10 +470,15 @@ export class ChecklistScanner {
      * verdict still counts (see {@link carried}): a stale green, yellow or orange stands, and a stale red
      * still refuses — a refusal is not lifted by changing other code in its scope.
      */
-    private liveResults(loaded: readonly ChecklistResult[], standings: readonly VerdictStanding[]): ChecklistResult[] {
-        const dropped = new Set(standings
-            .filter((s: VerdictStanding): boolean => s.standing === STANDING_REJECTED)
-            .map((s: VerdictStanding): string => s.checklistId));
+    private liveResults(
+        loaded: readonly ChecklistResult[],
+        standings: readonly VerdictStanding[],
+    ): ChecklistResult[] {
+        const dropped = new Set(
+            standings
+                .filter((s: VerdictStanding): boolean => s.standing === STANDING_REJECTED)
+                .map((s: VerdictStanding): string => s.checklistId),
+        );
         return loaded.filter((r: ChecklistResult): boolean => !dropped.has(r.id));
     }
 
@@ -402,7 +491,10 @@ export class ChecklistScanner {
      * command that lists and the command that blocks were two implementations of the same question, which is
      * exactly the divergence this class's docstring exists to prevent.
      */
-    private blocking(stillOwed: readonly RequiredChecklist[], optionalNotRun: readonly RequiredChecklist[]): RequiredChecklist[] {
+    private blocking(
+        stillOwed: readonly RequiredChecklist[],
+        optionalNotRun: readonly RequiredChecklist[],
+    ): RequiredChecklist[] {
         const skipped = new Set(optionalNotRun.map((r: RequiredChecklist): string => r.id));
         return stillOwed.filter((r: RequiredChecklist): boolean => !skipped.has(r.id));
     }

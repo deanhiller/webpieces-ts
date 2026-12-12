@@ -55,6 +55,7 @@ export class ProvenanceResult {
  * deliberate; see {@link SubagentProvenanceService.evidenceFor}.
  */
 export class ReviewerEvidence {
+    contextIdentity = '';
     checklistId: string;     // the checklist this evidence is FOR (one subagent may appear under several)
     agentType: string;
     agentId: string;

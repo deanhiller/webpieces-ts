@@ -21,10 +21,15 @@ import {
 import { WRITE_REVIEW_BIN } from '@webpieces/repo-workflow-core';
 import { injectable, bindingScopeValues } from 'inversify';
 import { AiBranchName } from '../workflow/git-readAiBranchName';
+import { ReviewPolicyGate } from '../workflow/review-policy-gate';
 import { DesignLocator } from '../workflow/design-locator';
 import { ReviewStageReceipt, ReviewStageReceiptService } from '../workflow/review-stage-receipt';
 import { ReviewerIdentity, ReviewerIdentityResolver } from '../workflow/reviewer-identity';
-import { SubmittedVerdict, VerdictProvenance, VerdictProvenanceService } from '../workflow/verdict-provenance';
+import {
+    SubmittedVerdict,
+    VerdictProvenance,
+    VerdictProvenanceService,
+} from '../workflow/verdict-provenance';
 import type { PrGateCliStdin } from '../pr-gate-cli-invocation';
 
 /** The only keys a verdict may carry. Anything else is somebody's second schema. */
@@ -66,10 +71,10 @@ export class ReviewBudgetCheckOptions {
 /** Where one stage's verdicts live and the receipt that briefed them. Data-only. */
 class ReviewPlace {
     constructor(
-        readonly anchorPath: string,                 // summary.json, or design.json — verdicts sit beside it
+        readonly anchorPath: string, // summary.json, or design.json — verdicts sit beside it
         readonly receipt: ReviewStageReceipt | null,
-        readonly briefingCommand: string,            // the command that briefs this stage's reviewers
-        readonly stageFlag: string,                  // '' or ' --stage design', appended to every printed submit
+        readonly briefingCommand: string, // the command that briefs this stage's reviewers
+        readonly stageFlag: string, // '' or ' --stage design', appended to every printed submit
     ) {}
 }
 
@@ -118,6 +123,7 @@ export class WriteReviewCommand {
         // consumes must not survive to lend itself to a later call.
         const who: ReviewerIdentity = this.identity.resolve(cwd, id);
         this.assertWithinBudget(place.anchorPath, receipt, id);
+        new ReviewPolicyGate().assert(place.anchorPath, cwd, who, id, receipt.round);
         const verdict = this.parse(opts.json, id, receipt);
         const selected = new ReviewContractSelection().selected(
             place.anchorPath,
@@ -159,12 +165,20 @@ export class WriteReviewCommand {
         const place = await this.placeOf(opts.stage, opts.cwd);
         const receipt = this.briefedReceipt(place, id);
         this.assertWithinBudget(place.anchorPath, receipt, id);
+        if (
+            new ReviewContractSelection().policy(place.anchorPath, id, receipt.round)
+                .reviewerAssignment === 'dedicated'
+        ) {
+            const who = this.identity.resolve(opts.cwd, id);
+            new ReviewPolicyGate().assert(place.anchorPath, opts.cwd, who, id, receipt.round);
+        }
         const final = this.isFinalRound(receipt)
             ? ` This is the FINAL round: there is no re-review, so you may NOT mark ${VERDICT_RED} — mark every must-fix finding ${VERDICT_ORANGE}.`
             : '';
         process.stdout.write(
-            `✅ "${id}" may be reviewed: this is review round ${receipt.round} of at most ${receipt.maxReviewerRounds}.${final} `
-            + `Review it, then submit with pnpm ${WRITE_REVIEW_BIN} --checklist ${id}${place.stageFlag}.\n`);
+            `✅ "${id}" may be reviewed: this is review round ${receipt.round} of at most ${receipt.maxReviewerRounds}.${final} ` +
+                `Review it, then submit with pnpm ${WRITE_REVIEW_BIN} --checklist ${id}${place.stageFlag}.\n`,
+        );
     }
 
     /**
@@ -174,11 +188,21 @@ export class WriteReviewCommand {
     private async placeOf(stage: ReviewStageName, cwd: string): Promise<ReviewPlace> {
         if (stage === DESIGN_STAGE) {
             const loc = this.designs.forBranch(cwd, WRITE_REVIEW_BIN);
-            return new ReviewPlace(loc.designPath, this.receipts.readIn(loc.designDir), 'pnpm wp-review-design', ` ${DESIGN_STAGE_FLAG}`);
+            return new ReviewPlace(
+                loc.designPath,
+                this.receipts.readIn(loc.designDir),
+                'pnpm wp-review-design',
+                ` ${DESIGN_STAGE_FLAG}`,
+            );
         }
         const repoRoot = this.repoRootFinder.resolveRepoRoot(cwd);
         const featureName = await this.aiBranchName.getFeatureName();
-        return new ReviewPlace(summaryJsonPath(repoRoot, featureName), this.receipts.read(repoRoot, featureName), 'pnpm wp-review-upsert-pr', '');
+        return new ReviewPlace(
+            summaryJsonPath(repoRoot, featureName),
+            this.receipts.read(repoRoot, featureName),
+            'pnpm wp-review-upsert-pr',
+            '',
+        );
     }
 
     /** The last round `maxReviewerRounds` allows — the one with no red (issue #1053). */
@@ -197,29 +221,41 @@ export class WriteReviewCommand {
         const max = receipt.maxReviewerRounds;
         const latest = this.reviewJsonService.latestVerdictRound(summaryPath, id);
         if (receipt.round <= max && latest < receipt.round) return;
-        const why = receipt.round > max
-            ? `this briefing is for review round ${receipt.round}, above maxReviewerRounds (${max})`
-            : `it already has a verdict for review round ${latest} (maxReviewerRounds is ${max}), and a round's verdict is never overwritten`;
+        const why =
+            receipt.round > max
+                ? `this briefing is for review round ${receipt.round}, above maxReviewerRounds (${max})`
+                : `it already has a verdict for review round ${latest} (maxReviewerRounds is ${max}), and a round's verdict is never overwritten`;
         throw new InformAiError(
-            `I am not allowed to review ${id}: ${why}.\n`
-            + `Do not review it and submit nothing for it; report this refusal, verbatim, to the agent that spawned you. `
-            + `The verdict already recorded for it stands (${this.reviewJsonService.latestChecklistResultPath(summaryPath, id) || 'none'}), and `
-            + 'the author records any fix with pnpm wp-write-review-fixes.');
+            `I am not allowed to review ${id}: ${why}.\n` +
+                `Do not review it and submit nothing for it; report this refusal, verbatim, to the agent that spawned you. ` +
+                `The verdict already recorded for it stands (${this.reviewJsonService.latestChecklistResultPath(summaryPath, id) || 'none'}), and ` +
+                'the author records any fix with pnpm wp-write-review-fixes.',
+        );
     }
 
     /** The stage-② receipt, provided it briefed THIS checklist this round. */
     private briefedReceipt(place: ReviewPlace, id: string): ReviewStageReceipt {
-        if (id === '') throw new InformAiError(`${WRITE_REVIEW_BIN} needs the checklist id: pnpm ${WRITE_REVIEW_BIN} --checklist <id>${place.stageFlag}`);
+        if (id === '')
+            throw new InformAiError(
+                `${WRITE_REVIEW_BIN} needs the checklist id: pnpm ${WRITE_REVIEW_BIN} --checklist <id>${place.stageFlag}`,
+            );
         const receipt = place.receipt;
         if (receipt === null) {
-            throw new InformAiError(`${WRITE_REVIEW_BIN}: ${place.briefingCommand} has not briefed any reviewer here yet, `
-                + 'so there is nothing to submit a verdict against.');
+            throw new InformAiError(
+                `${WRITE_REVIEW_BIN}: ${place.briefingCommand} has not briefed any reviewer here yet, ` +
+                    'so there is nothing to submit a verdict against.',
+            );
         }
         if (!receipt.reviewersBriefed.includes(id) || (receipt.scopeHashes[id] ?? '') === '') {
-            const briefed = receipt.reviewersBriefed.length === 0 ? '(none)' : receipt.reviewersBriefed.join(', ');
-            throw new InformAiError(`${WRITE_REVIEW_BIN}: checklist "${id}" was not briefed by the last ${place.briefingCommand} `
-                + `(briefed this round: ${briefed}). Submit only for a checklist whose instructions file you were handed — `
-                + 'a checklist absent here either carries its earlier verdict or does not apply to this diff.');
+            const briefed =
+                receipt.reviewersBriefed.length === 0
+                    ? '(none)'
+                    : receipt.reviewersBriefed.join(', ');
+            throw new InformAiError(
+                `${WRITE_REVIEW_BIN}: checklist "${id}" was not briefed by the last ${place.briefingCommand} ` +
+                    `(briefed this round: ${briefed}). Submit only for a checklist whose instructions file you were handed — ` +
+                    'a checklist absent here either carries its earlier verdict or does not apply to this diff.',
+            );
         }
         return receipt;
     }
@@ -231,24 +267,44 @@ export class WriteReviewCommand {
     private parse(json: string, id: string, receipt: ReviewStageReceipt): SubmittedVerdict {
         const raw = this.parseObject(json);
         const problems: string[] = [];
-        const extra = Object.keys(raw).filter((k: string): boolean => !(VERDICT_KEYS as readonly string[]).includes(k));
+        const extra = Object.keys(raw).filter(
+            (k: string): boolean => !(VERDICT_KEYS as readonly string[]).includes(k),
+        );
         if (extra.includes('override')) {
-            problems.push(`"override" is not a verdict field — a ship-anyway decision is a HUMAN's, recorded by the coordinating agent in ${checklistOverrideService.overrideFileName(id)}`);
+            problems.push(
+                `"override" is not a verdict field — a ship-anyway decision is a HUMAN's, recorded by the coordinating agent in ${checklistOverrideService.overrideFileName(id)}`,
+            );
         }
-        if (extra.length > 0) problems.push(`unknown field(s) ${extra.map((k: string): string => `"${k}"`).join(', ')} — a verdict has exactly: ${VERDICT_KEYS.join(', ')}`);
-        if (raw['id'] !== undefined && this.text(raw, 'id') !== id) problems.push(`"id" is ${JSON.stringify(raw['id'])} but --checklist is "${id}"`);
+        if (extra.length > 0)
+            problems.push(
+                `unknown field(s) ${extra.map((k: string): string => `"${k}"`).join(', ')} — a verdict has exactly: ${VERDICT_KEYS.join(', ')}`,
+            );
+        if (raw['id'] !== undefined && this.text(raw, 'id') !== id)
+            problems.push(`"id" is ${JSON.stringify(raw['id'])} but --checklist is "${id}"`);
         const status = this.text(raw, 'status').toLowerCase();
         // webpieces-disable no-any-unknown -- comparing against the readonly literal tuple of valid colors
-        if (!(VERDICT_STATUSES as readonly string[]).includes(status)) problems.push(`"status" must be one of ${VERDICT_STATUSES.join(', ')}`);
+        if (!(VERDICT_STATUSES as readonly string[]).includes(status))
+            problems.push(`"status" must be one of ${VERDICT_STATUSES.join(', ')}`);
         problems.push(...this.colorForRound(status, receipt));
         for (const key of ['agent', 'model', 'output']) {
-            if (this.text(raw, key) === '') problems.push(`"${key}" must be a non-empty string${key === 'output' ? '' : ' (use "unknown" when unavailable)'}`);
+            if (this.text(raw, key) === '')
+                problems.push(
+                    `"${key}" must be a non-empty string${key === 'output' ? '' : ' (use "unknown" when unavailable)'}`,
+                );
         }
         if (problems.length > 0) {
-            throw new InformAiError(`${WRITE_REVIEW_BIN}: the verdict for "${id}" was NOT submitted:\n`
-                + problems.map((p: string): string => `  • ${p}`).join('\n'));
+            throw new InformAiError(
+                `${WRITE_REVIEW_BIN}: the verdict for "${id}" was NOT submitted:\n` +
+                    problems.map((p: string): string => `  • ${p}`).join('\n'),
+            );
         }
-        const verdict = new SubmittedVerdict(id, status, this.text(raw, 'agent'), this.text(raw, 'model'), raw['output'] as string);
+        const verdict = new SubmittedVerdict(
+            id,
+            status,
+            this.text(raw, 'agent'),
+            this.text(raw, 'model'),
+            raw['output'] as string,
+        );
         verdict.visualEvidence = raw['visualEvidence'] as VisualReviewEvidence | undefined;
         return verdict;
     }
@@ -261,13 +317,17 @@ export class WriteReviewCommand {
     private colorForRound(status: string, receipt: ReviewStageReceipt): string[] {
         const round = `review round ${receipt.round} of ${receipt.maxReviewerRounds}`;
         if (status === VERDICT_RED && this.isFinalRound(receipt)) {
-            return [`"status": "${VERDICT_RED}" is not allowed: ${round} is the FINAL round, and there is no re-review. `
-                + `Mark anything that must be fixed "${VERDICT_ORANGE}", with a concrete, actionable fix in "output" — the author applies it `
-                + 'best effort and ships without another review.'];
+            return [
+                `"status": "${VERDICT_RED}" is not allowed: ${round} is the FINAL round, and there is no re-review. ` +
+                    `Mark anything that must be fixed "${VERDICT_ORANGE}", with a concrete, actionable fix in "output" — the author applies it ` +
+                    'best effort; a selected independent repairAcceptance remains incomplete and cannot ship on author self-certification.',
+            ];
         }
         if (status === VERDICT_ORANGE && !this.isFinalRound(receipt)) {
-            return [`"status": "${VERDICT_ORANGE}" is only for the FINAL review round, and ${round} is not it. `
-                + `Use "${VERDICT_RED}" for a must-fix finding: the author's fix will be reviewed again next round.`];
+            return [
+                `"status": "${VERDICT_ORANGE}" is only for the FINAL review round, and ${round} is not it. ` +
+                    `Use "${VERDICT_RED}" for a must-fix finding: the author's fix will be reviewed again next round.`,
+            ];
         }
         return [];
     }
@@ -288,7 +348,9 @@ export class WriteReviewCommand {
             parsed = JSON.parse(json);
         } catch (err: unknown) {
             const error = toError(err);
-            throw new InformAiError(`${WRITE_REVIEW_BIN}: the verdict is not valid JSON.`, { cause: error });
+            throw new InformAiError(`${WRITE_REVIEW_BIN}: the verdict is not valid JSON.`, {
+                cause: error,
+            });
         }
         if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
             throw new InformAiError(`${WRITE_REVIEW_BIN}: the verdict must be ONE JSON object.`);
@@ -306,7 +368,8 @@ export class WriteReviewCommand {
 export class WriteReviewInput {
     read(filePath: string, stdin: PrGateCliStdin): string {
         if (filePath.trim() !== '') {
-            if (!fs.existsSync(filePath)) throw new InformAiError(`${WRITE_REVIEW_BIN}: --file ${filePath} does not exist.`);
+            if (!fs.existsSync(filePath))
+                throw new InformAiError(`${WRITE_REVIEW_BIN}: --file ${filePath} does not exist.`);
             return fs.readFileSync(filePath, 'utf8');
         }
         return stdin.read();

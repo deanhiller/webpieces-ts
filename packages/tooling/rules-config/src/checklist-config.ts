@@ -55,8 +55,10 @@ export class ReviewerAgentPolicy {
 // config, so they live where every tool that reads webpieces.config.json can see, grep and schema them.
 // Data-only.
 export class ChecklistDefinition {
+    reviewerAssignment?: 'dedicated';
+    repairAcceptance?: 'independent';
     evidenceContract?: 'visual-v1';
-    id: string;                    // keys review-round<N>-<id>.json, its instructions file and its dashboard row
+    id: string; // keys review-round<N>-<id>.json, its instructions file and its dashboard row
     reviewer: ReviewerAgentPolicy; // repo-wide: which agent type reviews it, and the per-round cap
     // REPO-RELATIVE guidance doc the reviewer reads. REQUIRED: with one generic reviewer agent the doc is
     // the whole checklist. Repo-relative because this value is printed verbatim to a reviewer subagent as
@@ -82,7 +84,13 @@ export class ChecklistDefinition {
     required: boolean;
 
     // eslint-disable-next-line @typescript-eslint/max-params
-    constructor(id: string, reviewer: ReviewerAgentPolicy, doc: string, patterns: string[], required: boolean) {
+    constructor(
+        id: string,
+        reviewer: ReviewerAgentPolicy,
+        doc: string,
+        patterns: string[],
+        required: boolean,
+    ) {
         this.id = id;
         this.reviewer = reviewer;
         this.doc = doc;
@@ -93,6 +101,8 @@ export class ChecklistDefinition {
 
 // One config entry straight from JSON, before it is validated + narrowed into a class.
 export interface RawChecklistItem {
+    reviewerAssignment?: 'dedicated';
+    repairAcceptance?: 'independent';
     evidenceContract?: 'visual-v1';
     id?: string;
     doc?: string;
@@ -109,10 +119,20 @@ export interface RawChecklistItem {
  * repoRoot (structure-only) still produces a well-typed def instead of `undefined` leaking through.
  */
 // webpieces-disable no-function-outside-class -- pure config transform beside its data class
-export function toChecklist(raw: RawChecklistItem, reviewer: ReviewerAgentPolicy): ChecklistDefinition {
+export function toChecklist(
+    raw: RawChecklistItem,
+    reviewer: ReviewerAgentPolicy,
+): ChecklistDefinition {
     const result = new ChecklistDefinition(
-        (raw.id ?? '').trim(), reviewer, normalizeChecklistDoc(raw.doc ?? ''), raw.patterns ?? [], raw.required === true);
+        (raw.id ?? '').trim(),
+        reviewer,
+        normalizeChecklistDoc(raw.doc ?? ''),
+        raw.patterns ?? [],
+        raw.required === true,
+    );
     result.evidenceContract = raw.evidenceContract;
+    result.reviewerAssignment = raw.reviewerAssignment;
+    result.repairAcceptance = raw.repairAcceptance;
     return result;
 }
 

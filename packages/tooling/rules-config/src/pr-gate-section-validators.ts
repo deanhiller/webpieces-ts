@@ -1,9 +1,18 @@
-import { BRANCH_RETENTIONS, BRANCH_RETENTION_ARCHIVE_TAG, BRANCH_RETENTION_DELETE, BRANCH_RETENTION_KEEP } from '@webpieces/repo-workflow-core';
+import {
+    BRANCH_RETENTIONS,
+    BRANCH_RETENTION_ARCHIVE_TAG,
+    BRANCH_RETENTION_DELETE,
+    BRANCH_RETENTION_KEEP,
+} from '@webpieces/repo-workflow-core';
 import { ChecklistValidator } from './checklist-validator';
 import { ConfigBlock, PR_GATE_BLOCK } from './config-block';
 import {
-    ChecklistDefinition, DEFAULT_REVIEWER_AGENT_NAME, RawChecklistItem, REVIEWER_AGENTS_PLACEHOLDER,
-    ReviewerAgentPolicy, toChecklist,
+    ChecklistDefinition,
+    DEFAULT_REVIEWER_AGENT_NAME,
+    RawChecklistItem,
+    REVIEWER_AGENTS_PLACEHOLDER,
+    ReviewerAgentPolicy,
+    toChecklist,
 } from './checklist-config';
 import { UPGRADE_SHIM_COMMAND } from './constants';
 import { retiredKeyErrorsIn } from './retired-config-keys';
@@ -30,10 +39,10 @@ export function validateNoGateSaltRationale(s: Record<string, unknown>): string[
     if (!(GATE_SALT_WHY in s)) return [];
     return [
         `[pr-gate] DELETE the "${GATE_SALT_WHY}" key from webpieces.config.json. It is a rationale note next to ` +
-        `"gateSalt", which means it spells out what the gate token protects and that the salt is committed — a ` +
-        `bypass how-to in the file a coding agent reads first. The mechanism is obscurity-grade; documenting it ` +
-        `here removes the obscurity. Nothing else needs changing: the reasoning is already documented in the ` +
-        `webpieces source (PrGateConfig.gateSalt) for humans reading the tooling.`,
+            `"gateSalt", which means it spells out what the gate token protects and that the salt is committed — a ` +
+            `bypass how-to in the file a coding agent reads first. The mechanism is obscurity-grade; documenting it ` +
+            `here removes the obscurity. Nothing else needs changing: the reasoning is already documented in the ` +
+            `webpieces source (PrGateConfig.gateSalt) for humans reading the tooling.`,
     ];
 }
 
@@ -74,10 +83,17 @@ export const CHECKLIST_ENTRY_LABEL = '[pr-gate.checklists]';
  */
 // webpieces-disable no-any-unknown -- `value` is opaque consumer JSON until narrowed below
 // webpieces-disable no-function-outside-class -- module-level config validator, matches the rest of this file
-export function validateChecklistsSection(value: unknown, block: ConfigBlock, repoRoot?: string): string[] {
+export function validateChecklistsSection(
+    value: unknown,
+    block: ConfigBlock,
+    repoRoot?: string,
+): string[] {
     if (Array.isArray(value)) return validateChecklistArray(value, block, repoRoot);
-    if (typeof value === 'object' && value !== null && 'doc' in value) return [legacyManifestError(value, block)];
-    return [`${block.tag} "checklists" must be an ARRAY of { "id", "doc", "patterns"?, "required" }. ${checklistExample(block)}`];
+    if (typeof value === 'object' && value !== null && 'doc' in value)
+        return [legacyManifestError(value, block)];
+    return [
+        `${block.tag} "checklists" must be an ARRAY of { "id", "doc", "patterns"?, "required" }. ${checklistExample(block)}`,
+    ];
 }
 
 /**
@@ -122,14 +138,16 @@ function requiredKeyErrors(e: Record<string, unknown>, i: number, block: ConfigB
     if (e['required'] === undefined) {
         return [
             `${block.tag} checklists[${i}]${name} is missing "required". Every checklist must state one — there is\n` +
-            `  no default, in either direction.\n` +
-            `    "required": true   → ${block.requiredTrue}\n` +
-            `    "required": false  → ${block.requiredFalse}\n` +
-            `  ${checklistExample(block)}`,
+                `  no default, in either direction.\n` +
+                `    "required": true   → ${block.requiredTrue}\n` +
+                `    "required": false  → ${block.requiredFalse}\n` +
+                `  ${checklistExample(block)}`,
         ];
     }
     if (typeof e['required'] !== 'boolean') {
-        return [`${block.tag} checklists[${i}]${name}.required must be a boolean (true = blocking, false = optional) — not a string or number.`];
+        return [
+            `${block.tag} checklists[${i}]${name}.required must be a boolean (true = blocking, false = optional) — not a string or number.`,
+        ];
     }
     return [];
 }
@@ -139,19 +157,48 @@ function requiredKeyErrors(e: Record<string, unknown>, i: number, block: ConfigB
 // webpieces-disable no-any-unknown -- one opaque checklist entry, narrowed per-field below
 // webpieces-disable no-function-outside-class -- module-level config validator, matches the rest of this file
 function checklistEntryErrors(e: Record<string, unknown>, i: number, block: ConfigBlock): string[] {
-    const errors = retiredKeyErrorsIn(e, CHECKLIST_ENTRY_LABEL).map((m: string): string => `checklists[${i}] ${m}`);
+    const errors = retiredKeyErrorsIn(e, CHECKLIST_ENTRY_LABEL).map(
+        (m: string): string => `checklists[${i}] ${m}`,
+    );
+    if (e['reviewerAssignment'] !== undefined && e['reviewerAssignment'] !== 'dedicated')
+        errors.push(
+            `${block.tag} checklists[${i}].reviewerAssignment must be "dedicated" when selected.`,
+        );
+    if (
+        e['repairAcceptance'] !== undefined &&
+        (e['repairAcceptance'] !== 'independent' ||
+            e['reviewerAssignment'] !== 'dedicated' ||
+            e['evidenceContract'] !== 'visual-v1')
+    )
+        errors.push(
+            `${block.tag} checklists[${i}].repairAcceptance:"independent" requires reviewerAssignment:"dedicated" and evidenceContract:"visual-v1".`,
+        );
     if (e['id'] !== undefined && typeof e['id'] !== 'string') {
-        errors.push(`${block.tag} checklists[${i}].id must be a string — the checklist's name; it keys review-round<N>-<id>.json.`);
+        errors.push(
+            `${block.tag} checklists[${i}].id must be a string — the checklist's name; it keys review-round<N>-<id>.json.`,
+        );
     }
     if (e['doc'] !== undefined && typeof e['doc'] !== 'string') {
-        errors.push(`${block.tag} checklists[${i}].doc must be a string — the REPO-relative path to the checklist's guidance doc.`);
+        errors.push(
+            `${block.tag} checklists[${i}].doc must be a string — the REPO-relative path to the checklist's guidance doc.`,
+        );
     }
     // webpieces-disable no-any-unknown -- opaque array element, narrowed by the typeof guard
-    if (e['patterns'] !== undefined && !(Array.isArray(e['patterns']) && e['patterns'].every((p: unknown): boolean => typeof p === 'string'))) {
-        errors.push(`${block.tag} checklists[${i}].patterns must be a string[] of path globs (omit or [] to run on every PR).`);
+    if (
+        e['patterns'] !== undefined &&
+        !(
+            Array.isArray(e['patterns']) &&
+            e['patterns'].every((p: unknown): boolean => typeof p === 'string')
+        )
+    ) {
+        errors.push(
+            `${block.tag} checklists[${i}].patterns must be a string[] of path globs (omit or [] to run on every PR).`,
+        );
     }
     if (e['evidenceContract'] !== undefined && e['evidenceContract'] !== 'visual-v1') {
-        errors.push(`${block.tag} checklists[${i}].evidenceContract must be "visual-v1" when selected.`);
+        errors.push(
+            `${block.tag} checklists[${i}].evidenceContract must be "visual-v1" when selected.`,
+        );
     }
     errors.push(...requiredKeyErrors(e, i, block));
     return errors;
@@ -162,13 +209,19 @@ function checklistEntryErrors(e: Record<string, unknown>, i: number, block: Conf
 // and is validated once, beside `overrideReviewerAgent` / `reviewerAgentName`, by validateReviewerAgentKeys.
 // webpieces-disable no-any-unknown -- opaque consumer JSON entries, narrowed per-field below
 // webpieces-disable no-function-outside-class -- module-level config validator, matches the rest of this file
-function validateChecklistArray(value: readonly unknown[], block: ConfigBlock, repoRoot?: string): string[] {
+function validateChecklistArray(
+    value: readonly unknown[],
+    block: ConfigBlock,
+    repoRoot?: string,
+): string[] {
     const errors: string[] = [];
     const items: RawChecklistItem[] = [];
     // webpieces-disable no-any-unknown -- each array entry is opaque consumer JSON, narrowed field-by-field below
     value.forEach((entry: unknown, i: number): void => {
         if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
-            errors.push(`${block.tag} checklists[${i}] must be an object { "id", "doc", "patterns"?, "required" }.`);
+            errors.push(
+                `${block.tag} checklists[${i}] must be an object { "id", "doc", "patterns"?, "required" }.`,
+            );
             return;
         }
         // webpieces-disable no-any-unknown -- narrowing one opaque checklist entry
@@ -184,7 +237,9 @@ function validateChecklistArray(value: readonly unknown[], block: ConfigBlock, r
     });
     // The reviewer policy plays no part in these checks (ids and docs), so a placeholder is bound here.
     const placeholder = new ReviewerAgentPolicy('', REVIEWER_AGENTS_PLACEHOLDER);
-    const defs = items.map((item: RawChecklistItem): ChecklistDefinition => toChecklist(item, placeholder));
+    const defs = items.map(
+        (item: RawChecklistItem): ChecklistDefinition => toChecklist(item, placeholder),
+    );
     return [...errors, ...new ChecklistValidator().validate(repoRoot, defs, block)];
 }
 
@@ -221,22 +276,25 @@ export function validateReviewerAgentKeys(s: Record<string, unknown>, repoRoot?:
     if (OVERRIDE_REVIEWER_AGENT_KEY in s && typeof override !== 'boolean') {
         errors.push(
             `[pr-gate] "${OVERRIDE_REVIEWER_AGENT_KEY}" = ${JSON.stringify(override)} is not valid — it must be true or ` +
-            `false. Delete the key to use the webpieces reviewer (${DEFAULT_REVIEWER_AGENT_NAME}); set it to true, together ` +
-            `with "${REVIEWER_AGENT_NAME_KEY}", to use an agent of your own.`);
+                `false. Delete the key to use the webpieces reviewer (${DEFAULT_REVIEWER_AGENT_NAME}); set it to true, together ` +
+                `with "${REVIEWER_AGENT_NAME_KEY}", to use an agent of your own.`,
+        );
     } else if (override === true && !named) {
         errors.push(
             `[pr-gate] "${OVERRIDE_REVIEWER_AGENT_KEY}": true needs "${REVIEWER_AGENT_NAME_KEY}" — add the agent type every ` +
-            `reviewer subagent is spawned as (its .claude/agents/<name>.md must exist) to commands.pr-gate in ` +
-            `webpieces.config.json:\n` +
-            `    "${REVIEWER_AGENT_NAME_KEY}": "my-reviewer",\n` +
-            `  Or delete "${OVERRIDE_REVIEWER_AGENT_KEY}" to use the webpieces reviewer (${DEFAULT_REVIEWER_AGENT_NAME}).`);
+                `reviewer subagent is spawned as (its .claude/agents/<name>.md must exist) to commands.pr-gate in ` +
+                `webpieces.config.json:\n` +
+                `    "${REVIEWER_AGENT_NAME_KEY}": "my-reviewer",\n` +
+                `  Or delete "${OVERRIDE_REVIEWER_AGENT_KEY}" to use the webpieces reviewer (${DEFAULT_REVIEWER_AGENT_NAME}).`,
+        );
     } else if (override !== true && hasName) {
         errors.push(
             `[pr-gate] "${REVIEWER_AGENT_NAME_KEY}" is set but "${OVERRIDE_REVIEWER_AGENT_KEY}" is not true, so it would be ` +
-            `ignored. The reviewer agent defaults to ${DEFAULT_REVIEWER_AGENT_NAME} (.claude/agents/${DEFAULT_REVIEWER_AGENT_NAME}.md, ` +
-            `written by \`${UPGRADE_SHIM_COMMAND}\`). Either:\n` +
-            `  • remove "${REVIEWER_AGENT_NAME_KEY}" from commands.pr-gate in webpieces.config.json to use that default, or\n` +
-            `  • set "${OVERRIDE_REVIEWER_AGENT_KEY}": true beside it to review with your own agent.`);
+                `ignored. The reviewer agent defaults to ${DEFAULT_REVIEWER_AGENT_NAME} (.claude/agents/${DEFAULT_REVIEWER_AGENT_NAME}.md, ` +
+                `written by \`${UPGRADE_SHIM_COMMAND}\`). Either:\n` +
+                `  • remove "${REVIEWER_AGENT_NAME_KEY}" from commands.pr-gate in webpieces.config.json to use that default, or\n` +
+                `  • set "${OVERRIDE_REVIEWER_AGENT_KEY}": true beside it to review with your own agent.`,
+        );
     }
     const agentKeysValid = errors.length === 0;
     errors.push(...reviewerAgentsErrors(s, PR_GATE_BLOCK));
@@ -244,8 +302,12 @@ export function validateReviewerAgentKeys(s: Record<string, unknown>, repoRoot?:
     // A disabled project never spawns this agent, so requiring its file would make `0` an incomplete opt-out.
     if (repoRoot !== undefined && agentKeysValid && s[REVIEWER_AGENTS_KEY] !== 0) {
         const agentName = override === true ? (name as string).trim() : DEFAULT_REVIEWER_AGENT_NAME;
-        errors.push(...new ChecklistValidator().validateReviewerAgent(
-            repoRoot, new ReviewerAgentPolicy(agentName, REVIEWER_AGENTS_PLACEHOLDER)));
+        errors.push(
+            ...new ChecklistValidator().validateReviewerAgent(
+                repoRoot,
+                new ReviewerAgentPolicy(agentName, REVIEWER_AGENTS_PLACEHOLDER),
+            ),
+        );
     }
     return errors;
 }
@@ -258,10 +320,10 @@ function maxReviewerRoundsErrors(s: Record<string, unknown>): string[] {
     if (!(MAX_REVIEWER_ROUNDS_KEY in s)) {
         return [
             `[pr-gate] Missing required field "${MAX_REVIEWER_ROUNDS_KEY}" — the maximum number of complete ` +
-            `reviewer cycles one PR review state may start. Add this line beside "${REVIEWER_AGENTS_KEY}":\n` +
-            `    "${MAX_REVIEWER_ROUNDS_KEY}": 2,\n` +
-            '  1 = one full review followed by author remediation with no re-review. 2 = one full review plus ' +
-            'one remediation-only re-review. There is deliberately no default: this repository owns the review budget.',
+                `reviewer cycles one PR review state may start. Add this line beside "${REVIEWER_AGENTS_KEY}":\n` +
+                `    "${MAX_REVIEWER_ROUNDS_KEY}": 2,\n` +
+                '  1 = one full review followed by author remediation with no re-review. 2 = one full review plus ' +
+                'one remediation-only re-review. There is deliberately no default: this repository owns the review budget.',
         ];
     }
     if (!(typeof max === 'number' && Number.isInteger(max) && max > 0)) {
@@ -284,21 +346,21 @@ export function reviewerAgentsErrors(s: Record<string, unknown>, block: ConfigBl
     if (!(REVIEWER_AGENTS_KEY in s)) {
         return [
             `${block.tag} Missing required field "${REVIEWER_AGENTS_KEY}" — the MOST reviewer subagents one review ` +
-            `round may use. Add this line to ${block.path} in webpieces.config.json:\n` +
-            `    "${REVIEWER_AGENTS_KEY}": 1,\n` +
-            `  0 = ${block.reviewerAgentsZero}. ` +
-            `1 = ONE subagent reviews every owed checklist (cheapest enabled setting; it is handed each checklist's ` +
-            `instructions file and still writes one verdict file per checklist). A HIGHER number buys independent readers — ` +
-            `set it to your checklist count for one subagent each — at that many times the tokens per PR. There is ` +
-            `deliberately no default: this sets the price of every review round, and an unchosen price is what ` +
-            `makes a gate expensive enough that people stop running it.`,
+                `round may use. Add this line to ${block.path} in webpieces.config.json:\n` +
+                `    "${REVIEWER_AGENTS_KEY}": 1,\n` +
+                `  0 = ${block.reviewerAgentsZero}. ` +
+                `1 = ONE subagent reviews every owed checklist (cheapest enabled setting; it is handed each checklist's ` +
+                `instructions file and still writes one verdict file per checklist). A HIGHER number buys independent readers — ` +
+                `set it to your checklist count for one subagent each — at that many times the tokens per PR. There is ` +
+                `deliberately no default: this sets the price of every review round, and an unchosen price is what ` +
+                `makes a gate expensive enough that people stop running it.`,
         ];
     }
     if (!(typeof max === 'number' && Number.isInteger(max) && max >= 0)) {
         return [
             `${block.tag} "${REVIEWER_AGENTS_KEY}" = ${JSON.stringify(max)} is not valid — it must be a nonnegative integer: ` +
-            `0 = ${block.reviewerAgentsZero}; a positive ` +
-            `value is the MOST reviewer subagents one review round may use, with owed checklists grouped across them.`,
+                `0 = ${block.reviewerAgentsZero}; a positive ` +
+                `value is the MOST reviewer subagents one review round may use, with owed checklists grouped across them.`,
         ];
     }
     return [];
@@ -312,7 +374,9 @@ export function reviewerAgentsErrors(s: Record<string, unknown>, block: ConfigBl
 // webpieces-disable no-function-outside-class -- module-level config validator, matches the rest of this file
 export function validateLandPrSection(value: unknown): string[] {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-        return [`[pr-gate] "landPr" must be an object, e.g. { "branchRetention": "${BRANCH_RETENTION_ARCHIVE_TAG}" }.`];
+        return [
+            `[pr-gate] "landPr" must be an object, e.g. { "branchRetention": "${BRANCH_RETENTION_ARCHIVE_TAG}" }.`,
+        ];
     }
     // webpieces-disable no-any-unknown -- narrowing the opaque landPr object from consumer JSON
     const s = value as Record<string, unknown>;
@@ -321,12 +385,12 @@ export function validateLandPrSection(value: unknown): string[] {
     if (typeof retention === 'string' && BRANCH_RETENTIONS.includes(retention)) return [];
     return [
         `[pr-gate] "landPr.branchRetention" = "${String(retention)}" is not valid. ` +
-        `Must be one of: ${BRANCH_RETENTIONS.join(', ')}.\n` +
-        `  "${BRANCH_RETENTION_ARCHIVE_TAG}" — (default) tag the branch tip as archive/<date>/<branch>, THEN delete it. The\n` +
-        `                 history stays byte-identical and restorable, but the branch stops counting\n` +
-        `                 toward the branch cap and cannot be committed onto by accident.\n` +
-        `  "${BRANCH_RETENTION_DELETE}"      — delete outright; recoverable only from the reflog, which expires.\n` +
-        `  "${BRANCH_RETENTION_KEEP}"        — do not delete. Branches then accumulate until branch-creation-guard trips.`,
+            `Must be one of: ${BRANCH_RETENTIONS.join(', ')}.\n` +
+            `  "${BRANCH_RETENTION_ARCHIVE_TAG}" — (default) tag the branch tip as archive/<date>/<branch>, THEN delete it. The\n` +
+            `                 history stays byte-identical and restorable, but the branch stops counting\n` +
+            `                 toward the branch cap and cannot be committed onto by accident.\n` +
+            `  "${BRANCH_RETENTION_DELETE}"      — delete outright; recoverable only from the reflog, which expires.\n` +
+            `  "${BRANCH_RETENTION_KEEP}"        — do not delete. Branches then accumulate until branch-creation-guard trips.`,
     ];
 }
 
@@ -352,7 +416,9 @@ const REF_COMPONENT = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
 // webpieces-disable no-function-outside-class -- module-level config validator, matches the rest of this file
 export function validateDevDeploySection(value: unknown): string[] {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-        return ['[pr-gate] "devDeploy" must be an object, e.g. { "branchNamespace": "dev-include", "devBranch": "dev", "removeNamespace": "dev-remove" }.'];
+        return [
+            '[pr-gate] "devDeploy" must be an object, e.g. { "branchNamespace": "dev-include", "devBranch": "dev", "removeNamespace": "dev-remove" }.',
+        ];
     }
     // webpieces-disable no-any-unknown -- narrowing the opaque devDeploy object from consumer JSON
     const s = value as Record<string, unknown>;
@@ -362,21 +428,29 @@ export function validateDevDeploySection(value: unknown): string[] {
     errors.push(...validateRefComponent(s, 'removeNamespace', 'dev-remove'));
     if (errors.length > 0) return errors;
 
-    const namespace = typeof s['branchNamespace'] === 'string' ? s['branchNamespace'].trim() : 'dev-include';
+    const namespace =
+        typeof s['branchNamespace'] === 'string' ? s['branchNamespace'].trim() : 'dev-include';
     const devBranch = typeof s['devBranch'] === 'string' ? s['devBranch'].trim() : 'dev';
     if (devBranch.includes('/')) {
         errors.push(
             `[pr-gate] "devDeploy.devBranch" = "${devBranch}" must be a single ref name with no "/" — it is the ` +
-            `branch your CI composes and deploys, not a namespace.`);
+                `branch your CI composes and deploys, not a namespace.`,
+        );
     }
-    if (devBranch === namespace || devBranch.startsWith(`${namespace}/`) || namespace.startsWith(`${devBranch}/`)) {
+    if (
+        devBranch === namespace ||
+        devBranch.startsWith(`${namespace}/`) ||
+        namespace.startsWith(`${devBranch}/`)
+    ) {
         errors.push(
             `[pr-gate] "devDeploy.devBranch" ("${devBranch}") and "devDeploy.branchNamespace" ("${namespace}") must not ` +
-            `contain one another. The namespace holds the DISPOSABLE per-developer copies (written by wp-finish-push-dev); ` +
-            `devBranch is the COMPOSED branch your CI rebuilds from origin/main. Overlapping them makes wp-finish-push-dev ` +
-            `--list enumerate the deploy branch and makes "refused as a source branch" ambiguous.`);
+                `contain one another. The namespace holds the DISPOSABLE per-developer copies (written by wp-finish-push-dev); ` +
+                `devBranch is the COMPOSED branch your CI rebuilds from origin/main. Overlapping them makes wp-finish-push-dev ` +
+                `--list enumerate the deploy branch and makes "refused as a source branch" ambiguous.`,
+        );
     }
-    const removeNamespace = typeof s['removeNamespace'] === 'string' ? s['removeNamespace'].trim() : 'dev-remove';
+    const removeNamespace =
+        typeof s['removeNamespace'] === 'string' ? s['removeNamespace'].trim() : 'dev-remove';
     errors.push(...removeNamespaceOverlap(removeNamespace, 'branchNamespace', namespace));
     errors.push(...removeNamespaceOverlap(removeNamespace, 'devBranch', devBranch));
     return errors;
@@ -384,14 +458,21 @@ export function validateDevDeploySection(value: unknown): string[] {
 
 // `removeNamespace` must neither equal nor path-nest with `otherKey`'s value.
 // webpieces-disable no-function-outside-class -- module-level config validator helper, matches the rest of this file
-function removeNamespaceOverlap(removeNamespace: string, otherKey: string, other: string): string[] {
-    const overlaps = removeNamespace === other || removeNamespace.startsWith(`${other}/`) || other.startsWith(`${removeNamespace}/`);
+function removeNamespaceOverlap(
+    removeNamespace: string,
+    otherKey: string,
+    other: string,
+): string[] {
+    const overlaps =
+        removeNamespace === other ||
+        removeNamespace.startsWith(`${other}/`) ||
+        other.startsWith(`${removeNamespace}/`);
     if (!overlaps) return [];
     return [
         `[pr-gate] "devDeploy.removeNamespace" ("${removeNamespace}") and "devDeploy.${otherKey}" ("${other}") must ` +
-        `not contain one another. The remove namespace holds the content-free MARKER refs wp-finish-push-dev --remove ` +
-        `pushes, which your dev workflow triggers on and then deletes; overlapping it with the copies or the ` +
-        `deploy branch makes the workflow delete — or compose — the wrong refs.`,
+            `not contain one another. The remove namespace holds the content-free MARKER refs wp-finish-push-dev --remove ` +
+            `pushes, which your dev workflow triggers on and then deletes; overlapping it with the copies or the ` +
+            `deploy branch makes the workflow delete — or compose — the wrong refs.`,
     ];
 }
 
@@ -402,12 +483,14 @@ function validateRefComponent(s: Record<string, unknown>, key: string, example: 
     if (!(key in s)) return [];
     const raw = s[key];
     if (typeof raw !== 'string' || raw.trim() === '') {
-        return [`[pr-gate] "devDeploy.${key}" must be a non-empty string, e.g. "${example}". Omit the key for the "${example}" default.`];
+        return [
+            `[pr-gate] "devDeploy.${key}" must be a non-empty string, e.g. "${example}". Omit the key for the "${example}" default.`,
+        ];
     }
     if (!REF_COMPONENT.test(raw.trim())) {
         return [
             `[pr-gate] "devDeploy.${key}" = "${raw}" is not a usable git ref name. Use letters, digits, ".", "_", ` +
-            `"-" and "/" only, starting with a letter or digit (e.g. "${example}").`,
+                `"-" and "/" only, starting with a letter or digit (e.g. "${example}").`,
         ];
     }
     return [];

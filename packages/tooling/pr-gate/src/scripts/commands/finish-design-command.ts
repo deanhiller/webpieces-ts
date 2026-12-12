@@ -1,6 +1,12 @@
 import { injectable, bindingScopeValues } from 'inversify';
 import {
-    ChecklistResult, RequiredChecklist, ReviewJsonService, StartWorkConfig, VERDICT_ORANGE, VERDICT_RED, WP_REVIEW_DESIGN,
+    ChecklistResult,
+    RequiredChecklist,
+    ReviewJsonService,
+    StartWorkConfig,
+    VERDICT_ORANGE,
+    VERDICT_RED,
+    WP_REVIEW_DESIGN,
     loadAndValidate,
 } from '@webpieces/rules-config';
 import { PHASE_IMPLEMENT } from '@webpieces/repo-workflow-core';
@@ -12,8 +18,14 @@ import { DesignPhase } from '../workflow/design-phase';
 import { DesignReviewReport, DesignVerdict } from '../workflow/design-review-report';
 import { ReviewRoundStateService, RoundSnapshot } from '../workflow/review-round-state';
 import { ReviewStageReceiptService } from '../workflow/review-stage-receipt';
-import { STANDING_REJECTED, VerdictProvenanceService, VerdictStanding } from '../workflow/verdict-provenance';
+import {
+    STANDING_REJECTED,
+    VerdictProvenanceService,
+    VerdictStanding,
+} from '../workflow/verdict-provenance';
 import { DesignCommandOptions } from './review-design-command';
+import { ReviewPolicyGate } from '../workflow/review-policy-gate';
+import { ReviewContractSelection } from '@webpieces/rules-config';
 
 export const FINISH_DESIGN_COMMAND = 'wp-finish-design';
 
@@ -45,30 +57,78 @@ export class FinishDesignCommand {
     async run(options: DesignCommandOptions, write: (text: string) => void): Promise<void> {
         const startWork = loadAndValidate(options.cwd).commands.startWork;
         if (!startWork.enabled) {
-            throw new InformAiError(`${FINISH_DESIGN_COMMAND}: commands.start-work is OFF (maxDesignRounds 0), so work has no design phase to finish.`);
+            throw new InformAiError(
+                `${FINISH_DESIGN_COMMAND}: commands.start-work is OFF (maxDesignRounds 0), so work has no design phase to finish.`,
+            );
         }
         const loc = this.locator.forTicket(options.cwd, options.ticket, FINISH_DESIGN_COMMAND);
         if (loc.record.phase === PHASE_IMPLEMENT) {
-            write(`${FINISH_DESIGN_COMMAND}: ${loc.record.ticket} is already in IMPLEMENT — code edits are allowed.\n`);
+            write(
+                `${FINISH_DESIGN_COMMAND}: ${loc.record.ticket} is already in IMPLEMENT — code edits are allowed.\n`,
+            );
             return;
         }
         const anchor = loc.designPath;
         const snap = this.rounds.snapshot(anchor, this.receipts.readIn(loc.designDir));
         if (snap.round < 1) {
-            throw new InformAiError(`${FINISH_DESIGN_COMMAND}: no design review has been briefed for ${loc.record.ticket}. `
-                + `Run ${WP_REVIEW_DESIGN.replace('<tracker> <number>', options.ticket.args)} first — it skips the review when none is needed.`);
+            throw new InformAiError(
+                `${FINISH_DESIGN_COMMAND}: no design review has been briefed for ${loc.record.ticket}. ` +
+                    `Run ${WP_REVIEW_DESIGN.replace('<tracker> <number>', options.ticket.args)} first — it skips the review when none is needed.`,
+            );
         }
         if (!snap.complete) {
-            const owed = snap.roster.filter((id: string): boolean => !this.rounds.hasVerdict(anchor, id, snap.round));
-            throw new InformAiError(`${FINISH_DESIGN_COMMAND}: design review round ${snap.round} still owes verdicts from ${owed.join(', ')}. `
-                + 'Wait on the reviewer subagents you spawned for it; each submits with pnpm wp-write-review --stage design.');
+            const owed = snap.roster.filter(
+                (id: string): boolean => !this.rounds.hasVerdict(anchor, id, snap.round),
+            );
+            throw new InformAiError(
+                `${FINISH_DESIGN_COMMAND}: design review round ${snap.round} still owes verdicts from ${owed.join(', ')}. ` +
+                    'Wait on the reviewer subagents you spawned for it; each submits with pnpm wp-write-review --stage design.',
+            );
         }
-        const roundResults = this.results(startWork, anchor, snap.roster).filter((r: ChecklistResult): boolean => r.round === snap.round);
+        const roundResults = this.results(startWork, anchor, snap.roster).filter(
+            (r: ChecklistResult): boolean => r.round === snap.round,
+        );
         this.assertSubmitted(anchor, roundResults);
-        const reds = roundResults.filter((r: ChecklistResult): boolean => r.status === VERDICT_RED).map((r: ChecklistResult): string => r.id);
-        this.phase.log(loc, startWork, 'DESIGN_VERDICTS', `round=${snap.round} ${roundResults.map((r: ChecklistResult): string => `${r.id}=${r.status}`).join(' ')}`);
-        if (reds.length > 0 && snap.round < startWork.maxDesignRounds) {
-            throw new InformAiError(this.report.fixFirst(loc, options.ticket.args, reds, snap.round, this.docs.hash(anchor) !== snap.headSha));
+        new ReviewPolicyGate().assert(anchor, loc.tree);
+        for (const result of roundResults)
+            if (
+                [VERDICT_ORANGE, VERDICT_RED].includes(result.status) &&
+                new ReviewContractSelection().policy(anchor, result.id, result.round)
+                    .repairAcceptance === 'independent'
+            ) {
+                const cap = Number(
+                    new ReviewContractSelection().receipt(anchor, result.round)[
+                        'maxReviewerRounds'
+                    ],
+                );
+                throw new InformAiError(
+                    `Incomplete independent visual acceptance: ${result.id}, round ${result.round} of ${cap}. ` +
+                        (result.round >= cap
+                            ? 'The frozen round budget is exhausted; no extra round is authorized. '
+                            : 'A focused RED follow-up remains within the original budget. ') +
+                        'Author fixes cannot close the required comparison; preserve original evidence.',
+                );
+            }
+        const reds = roundResults
+            .filter((r: ChecklistResult): boolean => r.status === VERDICT_RED)
+            .map((r: ChecklistResult): string => r.id);
+        this.phase.log(
+            loc,
+            startWork,
+            'DESIGN_VERDICTS',
+            `round=${snap.round} ${roundResults.map((r: ChecklistResult): string => `${r.id}=${r.status}`).join(' ')}`,
+        );
+        const originalCap = this.receipts.readIn(loc.designDir)?.maxReviewerRounds ?? startWork.maxDesignRounds;
+        if (reds.length > 0 && snap.round < originalCap) {
+            throw new InformAiError(
+                this.report.fixFirst(
+                    loc,
+                    options.ticket.args,
+                    reds,
+                    snap.round,
+                    this.docs.hash(anchor) !== snap.headSha,
+                ),
+            );
         }
         await this.implement(loc, startWork, options.ticket.args, snap, write);
     }
@@ -107,10 +167,16 @@ export class FinishDesignCommand {
         write(this.report.implement(ticketArgs, designMd, mustApply));
     }
 
-    private results(startWork: StartWorkConfig, anchor: string, ids: readonly string[]): ChecklistResult[] {
+    private results(
+        startWork: StartWorkConfig,
+        anchor: string,
+        ids: readonly string[],
+    ): ChecklistResult[] {
         const required = ids.map((id: string): RequiredChecklist => {
             const result = new RequiredChecklist(id, startWork.reviewer, '', []);
-            result.evidenceContract = startWork.checklists.find((entry): boolean => entry.id === id)?.evidenceContract;
+            result.evidenceContract = startWork.checklists.find(
+                (entry): boolean => entry.id === id,
+            )?.evidenceContract;
             return result;
         });
         return this.reviewJson.loadChecklistResults(anchor, required);

@@ -7,6 +7,7 @@ import { injectable, bindingScopeValues } from 'inversify';
 import { AiBranchName } from '../workflow/git-readAiBranchName';
 import { BranchNaming } from '../workflow/branch-naming';
 import { ChecklistScan, ChecklistScanOptions, ChecklistScanner } from '../workflow/checklist-scanner';
+import { ReviewPolicyGate } from '../workflow/review-policy-gate';
 import { ReviewerVerdictGate } from '../workflow/reviewer-verdict-gate';
 import { GitExec } from '../workflow/git-exec';
 import { QueuePriority } from '../buildd/build-daemon-protocol';
@@ -205,8 +206,9 @@ export class FinishUpsertPrCommand {
         // nobody should wait on a build to be told a reviewer never ran. ReviewerVerdictGate owns the
         // distinction between unreadable / ORANGE / REFUSED / never-ran.
         this.verdictGate.assertEveryReviewerRan(scan);
+        new ReviewPolicyGate().assert(scan.summaryPath, repoRoot);
         const review = this.reviewJsonService.loadSummaryJson(summaryJsonPath(repoRoot, featureName), required, '', scan.orangeFixes);
-        this.applyRoundAudits(review, scan, config.maxReviewerRounds);
+        this.applyRoundAudits(review, scan, this.receipts.read(repoRoot, featureName)?.maxReviewerRounds || config.maxReviewerRounds);
         this.assertIssueReferences(ticket, review, summaryJsonPath(repoRoot, featureName));
 
         // 2c. For every verdicted checklist, VERIFY (from the harness's own artifacts) that a real reviewer
@@ -497,6 +499,7 @@ export class FinishUpsertPrCommand {
             const verdict = ran && !notBriefed.has(entry.def.id) ? this.reviewJsonService.resolveVerdict(req, review.results) : new ChecklistVerdict(entry.def.id, '', '');
             const identity = review.results.find((result): boolean => result.id === entry.def.id);
             const row = new ChecklistCommentRow(identity?.agent ?? 'unknown', identity?.model ?? 'unknown', entry.def.id, verdict.status, verdict.detail, ran, entry.def.patterns, entry.matchedPatterns, entry.matchedFiles, scan.roster.changedFileCount);
+            row.reviewerIdentity = provenance.evidence.find((e): boolean => e.checklistId === entry.def.id)?.contextIdentity ?? '';
             row.required = entry.def.required;
             row.notBriefed = notBriefed.has(entry.def.id);
             const read = readByChecklist.get(entry.def.id);

@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { AtomicFile, GitProcessApi, InformAiError } from '@webpieces/tooling-common';
 import { toError } from '@webpieces/tooling-common/to-error';
-import { ChecklistResult, ReviewJsonService, VERDICT_ORANGE, VERDICT_RED } from '@webpieces/rules-config';
+import { ChecklistResult, ReviewContractSelection, ReviewJsonService, VERDICT_ORANGE, VERDICT_RED } from '@webpieces/rules-config';
 import { injectable, bindingScopeValues } from 'inversify';
 import { ReviewStageReceipt } from './review-stage-receipt';
 import { VerdictProvenanceService } from './verdict-provenance';
@@ -376,6 +376,7 @@ export class ReviewRoundStateService {
         const out: Record<string, string> = {};
         for (const result of results) {
             if (result.status !== VERDICT_ORANGE || result.problem !== '') continue;
+            if (new ReviewContractSelection().policy(summaryPath, result.id, result.round).repairAcceptance === 'independent') continue;
             const record = await this.readFixes(revision, summaryPath, result.round);
             const response = record?.responses.find((r: RemediationResponse): boolean => r.checklistId === result.id);
             if (record === null || response === undefined) continue;

@@ -5,6 +5,7 @@ import { InformAiError, claudeConfigDir, CLAUDE_CONFIG_DIR_ENV, GitProcessApi } 
 import { injectable, bindingScopeValues } from 'inversify';
 import { AiBranchName } from './git-readAiBranchName';
 import { VerdictProvenanceService } from './verdict-provenance';
+import { ReviewContextIdentity } from '@webpieces/repo-workflow-core';
 
 /**
  * The provenance outcome: whether each reviewer was VERIFIED to have run (the integrity check, which
@@ -91,6 +92,12 @@ export class ProvenanceEnforcer {
         report.evidence = skipped
             ? await this.binEvidence(repoRoot, expected)
             : this.provenance.evidenceFor(context, expected, result.agentIds);
+        const anchor = summaryJsonPath(repoRoot, await this.aiBranchName.getFeatureName());
+        for (const evidence of report.evidence) {
+            const record = this.verdictProvenance.read(anchor, evidence.checklistId, this.reviewJsonService.latestVerdictRound(anchor, evidence.checklistId));
+            if (record !== null && record.agentId !== '' && record.sessionId !== '')
+                evidence.contextIdentity = new ReviewContextIdentity(record.harness, record.sessionId, record.agentId).key();
+        }
         // Bin evidence says WHO submitted, not what they read, so it cannot be judged blind.
         const blind = skipped ? [] : this.blindReviewers(report.evidence, config);
         // BEFORE the throw below, deliberately. A refused round is the one most worth auditing, and a record

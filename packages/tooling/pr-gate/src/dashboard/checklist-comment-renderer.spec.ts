@@ -17,25 +17,50 @@ const FOUR_FILES = ['db/003.sql', 'src/a.ts', 'src/b.ts', 'README.md'];
 
 // A reviewer that RAN because one of its two configured globs hit one of the 4 changed files.
 function ranRow(subagent: string, status: string, detail = ''): ChecklistCommentRow {
-    return new ChecklistCommentRow('unknown', 'unknown',
-        subagent, status, detail, true,
-        ['db/**', '**/*.sql'], ['**/*.sql'], ['db/003.sql'], FOUR_FILES.length,
+    return new ChecklistCommentRow(
+        'unknown',
+        'unknown',
+        subagent,
+        status,
+        detail,
+        true,
+        ['db/**', '**/*.sql'],
+        ['**/*.sql'],
+        ['db/003.sql'],
+        FOUR_FILES.length,
     );
 }
 
 // A checklist that WAS evaluated and did not apply — its globs hit none of the 4 changed files.
 function skippedRow(subagent: string): ChecklistCommentRow {
-    return new ChecklistCommentRow('unknown', 'unknown',
-        subagent, '', '', false,
-        ['apps/web/**', '**/*.tsx'], [], [], FOUR_FILES.length,
+    return new ChecklistCommentRow(
+        'unknown',
+        'unknown',
+        subagent,
+        '',
+        '',
+        false,
+        ['apps/web/**', '**/*.tsx'],
+        [],
+        [],
+        FOUR_FILES.length,
     );
 }
 
 // A PATTERNLESS checklist: always runs, whole diff in scope. Note it also has NO fired patterns — the same
 // empty list a skipped checklist has, which is why the renderer must key off the configured list instead.
 function alwaysRow(subagent: string, status: string, detail = ''): ChecklistCommentRow {
-    return new ChecklistCommentRow('unknown', 'unknown',
-        subagent, status, detail, true, [], [], FOUR_FILES, FOUR_FILES.length,
+    return new ChecklistCommentRow(
+        'unknown',
+        'unknown',
+        subagent,
+        status,
+        detail,
+        true,
+        [],
+        [],
+        FOUR_FILES,
+        FOUR_FILES.length,
     );
 }
 
@@ -106,8 +131,8 @@ describe('ChecklistCommentRenderer.render — reviewer sections', () => {
         const md = renderChecklistComment(rows, true);
         expect(md).toContain('### Reviews that ran');
         expect(md).toContain(
-            '#### 🟠 secrets-reviewer — OVERRIDDEN — a human authorized shipping it '
-            + '(recorded in override-secrets-reviewer.json)',
+            '#### 🟠 secrets-reviewer — OVERRIDDEN — a human authorized shipping it ' +
+                '(recorded in override-secrets-reviewer.json)',
         );
         expect(md).toContain('#### 🟡 api-reviewer — passed with concerns');
         expect(md).toContain('#### 🟢 db-reviewer — passed');
@@ -131,10 +156,8 @@ describe('ChecklistCommentRenderer.render — reviewer sections', () => {
 
     it('reflects provenance: verified vs unverified', () => {
         const rows = [ranRow('db-reviewer', CK_PASS, 'ok')];
-        expect(renderChecklistComment(rows, true)).toContain(
-            'verified from the Claude Code harness',
-        );
-        expect(renderChecklistComment(rows, false)).toContain('provenance was NOT verified');
+        expect(renderChecklistComment(rows, true)).toContain('Submission provenance verified');
+        expect(renderChecklistComment(rows, false)).toContain('Submission provenance unverified');
     });
 
     it('truncates the LONGEST body to fit the cap, keeping every heading AND the whole roster', () => {
@@ -171,14 +194,22 @@ describe('ChecklistCommentRenderer.render — optional checklists', () => {
     }
 
     it('tags optional checklists so a reader can tell skippable from simply passed', () => {
-        const md = renderChecklistComment([ranRow('db-reviewer', CK_PASS, 'ok'), optionalRanRow('fe-reviewer', CK_PASS, 'ok')], true);
+        const md = renderChecklistComment(
+            [ranRow('db-reviewer', CK_PASS, 'ok'), optionalRanRow('fe-reviewer', CK_PASS, 'ok')],
+            true,
+        );
         expect(md).toContain('**fe-reviewer** _(optional)_');
         expect(md).not.toContain('**db-reviewer** _(optional)_');
     });
 
     it('renders a declined optional review as NOT RUN — unchecked, and never as passed', () => {
-        const md = renderChecklistComment([ranRow('db-reviewer', CK_PASS, 'ok'), declinedRow('fe-reviewer')], true);
-        expect(md).toContain('- [ ] ⚪ **fe-reviewer** _(optional)_ — OPTIONAL — applied to this diff but was NOT run');
+        const md = renderChecklistComment(
+            [ranRow('db-reviewer', CK_PASS, 'ok'), declinedRow('fe-reviewer')],
+            true,
+        );
+        expect(md).toContain(
+            '- [ ] ⚪ **fe-reviewer** _(optional)_ — OPTIONAL — applied to this diff but was NOT run',
+        );
         expect(md).toContain('- [x] 🟢 **db-reviewer**');
     });
 
@@ -191,7 +222,13 @@ describe('ChecklistCommentRenderer.render — optional checklists', () => {
 
     it('counts declined reviews separately from skipped ones, and without a ✅', () => {
         const md = renderChecklistComment(
-            [ranRow('db-reviewer', CK_PASS, 'ok'), declinedRow('fe-reviewer'), skippedRow('ops-reviewer')], true);
+            [
+                ranRow('db-reviewer', CK_PASS, 'ok'),
+                declinedRow('fe-reviewer'),
+                skippedRow('ops-reviewer'),
+            ],
+            true,
+        );
         expect(md).toContain('3 defined · 1 ran');
         expect(md).toContain('1 skipped ✅');
         expect(md).toContain('1 optional not run');
@@ -200,14 +237,20 @@ describe('ChecklistCommentRenderer.render — optional checklists', () => {
 
     // It has no `output` to publish, so a section for it would be an empty heading claiming a review.
     it('gives a declined review no reviewer section', () => {
-        const md = renderChecklistComment([ranRow('db-reviewer', CK_PASS, 'ok'), declinedRow('fe-reviewer')], true);
+        const md = renderChecklistComment(
+            [ranRow('db-reviewer', CK_PASS, 'ok'), declinedRow('fe-reviewer')],
+            true,
+        );
         expect(md.indexOf('### Reviews that ran')).toBeGreaterThan(0);
         expect(md.slice(md.indexOf('### Reviews that ran'))).not.toContain('fe-reviewer');
     });
 
     // THE false all-clear. This exact sentence used to be unconditional.
     it('never claims "none of them applied" when an optional one applied and was declined', () => {
-        const md = renderChecklistComment([declinedRow('fe-reviewer'), skippedRow('ops-reviewer')], true);
+        const md = renderChecklistComment(
+            [declinedRow('fe-reviewer'), skippedRow('ops-reviewer')],
+            true,
+        );
         expect(md).not.toContain('none of them applied');
         expect(md).toContain('1 OPTIONAL checklist(s) DID apply to this diff and were not run');
     });
@@ -219,7 +262,10 @@ describe('ChecklistCommentRenderer.render — optional checklists', () => {
 
     // An optional reviewer that RAN is an ordinary reviewer: its verdict counts, and is published in full.
     it('publishes a red verdict from an optional reviewer exactly like any other', () => {
-        const md = renderChecklistComment([optionalRanRow('fe-reviewer', CK_FAIL, 'unbounded list render')], true);
+        const md = renderChecklistComment(
+            [optionalRanRow('fe-reviewer', CK_FAIL, 'unbounded list render')],
+            true,
+        );
         expect(md).toContain('- [x] 🔴 **fe-reviewer** _(optional)_ — FAILED review');
         expect(md).toContain('unbounded list render');
     });
@@ -238,7 +284,12 @@ describe('ChecklistCommentRenderer.render — optional checklists', () => {
  */
 describe('suppressed reviewers — the comment says nobody looked', () => {
     const suppressed = (): string =>
-        renderChecklistComment([ranRow('db-reviewer', CK_MISSING), skippedRow('a11y-reviewer')], true, true, 1);
+        renderChecklistComment(
+            [ranRow('db-reviewer', CK_MISSING), skippedRow('a11y-reviewer')],
+            true,
+            true,
+            1,
+        );
 
     it('headlines the suppression with the counts', () => {
         expect(suppressed()).toContain('⚫ ALL SUPPRESSED (1 of 2 would have run)');
@@ -266,7 +317,9 @@ describe('suppressed reviewers — the comment says nobody looked', () => {
 
     // The other false sentence: plenty applied here, and the ordinary note says none did.
     it('never prints the "none of them applied" all-clear', () => {
-        expect(suppressed()).not.toContain('every configured checklist was evaluated and none of them applied');
+        expect(suppressed()).not.toContain(
+            'every configured checklist was evaluated and none of them applied',
+        );
     });
 
     // A checklist that genuinely did not match still reads as the good news it is — the two are kept apart.

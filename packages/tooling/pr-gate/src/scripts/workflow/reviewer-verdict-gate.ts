@@ -1,4 +1,9 @@
-import { ChecklistInstructionsService, RequiredChecklist, ReviewJsonService } from '@webpieces/rules-config';
+import {
+    ChecklistInstructionsService,
+    RequiredChecklist,
+    ReviewContractSelection,
+    ReviewJsonService,
+} from '@webpieces/rules-config';
 import { InformAiError } from '@webpieces/tooling-common';
 import { injectable, bindingScopeValues } from 'inversify';
 import { ChecklistScan } from './checklist-scanner';
@@ -44,6 +49,16 @@ export class ReviewerVerdictGate {
         // "outstanding" per one read and "clear" per another belongs to neither section of the message.
         const refused = this.reviewJsonService.refusedChecklists(scan.outstanding, scan.results);
         const oranges = this.reviewJsonService.orangeChecklists(scan.outstanding, scan.results);
+        const selectedIndependent = oranges.filter((entry): boolean => {
+            const result = scan.results.find((value): boolean => value.id === entry.id);
+            return (
+                result !== undefined &&
+                new ReviewContractSelection().policy(scan.summaryPath, entry.id, result.round)
+                    .repairAcceptance === 'independent'
+            );
+        });
+        if (selectedIndependent.length > 0)
+            throw new InformAiError(this.orangeSection(scan, selectedIndependent));
         const answered = new Set(
             [...refused, ...oranges].map((r: RequiredChecklist): string => r.id),
         );
@@ -86,19 +101,28 @@ export class ReviewerVerdictGate {
      */
     // eslint-disable-next-line @typescript-eslint/max-params
     private headline(
-        scan: ChecklistScan, refused: readonly RequiredChecklist[], oranges: readonly RequiredChecklist[], neverRan: readonly RequiredChecklist[],
+        scan: ChecklistScan,
+        refused: readonly RequiredChecklist[],
+        oranges: readonly RequiredChecklist[],
+        neverRan: readonly RequiredChecklist[],
     ): string {
         const lines = [
             `⛔ NO PR — ${scan.outstanding.length} of ${scan.applicable.length} review checklist(s) that apply to this branch are not clear:`,
         ];
         if (oranges.length > 0) {
-            lines.push(`  • ${oranges.length} ORANGE — a final-round must-fix with no recorded fix yet: ${this.instructions.names(oranges)}`);
+            lines.push(
+                `  • ${oranges.length} ORANGE — a final-round must-fix with no recorded fix yet: ${this.instructions.names(oranges)}`,
+            );
         }
         if (refused.length > 0) {
-            lines.push(`  • ${refused.length} REFUSED — a reviewer ran, judged this change, and said no: ${this.instructions.names(refused)}`);
+            lines.push(
+                `  • ${refused.length} REFUSED — a reviewer ran, judged this change, and said no: ${this.instructions.names(refused)}`,
+            );
         }
         if (neverRan.length > 0) {
-            lines.push(`  • ${neverRan.length} never ran — no verdict has been written yet: ${this.instructions.names(neverRan)}`);
+            lines.push(
+                `  • ${neverRan.length} never ran — no verdict has been written yet: ${this.instructions.names(neverRan)}`,
+            );
         }
         return lines.join('\n') + this.skippedNote(scan) + '\n\n';
     }
@@ -114,9 +138,11 @@ export class ReviewerVerdictGate {
      */
     private skippedNote(scan: ChecklistScan): string {
         if (scan.optionalNotRun.length === 0) return '';
-        return `\n  (Not blocking: ${scan.optionalNotRun.length} OPTIONAL checklist(s) were not run — `
-            + `${this.instructions.names(scan.optionalNotRun)}. They do not have to run; re-run\n`
-            + '   pnpm wp-review-upsert-pr <tracker> <number> if you now want to offer them.)';
+        return (
+            `\n  (Not blocking: ${scan.optionalNotRun.length} OPTIONAL checklist(s) were not run — ` +
+            `${this.instructions.names(scan.optionalNotRun)}. They do not have to run; re-run\n` +
+            '   pnpm wp-review-upsert-pr <tracker> <number> if you now want to offer them.)'
+        );
     }
 
     // Unreadable verdict files come FIRST. A reviewer that wrote its verdict in the removed `success` format
@@ -138,11 +164,29 @@ export class ReviewerVerdictGate {
      */
     private orangeSection(scan: ChecklistScan, oranges: readonly RequiredChecklist[]): string {
         if (oranges.length === 0) return '';
-        const findings = oranges.map((req: RequiredChecklist): string =>
-            `  • ${this.reviewJsonService.orangeError(req, this.reviewJsonService.resolveVerdict(req, scan.results))}`);
-        return '🟠 ORANGE — the FINAL review round found these, and nobody will review them again. Do NOT spawn a\n'
-            + '   reviewer: fix each finding, commit, and record the fixes with pnpm wp-write-review-fixes.\n\n'
-            + findings.join('\n') + '\n';
+        const independent = oranges.filter((entry): boolean => {
+            const result = scan.results.find((value): boolean => value.id === entry.id);
+            return (
+                result !== undefined &&
+                new ReviewContractSelection().policy(scan.summaryPath, entry.id, result.round)
+                    .repairAcceptance === 'independent'
+            );
+        });
+        if (independent.length > 0)
+            return (
+                `INCOMPLETE independent visual acceptance: ${independent.map((entry): string => entry.id).join(', ')}. ` +
+                'The frozen maxReviewerRounds budget is exhausted. Author repairs are not independent validation and cannot close this comparison. Preserve original evidence; no extra round is authorized.\n'
+            );
+        const findings = oranges.map(
+            (req: RequiredChecklist): string =>
+                `  • ${this.reviewJsonService.orangeError(req, this.reviewJsonService.resolveVerdict(req, scan.results))}`,
+        );
+        return (
+            '🟠 ORANGE — the FINAL review round found these, and nobody will review them again. Do NOT spawn a\n' +
+            '   reviewer: fix each finding, commit, and record the fixes with pnpm wp-write-review-fixes.\n\n' +
+            findings.join('\n') +
+            '\n'
+        );
     }
 
     /**
@@ -151,9 +195,12 @@ export class ReviewerVerdictGate {
      */
     private refusedSection(refusals: readonly string[]): string {
         if (refusals.length === 0) return '';
-        return '⛔ REFUSED — these reviewers ALREADY ANSWERED. Re-spawning one against unchanged code only buys\n'
-            + '   the same answer: fix what it found (or get a HUMAN to authorize an override), THEN review again.\n\n'
-            + refusals.map((r: string): string => `  • ${r}`).join('\n\n') + '\n\n';
+        return (
+            '⛔ REFUSED — these reviewers ALREADY ANSWERED. Re-spawning one against unchanged code only buys\n' +
+            '   the same answer: fix what it found (or get a HUMAN to authorize an override), THEN review again.\n\n' +
+            refusals.map((r: string): string => `  • ${r}`).join('\n\n') +
+            '\n\n'
+        );
     }
 
     /**
@@ -165,13 +212,23 @@ export class ReviewerVerdictGate {
      */
     private discountedSection(scan: ChecklistScan, neverRan: readonly RequiredChecklist[]): string {
         const owed = new Set(neverRan.map((r: RequiredChecklist): string => r.id));
-        const discounted = scan.standings.filter((s: VerdictStanding): boolean => owed.has(s.checklistId)
-            && (s.standing === STANDING_REJECTED || s.standing === STANDING_STALE));
+        const discounted = scan.standings.filter(
+            (s: VerdictStanding): boolean =>
+                owed.has(s.checklistId) &&
+                (s.standing === STANDING_REJECTED || s.standing === STANDING_STALE),
+        );
         if (discounted.length === 0) return '';
-        return '🚫 NOT COUNTED — these verdict files exist, but they are not a current review:\n\n'
-            + discounted.map((s: VerdictStanding): string => `  • ${s.checklistId} — ${s.standing.toUpperCase()}: ${s.reason}`).join('\n')
-            + '\n   A reviewer SUBAGENT must submit a fresh verdict with pnpm wp-write-review. Do NOT write or copy the\n'
-            + '   file yourself: the bin refuses the coordinating agent, and this gate rejects a verdict it did not write.\n\n';
+        return (
+            '🚫 NOT COUNTED — these verdict files exist, but they are not a current review:\n\n' +
+            discounted
+                .map(
+                    (s: VerdictStanding): string =>
+                        `  • ${s.checklistId} — ${s.standing.toUpperCase()}: ${s.reason}`,
+                )
+                .join('\n') +
+            '\n   A reviewer SUBAGENT must submit a fresh verdict with pnpm wp-write-review. Do NOT write or copy the\n' +
+            '   file yourself: the bin refuses the coordinating agent, and this gate rejects a verdict it did not write.\n\n'
+        );
     }
 
     /**
@@ -181,8 +238,10 @@ export class ReviewerVerdictGate {
      */
     private neverRanSection(scan: ChecklistScan, neverRan: readonly RequiredChecklist[]): string {
         if (neverRan.length === 0) return '';
-        return '❓ NO VERDICT YET — nothing that counts has been submitted for these, so they must actually be run:\n\n'
-            + `${this.instructions.render(neverRan, scan.summaryPath, scan.context)}\n\n`;
+        return (
+            '❓ NO VERDICT YET — nothing that counts has been submitted for these, so they must actually be run:\n\n' +
+            `${this.instructions.render(neverRan, scan.summaryPath, scan.context)}\n\n`
+        );
     }
 
     // Re-running stage 2 is normally optional. It stops being optional after a refusal, because the only way
@@ -190,15 +249,21 @@ export class ReviewerVerdictGate {
     // reviewer briefing stale.
     private footer(anyRefused: boolean, anyOrange: boolean): string {
         if (anyOrange && !anyRefused) {
-            return 'Fix every orange finding, commit, record the fixes with pnpm wp-write-review-fixes, then re-run:\n'
-                + 'pnpm wp-finish-upsert-pr <tracker> <number>. No further review round runs.';
+            return (
+                'Fix every orange finding, commit, record the fixes with pnpm wp-write-review-fixes, then re-run:\n' +
+                'pnpm wp-finish-upsert-pr <tracker> <number>. No further review round runs.'
+            );
         }
         if (anyRefused) {
-            return 'Fix every finding, commit the remediation, record it with pnpm wp-write-review-fixes, then re-run:\n'
-                + 'pnpm wp-review-upsert-pr <tracker> <number>. The repository round budget decides whether a focused re-review remains.';
+            return (
+                'Fix every finding, commit the remediation, record it with pnpm wp-write-review-fixes, then re-run:\n' +
+                'pnpm wp-review-upsert-pr <tracker> <number>. The repository round budget decides whether a focused re-review remains.'
+            );
         }
-        return 'Then re-run: pnpm wp-finish-upsert-pr <tracker> <number>\n'
-            + '(Each reviewer\'s generated instructions file is already written — re-running pnpm wp-review-upsert-pr <tracker> <number>\n'
-            + ' is only needed if the code changed since it ran.)';
+        return (
+            'Then re-run: pnpm wp-finish-upsert-pr <tracker> <number>\n' +
+            "(Each reviewer's generated instructions file is already written — re-running pnpm wp-review-upsert-pr <tracker> <number>\n" +
+            ' is only needed if the code changed since it ran.)'
+        );
     }
 }

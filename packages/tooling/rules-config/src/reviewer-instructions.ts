@@ -9,8 +9,8 @@ import { DESIGN_STAGE, DESIGN_STAGE_FLAG, PR_STAGE, ReviewStageName } from './re
 /** One pre-resolved place a reviewer would otherwise have to go hunting for. Data-only (per CLAUDE.md). */
 export class ContextEntry {
     label: string;
-    path: string;     // ABSOLUTE, or '' when it could not be resolved
-    note: string;     // '(not installed)' / '(configured but missing)' — never silently dropped
+    path: string; // ABSOLUTE, or '' when it could not be resolved
+    note: string; // '(not installed)' / '(configured but missing)' — never silently dropped
 
     constructor(label: string, entryPath: string, note = '') {
         this.label = label;
@@ -28,15 +28,22 @@ export class ContextEntry {
  * yourself". Identical affordance, or the cheaper one wins every time. Data-only.
  */
 export class BriefedFile {
-    file: string;        // repo-relative source path
-    diffPath: string;    // ABSOLUTE path of the extracted .diff
-    sourcePath: string;  // ABSOLUTE path of the file itself; '' for a deleted file, which has no after-state
-    status: string;      // 'M' | 'A' | 'D' | 'U' (untracked) | 'X' (excluded by config)
+    file: string; // repo-relative source path
+    diffPath: string; // ABSOLUTE path of the extracted .diff
+    sourcePath: string; // ABSOLUTE path of the file itself; '' for a deleted file, which has no after-state
+    status: string; // 'M' | 'A' | 'D' | 'U' (untracked) | 'X' (excluded by config)
     diffBytes: number;
     truncated: boolean;
 
     // eslint-disable-next-line @typescript-eslint/max-params
-    constructor(file: string, diffPath: string, sourcePath = '', status = 'M', diffBytes = 0, truncated = false) {
+    constructor(
+        file: string,
+        diffPath: string,
+        sourcePath = '',
+        status = 'M',
+        diffBytes = 0,
+        truncated = false,
+    ) {
         this.file = file;
         this.diffPath = diffPath;
         this.sourcePath = sourcePath;
@@ -54,20 +61,22 @@ export class BriefedFile {
  * remove. Data-only.
  */
 export class ReviewerBriefing {
+    reviewerAssignment?: 'dedicated';
+    repairAcceptance?: 'independent';
     evidenceContract?: 'visual-v1';
     visualDesignResolution = '';
     visualScopeSource = '';
-    agentName: string;            // the agent type the subagent is spawned as (webpieces-reviewer, or the override)
-    docPath: string;              // the checklist's guidance doc ('' when the checklist has none)
+    agentName: string; // the agent type the subagent is spawned as (webpieces-reviewer, or the override)
+    docPath: string; // the checklist's guidance doc ('' when the checklist has none)
     repoRoot: string;
-    diffDir: string;              // '' when nothing was materialized
+    diffDir: string; // '' when nothing was materialized
     allDiffPath: string;
     manifestPath: string;
-    myFiles: BriefedFile[];       // ONLY this reviewer's matched files
-    matchedPatterns: string[];    // [] ⇒ patternless: the whole diff is in scope
-    sourceDirs: string[];         // deduped ABSOLUTE parent dirs of myFiles
+    myFiles: BriefedFile[]; // ONLY this reviewer's matched files
+    matchedPatterns: string[]; // [] ⇒ patternless: the whole diff is in scope
+    sourceDirs: string[]; // deduped ABSOLUTE parent dirs of myFiles
     contextEntries: ContextEntry[];
-    verdictPath: string;          // ABSOLUTE review-round<N>-<id>.json
+    verdictPath: string; // ABSOLUTE review-round<N>-<id>.json
     checklistId: string;
     fileDiffCommand: string;
     dirty: boolean;
@@ -82,7 +91,7 @@ export class ReviewerBriefing {
     hashForkPoint: string;
     hashFeatureHead: string;
     hashMainHead: string;
-    ownAgentFileInDiff: string;   // ABSOLUTE path when this diff edits the reviewer agent's own file; '' otherwise
+    ownAgentFileInDiff: string; // ABSOLUTE path when this diff edits the reviewer agent's own file; '' otherwise
     // From the checklist's config `required`. Carried so the stage-② report can group the spawn blocks
     // (must run) apart from the ones the human is merely OFFERED, without a second lookup that could
     // disagree with the scan. The reviewer's OWN instructions do not mention it: a reviewer that has been
@@ -94,8 +103,8 @@ export class ReviewerBriefing {
     remediationOnly: boolean;
     previousVerdictPath: string;
     remediationPath: string;
-    stage: ReviewStageName;       // which review this briefs (#1529): 'pr' reviews a diff, 'design' a design.json
-    designPath: string;           // ABSOLUTE design.json when stage is 'design'; '' otherwise
+    stage: ReviewStageName; // which review this briefs (#1529): 'pr' reviews a diff, 'design' a design.json
+    designPath: string; // ABSOLUTE design.json when stage is 'design'; '' otherwise
 
     // eslint-disable-next-line @typescript-eslint/max-params
     constructor(agentName: string, checklistId: string, repoRoot: string) {
@@ -178,22 +187,27 @@ export class ReviewerInstructionsService {
 
     /** Absolute path of one checklist's generated instructions file. */
     pathFor(repoRoot: string, featureName: string, checklistId: string): string {
-        return path.join(this.instructionsDirFor(repoRoot, featureName), this.fileNameFor(checklistId));
+        return path.join(
+            this.instructionsDirFor(repoRoot, featureName),
+            this.fileNameFor(checklistId),
+        );
     }
 
     render(briefing: ReviewerBriefing): string {
         const visual = this.visualSection(briefing);
         if (briefing.stage === DESIGN_STAGE) return this.renderDesign(briefing) + visual.join('\n');
-        return [
-            ...this.identity(briefing),
-            ...this.checklistSection(briefing),
-            ...this.diffSection(briefing),
-            ...this.sourceSection(briefing),
-            ...this.contextSection(briefing),
-            ...visual,
-            ...this.verdictSection(briefing),
-            ...this.budgetSection(),
-        ].join('\n') + '\n';
+        return (
+            [
+                ...this.identity(briefing),
+                ...this.checklistSection(briefing),
+                ...this.diffSection(briefing),
+                ...this.sourceSection(briefing),
+                ...this.contextSection(briefing),
+                ...visual,
+                ...this.verdictSection(briefing),
+                ...this.budgetSection(),
+            ].join('\n') + '\n'
+        );
     }
 
     /**
@@ -209,65 +223,91 @@ export class ReviewerInstructionsService {
         frozen.stage = b.stage;
         frozen.headSha = b.hashFeatureHead;
         frozen.dirty = b.dirty;
-        if (b.visualDesignResolution !== '') frozen.designResolution = contract.artifactIdentity(b.visualDesignResolution);
-        const file = contract.freeze(b.verdictPath, b.checklistId, b.round, frozen, b.visualScopeSource);
-        return contract.instructions(file, b.stage);
+        if (b.repairAcceptance === 'independent') frozen.independentAcceptance = true;
+        if (b.visualDesignResolution !== '')
+            frozen.designResolution = contract.artifactIdentity(b.visualDesignResolution);
+        const file = contract.freeze(
+            b.verdictPath,
+            b.checklistId,
+            b.round,
+            frozen,
+            b.visualScopeSource,
+        );
+        return [
+            ...(b.reviewerAssignment === 'dedicated'
+                ? [
+                      'DEDICATED assignment: authenticated reviewer context separate from implementation authors and EVERY other checklist. Model/role labels do not establish identity.',
+                  ]
+                : []),
+            ...(b.repairAcceptance === 'independent'
+                ? [
+                      'INDEPENDENT repair acceptance: missing comparisons/repaired required UX need a focused RED follow-up within the frozen budget. Final ORANGE stays incomplete; author fixes cannot certify it.',
+                  ]
+                : []),
+            ...contract.instructions(file, b.stage),
+        ];
     }
 
     private renderDesign(b: ReviewerBriefing): string {
-        return [
-            ...this.finalRoundHeader(b),
-            `# Design checklist \`${b.checklistId}\` — reviewed by a \`${b.agentName}\` subagent`,
-            '',
-            `Design review round ${b.round} of ${b.maxRounds}. No code has been written yet: you are reviewing a PLAN.`,
-            '',
-            '## FIRST — confirm this review is within the round budget',
-            '',
-            `Before you read anything else, run: \`pnpm ${WRITE_REVIEW_BIN} --checklist ${b.checklistId} ${DESIGN_STAGE_FLAG} --check\``,
-            '',
-            'If it REFUSES, do not review this checklist and submit nothing for it: report its refusal verbatim to',
-            'the agent that spawned you.',
-            '',
-            `Your agent definition is \`${this.agentFileFor(b)}\`. If your harness did not load it for you, read it first.`,
-            '',
-            ...this.checklistSection(b),
-            '## The design you are reviewing',
-            '',
-            `**Read this in full:** \`${b.designPath}\``,
-            '',
-            'It states the problem, the design, the test plan, and the files and projects the author EXPECTS to',
-            'change. That list is best effort — judge whether the design is sound for what it says it will do,',
-            'not whether the list is complete.',
-            '',
-            ...this.declaredTable(b),
-            ...this.contextSection(b),
-            '## Submit your verdict',
-            '',
-            `Submit EXACTLY this shape through \`${this.reviewJsonService.submitCommand(b.checklistId, DESIGN_STAGE)}\` —`,
-            'the JSON on stdin (a heredoc is simplest), or `--file <path>`. Do NOT write',
-            `\`${b.verdictPath}\` yourself: the bin validates the verdict, writes that file, and records that YOU`,
-            'submitted it, and `wp-finish-design` REJECTS a verdict file written any other way.',
-            '',
-            '```',
-            this.reviewJsonService.renderVerdictSchema(b.checklistId, DESIGN_STAGE, ''),
-            '```',
-            '',
-            '## Budget',
-            '',
-            'Read the design and the CURRENT source of the files it names (a file that does not exist yet is new).',
-            'Do NOT search `node_modules` or re-derive the dependency graph. If something you genuinely need is',
-            'missing, name it in `output` and give your verdict on what you could actually see.',
-        ].join('\n') + '\n';
+        return (
+            [
+                ...this.finalRoundHeader(b),
+                `# Design checklist \`${b.checklistId}\` — reviewed by a \`${b.agentName}\` subagent`,
+                '',
+                `Design review round ${b.round} of ${b.maxRounds}. No code has been written yet: you are reviewing a PLAN.`,
+                '',
+                '## FIRST — confirm this review is within the round budget',
+                '',
+                `Before you read anything else, run: \`pnpm ${WRITE_REVIEW_BIN} --checklist ${b.checklistId} ${DESIGN_STAGE_FLAG} --check\``,
+                '',
+                'If it REFUSES, do not review this checklist and submit nothing for it: report its refusal verbatim to',
+                'the agent that spawned you.',
+                '',
+                `Your agent definition is \`${this.agentFileFor(b)}\`. If your harness did not load it for you, read it first.`,
+                '',
+                ...this.checklistSection(b),
+                '## The design you are reviewing',
+                '',
+                `**Read this in full:** \`${b.designPath}\``,
+                '',
+                'It states the problem, the design, the test plan, and the files and projects the author EXPECTS to',
+                'change. That list is best effort — judge whether the design is sound for what it says it will do,',
+                'not whether the list is complete.',
+                '',
+                ...this.declaredTable(b),
+                ...this.contextSection(b),
+                '## Submit your verdict',
+                '',
+                `Submit EXACTLY this shape through \`${this.reviewJsonService.submitCommand(b.checklistId, DESIGN_STAGE)}\` —`,
+                'the JSON on stdin (a heredoc is simplest), or `--file <path>`. Do NOT write',
+                `\`${b.verdictPath}\` yourself: the bin validates the verdict, writes that file, and records that YOU`,
+                'submitted it, and `wp-finish-design` REJECTS a verdict file written any other way.',
+                '',
+                '```',
+                this.reviewJsonService.renderVerdictSchema(b.checklistId, DESIGN_STAGE, ''),
+                '```',
+                '',
+                '## Budget',
+                '',
+                'Read the design and the CURRENT source of the files it names (a file that does not exist yet is new).',
+                'Do NOT search `node_modules` or re-derive the dependency graph. If something you genuinely need is',
+                'missing, name it in `output` and give your verdict on what you could actually see.',
+            ].join('\n') + '\n'
+        );
     }
 
     /** The declared files, each with its current on-disk path — the code the design proposes to change. */
     private declaredTable(b: ReviewerBriefing): string[] {
-        if (b.myFiles.length === 0) return ['_The design declares no file this checklist matches._', ''];
-        const why = b.matchedPatterns.length === 0
-            ? `**In scope: ALL ${b.myFiles.length} declared path(s).**`
-            : `**In scope: ${b.myFiles.length} declared path(s)** matching ${b.matchedPatterns.map((p: string): string => `\`${p}\``).join(', ')}:`;
-        const rows = b.myFiles.map((f: BriefedFile): string =>
-            `| \`${f.file}\` | ${f.sourcePath === '' ? '_new — not on disk yet_' : `\`${f.sourcePath}\``} |`);
+        if (b.myFiles.length === 0)
+            return ['_The design declares no file this checklist matches._', ''];
+        const why =
+            b.matchedPatterns.length === 0
+                ? `**In scope: ALL ${b.myFiles.length} declared path(s).**`
+                : `**In scope: ${b.myFiles.length} declared path(s)** matching ${b.matchedPatterns.map((p: string): string => `\`${p}\``).join(', ')}:`;
+        const rows = b.myFiles.map(
+            (f: BriefedFile): string =>
+                `| \`${f.file}\` | ${f.sourcePath === '' ? '_new — not on disk yet_' : `\`${f.sourcePath}\``} |`,
+        );
         return [why, '', '| declared | current source |', '|---|---|', ...rows, ''];
     }
 
@@ -304,6 +344,11 @@ export class ReviewerInstructionsService {
      */
     private finalRoundHeader(b: ReviewerBriefing): string[] {
         if (b.round < b.maxRounds) return [];
+        if (b.repairAcceptance === 'independent')
+            return [
+                'FINAL REVIEW ROUND: use ORANGE for any missing comparison or required repair. Acceptance remains INCOMPLETE.',
+                'The budget is exhausted. Author fixes cannot certify this selected independent policy; no extra round runs.',
+            ];
         return [
             'THIS IS THE FINAL REVIEW ROUND. There is no re-review. You may NOT mark red.',
             'Mark anything that must be fixed as ORANGE, with a concrete, actionable fix. The author will apply it',
@@ -353,7 +398,12 @@ export class ReviewerInstructionsService {
 
     private checklistSection(b: ReviewerBriefing): string[] {
         if (b.docPath === '') {
-            return ['## Your checklist', '', 'This checklist has no guidance doc — judge the diff on your own standards.', ''];
+            return [
+                '## Your checklist',
+                '',
+                'This checklist has no guidance doc — judge the diff on your own standards.',
+                '',
+            ];
         }
         return ['## Your checklist', '', `Read this FIRST: \`${b.docPath}\``, ''];
     }
@@ -381,16 +431,27 @@ export class ReviewerInstructionsService {
             );
         }
         if (b.dirty) {
-            lines.push('> ⚠️ This diff INCLUDES uncommitted and untracked work, so it is not what a');
-            lines.push('> commit-to-commit range would show. Judge it anyway — it is what your checklist matched.');
+            lines.push(
+                '> ⚠️ This diff INCLUDES uncommitted and untracked work, so it is not what a',
+            );
+            lines.push(
+                '> commit-to-commit range would show. Judge it anyway — it is what your checklist matched.',
+            );
             lines.push('');
         }
-        lines.push(...this.manifestLines(b), ...this.basisLines(b), ...this.myFilesTable(b), ...this.allDiffLines(b));
+        lines.push(
+            ...this.manifestLines(b),
+            ...this.basisLines(b),
+            ...this.myFilesTable(b),
+            ...this.allDiffLines(b),
+        );
         if (b.fileDiffCommand !== '') {
             lines.push(`Reproduce any single file: \`${b.fileDiffCommand}\``);
             lines.push('');
         }
-        lines.push('Path matching is COARSE. Judge the change, not the path — if a matched file turns out to be');
+        lines.push(
+            'Path matching is COARSE. Judge the change, not the path — if a matched file turns out to be',
+        );
         lines.push('irrelevant to your checklist, say so in one sentence and move on.');
         lines.push('');
         return lines;
@@ -403,7 +464,10 @@ export class ReviewerInstructionsService {
      */
     private manifestLines(b: ReviewerBriefing): string[] {
         if (b.manifestPath === '') return [];
-        const warn = b.truncatedCount + b.excludedCount > 0 ? '  ⚠️ NOT everything is materialized — see the table.' : '';
+        const warn =
+            b.truncatedCount + b.excludedCount > 0
+                ? '  ⚠️ NOT everything is materialized — see the table.'
+                : '';
         return [
             `**Path map — AUTHORITATIVE. Read this first:** \`${b.manifestPath}\``,
             `  ${b.changedFileCount} file(s) · ${b.truncatedCount} truncated · ${b.excludedCount} excluded${warn}`,
@@ -422,11 +486,14 @@ export class ReviewerInstructionsService {
     private basisLines(b: ReviewerBriefing): string[] {
         if (b.hashForkPoint === '') return [];
         const sameAsFork = b.hashMainHead === b.hashForkPoint;
-        const cNote = b.hashMainHead === '' ? '(unresolved)'
-            : sameAsFork ? `${b.hashMainHead}   ← same as A, so main has not moved since the fork`
-            : `${b.hashMainHead}   ← main HAS MOVED since the fork`;
+        const cNote =
+            b.hashMainHead === ''
+                ? '(unresolved)'
+                : sameAsFork
+                  ? `${b.hashMainHead}   ← same as A, so main has not moved since the fork`
+                  : `${b.hashMainHead}   ← main HAS MOVED since the fork`;
         return [
-            'This diff is **fork-point → feature-head**, NOT a diff against main\'s current tip:',
+            "This diff is **fork-point → feature-head**, NOT a diff against main's current tip:",
             '```',
             `fork point   (A)  ${b.hashForkPoint}`,
             `feature head (B)  ${b.hashFeatureHead}`,
@@ -443,11 +510,19 @@ export class ReviewerInstructionsService {
      */
     private myFilesTable(b: ReviewerBriefing): string[] {
         if (b.myFiles.length === 0) return ['_No files matched your patterns._', ''];
-        const why = b.matchedPatterns.length === 0
-            ? `**In scope: ALL ${b.myFiles.length} changed file(s)** — your checklist has no \`patterns\`, so the whole diff is yours.`
-            : `**In scope: ${b.myFiles.length} file(s)** matching ${b.matchedPatterns.map((p: string): string => `\`${p}\``).join(', ')}:`;
+        const why =
+            b.matchedPatterns.length === 0
+                ? `**In scope: ALL ${b.myFiles.length} changed file(s)** — your checklist has no \`patterns\`, so the whole diff is yours.`
+                : `**In scope: ${b.myFiles.length} file(s)** matching ${b.matchedPatterns.map((p: string): string => `\`${p}\``).join(', ')}:`;
         const rows = b.myFiles.map((f: BriefedFile): string => this.fileRow(f));
-        return [why, '', '| file | status | its diff | full source |', '|---|---|---|---|', ...rows, ''];
+        return [
+            why,
+            '',
+            '| file | status | its diff | full source |',
+            '|---|---|---|---|',
+            ...rows,
+            '',
+        ];
     }
 
     /**
@@ -473,18 +548,28 @@ export class ReviewerInstructionsService {
      */
     private allDiffLines(b: ReviewerBriefing): string[] {
         if (b.allDiffPath === '') return [];
-        const size = b.allDiffLines === 0 ? '' : ` — ${b.allDiffLines} lines / ${b.allDiffBytes} bytes`;
+        const size =
+            b.allDiffLines === 0 ? '' : ` — ${b.allDiffLines} lines / ${b.allDiffBytes} bytes`;
         if (b.matchedPatterns.length > 0) {
-            return [`The whole branch${size}, for CROSS-FILE CONTEXT if you need it: \`${b.allDiffPath}\``,
-                'Your own files above are what you are reviewing; the rest of the branch is someone else\'s checklist.', ''];
+            return [
+                `The whole branch${size}, for CROSS-FILE CONTEXT if you need it: \`${b.allDiffPath}\``,
+                "Your own files above are what you are reviewing; the rest of the branch is someone else's checklist.",
+                '',
+            ];
         }
         if (b.allDiffLines > ALL_DIFF_ONE_READ_LINES) {
-            return [`⚠️ The combined diff is ${b.allDiffLines} lines and will NOT survive a single Read (the Read tool`,
+            return [
+                `⚠️ The combined diff is ${b.allDiffLines} lines and will NOT survive a single Read (the Read tool`,
                 `truncates at ~${READ_TRUNCATION_LINES} lines, silently). Read the per-file diffs above instead, or page it:`,
-                `\`${b.allDiffPath}\``, ''];
+                `\`${b.allDiffPath}\``,
+                '',
+            ];
         }
-        return [`Whole-branch diff${size} — convenient at this size, but the per-file table above is authoritative:`,
-            `\`${b.allDiffPath}\``, ''];
+        return [
+            `Whole-branch diff${size} — convenient at this size, but the per-file table above is authoritative:`,
+            `\`${b.allDiffPath}\``,
+            '',
+        ];
     }
 
     /**
@@ -493,14 +578,29 @@ export class ReviewerInstructionsService {
      * what it is missing. It has no opt-out now.
      */
     private sourceSection(b: ReviewerBriefing): string[] {
-        const lines = ['## Read the full source — every file, every time', '', `Repo root: \`${b.repoRoot}\``, ''];
-        lines.push('**READ THE FULL SOURCE OF EVERY FILE IN YOUR TABLE.** Not "if you need to" — every time.');
-        lines.push('A hunk shows what changed; only the whole file shows what it changed INTO, and a change that');
+        const lines = [
+            '## Read the full source — every file, every time',
+            '',
+            `Repo root: \`${b.repoRoot}\``,
+            '',
+        ];
+        lines.push(
+            '**READ THE FULL SOURCE OF EVERY FILE IN YOUR TABLE.** Not "if you need to" — every time.',
+        );
+        lines.push(
+            'A hunk shows what changed; only the whole file shows what it changed INTO, and a change that',
+        );
         lines.push('looks fine in isolation can still be wrong in place.');
         lines.push('');
-        lines.push('The `full source` column above is the path. For files marked `A` (added) you have already done');
-        lines.push('this: an add-diff IS the complete file, byte for byte, so its diff and its source are the same');
-        lines.push('text. For `M` (modified) and `D` (deleted) files the diff is a fragment — open the file.');
+        lines.push(
+            'The `full source` column above is the path. For files marked `A` (added) you have already done',
+        );
+        lines.push(
+            'this: an add-diff IS the complete file, byte for byte, so its diff and its source are the same',
+        );
+        lines.push(
+            'text. For `M` (modified) and `D` (deleted) files the diff is a fragment — open the file.',
+        );
         lines.push('');
         if (b.sourceDirs.length > 0) {
             lines.push('The neighbouring code lives under:');
@@ -519,15 +619,20 @@ export class ReviewerInstructionsService {
         // Emitting NOTHING made the section this class exists for look like a feature that does not exist.
         // One line naming the config keys costs nothing and is the only hint a repo will ever get.
         if (b.contextEntries.length === 0) {
-            return ['## Pre-resolved context', '',
+            return [
+                '## Pre-resolved context',
+                '',
                 '_None configured for this repo. If you find yourself hunting for the same path on every review,',
                 'it belongs in `pr-gate.reviewContext` / `pr-gate.reviewContextPackages` in `webpieces.config.json`._',
-                ''];
+                '',
+            ];
         }
         const lines = ['## Pre-resolved context (do not go hunting for these)', ''];
         for (const entry of b.contextEntries) {
             const suffix = entry.note === '' ? '' : `  ${entry.note}`;
-            lines.push(`- **${entry.label}** — \`${entry.path === '' ? entry.note : entry.path}\`${entry.path === '' ? '' : suffix}`);
+            lines.push(
+                `- **${entry.label}** — \`${entry.path === '' ? entry.note : entry.path}\`${entry.path === '' ? '' : suffix}`,
+            );
         }
         lines.push('');
         return lines;

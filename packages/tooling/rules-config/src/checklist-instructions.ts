@@ -1,9 +1,7 @@
 import { injectable, bindingScopeValues } from 'inversify';
 import { PR_STAGE } from './review-stage';
 import { formatFileList } from './checklist-config';
-import {
-    ChecklistReviewContext, RequiredChecklist, ReviewJsonService,
-} from './review-json';
+import { ChecklistReviewContext, RequiredChecklist, ReviewJsonService } from './review-json';
 
 /**
  * Renders the ONE block that tells the coding agent which reviewer subagents it must run and exactly what
@@ -32,7 +30,11 @@ export class ChecklistInstructionsService {
      * The full instruction block, or '' when nothing is pending (so a caller can concatenate it blindly).
      * `summaryPath` is the branch's summary.json — each verdict file sits beside it as review-round<N>-<id>.json.
      */
-    render(pending: readonly RequiredChecklist[], summaryPath: string, context: ChecklistReviewContext): string {
+    render(
+        pending: readonly RequiredChecklist[],
+        summaryPath: string,
+        context: ChecklistReviewContext,
+    ): string {
         if (pending.length === 0) return '';
         if (pending[0].reviewer.maxAgents === 0) return this.spawnRule(pending).join('\n');
         const lines: string[] = [...this.spawnRule(pending), ''];
@@ -56,12 +58,15 @@ export class ChecklistInstructionsService {
             ];
         }
         const own = [
-            'You may NOT review your own work, and you may NOT submit a reviewer\'s verdict on its behalf — wp-write-review refuses the coordinating agent.',
+            "You may NOT review your own work, and you may NOT submit a reviewer's verdict on its behalf — wp-write-review refuses the coordinating agent.",
         ];
         const cap = Math.min(reviewer.maxAgents, pending.length);
+        const dedicated = pending.filter(
+            (entry): boolean => entry.reviewerAssignment === 'dedicated',
+        );
         return [
             `You MUST run these ${pending.length} checklist review(s) using AT MOST ${cap} \`${reviewer.agentName}\` subagent(s)`,
-            `(commands.pr-gate.reviewerAgents = ${reviewer.maxAgents}). ${this.groupingHint(pending.length, cap)}`,
+            `(commands.pr-gate.reviewerAgents = ${reviewer.maxAgents}). ${dedicated.length > 0 ? `DEDICATED separate contexts: ${dedicated.map((entry): string => entry.id).join(', ')}. Group only remaining checklists; dedicated reviewers also differ from implementation authors.` : this.groupingHint(pending.length, cap)}`,
             'Give each subagent every checklist it covers (doc, in-scope files); it submits ONE verdict per checklist',
             'it covers through pnpm wp-write-review, and never one for a checklist it was not given.',
             ...own,
@@ -72,7 +77,9 @@ export class ChecklistInstructionsService {
      * The grouping sentence, with an example that fits THIS round's numbers — a cap of 1 has no choice to
      * make, and saying "group them as you judge best" there would invite a second subagent.
      */
-    groupingHint(count: number, cap: number): string {
+    groupingHint(count: number, cap: number, dedicatedIds: readonly string[] = []): string {
+        if (dedicatedIds.length > 0)
+            return `Use separate DEDICATED contexts for ${dedicatedIds.join(', ')}; group only other checklists. Dedicated identities must differ from implementation authors and other checklist groups.`;
         if (cap <= 1) return 'Use ONE subagent for all of them.';
         const per = Math.ceil(count / cap);
         return `Group the checklists across them as you judge best — e.g. one subagent for all of them, or ${cap} with about ${per} each.`;
@@ -92,7 +99,9 @@ export class ChecklistInstructionsService {
         if (req.doc.trim() !== '') lines.push(`      doc to read:  ${req.doc}`);
         for (const scopeLine of this.scope(req)) lines.push(`      ${scopeLine}`);
         lines.push(`      submits via:  ${this.reviewJsonService.submitCommand(req.id, PR_STAGE)}`);
-        lines.push(`      which writes: ${this.reviewJsonService.checklistResultPathTemplate(summaryPath, req.id)}  (N = the round stage ② briefed)`);
+        lines.push(
+            `      which writes: ${this.reviewJsonService.checklistResultPathTemplate(summaryPath, req.id)}  (N = the round stage ② briefed)`,
+        );
         return lines;
     }
 
@@ -124,7 +133,9 @@ export class ChecklistInstructionsService {
         return [
             'TELL EACH subagent to submit each of its verdicts with EXACTLY this format (there is NO "success" field —',
             'it was removed; "status" is a color so a reviewer can pass a change AND still raise a concern):',
-            ...this.reviewJsonService.renderVerdictSchema('<the checklist id>', PR_STAGE, '  ').split('\n'),
+            ...this.reviewJsonService
+                .renderVerdictSchema('<the checklist id>', PR_STAGE, '  ')
+                .split('\n'),
         ];
     }
 
@@ -141,14 +152,18 @@ export class ChecklistInstructionsService {
                 '    and note that path matching is COARSE — judge the real change, not the path.',
             ];
         }
-        const lines = ['Also give EACH one the real diff — path matching is COARSE, so judge the change, not the path:'];
+        const lines = [
+            'Also give EACH one the real diff — path matching is COARSE, so judge the change, not the path:',
+        ];
         // The MATERIALIZED diff when it exists: it cannot go empty the way a hand-assembled range can. The
         // MANIFEST leads, and ALL.diff follows it, for the same reason the per-reviewer instructions were
         // reordered: whichever one is printed first and framed as "everything" is the only one that gets
         // opened — measured 4/4 — and ALL.diff is the one that can be silently incomplete.
         if (context.diffDir.trim() !== '') {
             lines.push(`  path map, AUTHORITATIVE:        ${context.diffDir}/manifest.json`);
-            lines.push('                                  per file: status, bytes, absolute source + diff paths,');
+            lines.push(
+                '                                  per file: status, bytes, absolute source + diff paths,',
+            );
             lines.push('                                  plus what was truncated or excluded');
             lines.push(`  per-file diffs:                 ${context.diffDir}/files/`);
             lines.push(`  combined view (may be capped):  ${context.diffDir}/ALL.diff`);
@@ -160,17 +175,24 @@ export class ChecklistInstructionsService {
         if (context.fileDiffCommand.trim() !== '') {
             lines.push(`  reproduce one file:             ${context.fileDiffCommand}`);
         } else {
-            lines.push(`  ⚠️  no reproduce command recorded — derive it yourself from base ${context.baseSha},`);
-            lines.push('      and check `git status` first: uncommitted work needs `git diff <base>` with NO head.');
+            lines.push(
+                `  ⚠️  no reproduce command recorded — derive it yourself from base ${context.baseSha},`,
+            );
+            lines.push(
+                '      and check `git status` first: uncommitted work needs `git diff <base>` with NO head.',
+            );
         }
         if (context.dirty) {
-            lines.push('  ⚠️  this diff INCLUDES uncommitted + untracked work, so it is not what a commit-to-commit');
-            lines.push('      range would show. Judge it anyway — it is what the checklist matched against.');
+            lines.push(
+                '  ⚠️  this diff INCLUDES uncommitted + untracked work, so it is not what a commit-to-commit',
+            );
+            lines.push(
+                '      range would show. Judge it anyway — it is what the checklist matched against.',
+            );
         }
         if (context.prContextPath.trim() !== '') {
             lines.push(`  full changed-file set + base/head sha:  ${context.prContextPath}`);
         }
         return lines;
     }
-
 }

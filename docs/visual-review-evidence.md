@@ -135,3 +135,141 @@ Source feature coverage drives the real CLI application container with only exte
 edges mocked. It exercises configured design/PR briefing, reviewer submission, both finish paths and
 the previously false shared-theme-only acceptance. A published CLI before this feature's release is
 not proof of the unreleased source; consumer acceptance runs again against the actual installed release.
+
+## Dedicated context and independent repair acceptance
+
+These are separate, optional per-checklist capabilities in the SAME checklist arrays:
+
+```json
+{
+    "id": "ux-fidelity",
+    "doc": ".claude/review/ux-fidelity.md",
+    "patterns": ["src/ui/**"],
+    "required": true,
+    "evidenceContract": "visual-v1",
+    "reviewerAssignment": "dedicated",
+    "repairAcceptance": "independent"
+}
+```
+
+`dedicated` reserves an exclusive actual reviewer context for that checklist,
+separate from implementation authors and every other checklist context. Ordinary
+checklists may still share an engineering reviewer. Two dedicated checklists need
+two distinct contexts; compose related UX checks into one document to assign them
+together. Labels, model names and the number of verdict files do not establish
+separation. `repairAcceptance: "independent"` requires both dedicated assignment
+and visual-v1. Omitting the new options preserves ordinary grouping/author fixes.
+
+For engineering plus dedicated UX, choose at least `reviewerAgents: 2` in the
+applicable stage BEFORE new work. Both design and PR commands diagnose required
+selected groups before expensive work. Offered optional checklists do not count
+as selected until run; their reviewers must check budget/assignment before review.
+Submission and publication validate observed identities and the frozen agent cap.
+Use exactly the required contexts the gate names, with no optional upstream reviews.
+
+The hook must attest the implementation owner as well as reviewers. New hooks
+stamp author-purpose lifecycle calls and observe allowed source-edit attempts
+inside the owning worktree, keyed by work ticket/branch. Foreign temporary verdict
+inputs, another worktree, `.git` and `.webpieces` artifacts are not source authorship.
+An observed source editor cannot independently accept its own implementation.
+The supported implementation owner runs the lifecycle commands; arbitrary shell
+writes are not a complete forensic authorship channel. Missing author stamps,
+unstamped harness calls and unidentified terminal contexts cannot satisfy selected
+dedicated assignment. A source test's mocked harness payload is never live identity.
+
+New round snapshots retain versioned `reviewPolicies`, author identities, agent cap
+and evidence selection. Independent provenance binds that policy. An authentic old
+schema that predates these capabilities remains unselected; missing or malformed
+new-version policy is rejected. This does not change evidenceContracts' existing
+UNKNOWN-versus-explicit-none distinction. Current configuration cannot select new
+requirements for an old completed round, or remove originally selected requirements.
+
+## Client-authoritative expected composition and application
+
+Independent acceptance requires `visual-expectations.json` beside the original
+design.json BEFORE briefing. It has the existing `VisualReviewScope` shape and is
+the client-authoritative inventory independent of submitted scope/verdict. The
+independent design reviewer verifies it against the full live ticket/comments and
+approval decisions. The submitted scope must match it exactly. Removing an extra
+browser reference from both scope and verdict still fails even when browser and
+mobile minimum coverage remains. Its path/hash is frozen, retained in the original
+design resolution, and carried into implementation/focused review.
+
+Every selected reference additionally declares `authority: "composition"` or
+`"theme-controls"`, and `availability: "accessible"` or `"inaccessible"`.
+Availability is separate from the existing approval lifecycle role: an approved
+required reference remains required when inaccessible, with its reason visible.
+It cannot receive positive acceptance. Theme/control inspection never replaces
+the ticket's composition reference. Scoped `VisualDecision` approvals remain the
+only declared deviation evidence; authors cannot waive missing artwork or hierarchy
+with a theme rationale. Approval metadata remains evidence for reviewer inspection,
+not an engine-authenticated human decision.
+
+The scope's `expectedApplication` is `VisualApplicationIdentity`: `shellId`, `shell`
+as `{path,sha256}`, nonempty `globalStyles` and `assets` artifact inventories, and
+`sourcePaths` listing authoritative runtime/component/bundle input paths. These
+are client requirements, not values copied from the reviewer's screenshot verdict.
+Before PR briefing, supply `visual-application.json` beside summary.json:
+
+```json
+{
+    "headSha": "<reviewed Git HEAD>",
+    "dirty": false,
+    "application": "<the exact expectedApplication object>",
+    "inputs": ["<path/sha256 artifacts for exactly sourcePaths>"]
+}
+```
+
+The strings above stand for the full objects/arrays, not literal JSON input values.
+The tool retains an immutable copy for that round. Each positive PR comparison
+includes `application` equal to expectedApplication and actualRender.inputSha256
+equal to the frozen runtime manifest SHA256. Runtime HEAD/dirty, shell/style/asset
+inventories and every input artifact are checked. A well-formed foreign shell id
+with fullShell:true, wrong source hash, dropped input or tampered artifact refuses.
+Selected observations also include concrete `actions`, covering primary/secondary
+actions and navigation alongside artwork/hierarchy/geometry/copy.
+
+Matching metadata binds declared source and evidence identities. It cannot prove
+the screenshot depicts those inputs or that artwork/layout/copy is faithful.
+The independent reviewer opens the actual retained browser/mobile images and makes
+the paired composition judgment. A build pass, capture count or deployment version
+does not perform that judgment. Retain immutable audit artifacts outside disposable
+worktrees and preserve original paths during authenticated recovery.
+
+## Finite independent closure and adoption exercise
+
+A complete independent initial comparison can pass immediately. With a finite
+budget of two rounds, incomplete comparison or a required UX repair is RED in
+round1. The author commits repairs and runs `wp-write-review-fixes`; stage2 then
+briefs only RED checklists for round2. The dedicated UX reviewer may be the same
+independent UX context as round1, but never the author/engineering context. It
+compares corrected FINAL renders and submits its own positive verdict. Engineering
+verdicts carry with their original provenance. Author repair and independent repair
+validation are separate audit entries.
+
+Final-round ORANGE remains incomplete under independent repairAcceptance, even
+after a legitimate author fix record. Both design finish and PR publication refuse
+with the exhausted budget/policy conflict. No extra review counter, cap increase,
+receipt deletion or hidden round is available. Allocate repair capacity prospectively.
+Ordinary and historically unselected final ORANGE retain existing author-only fixes.
+Changed runtime artifacts after a positive verdict do not become a new independent
+comparison: the original SHA/findings remain, and changed input hashes refuse.
+Unchanged relevant inputs across sanctioned updates retain historical acceptance.
+
+Source regression fixtures are at
+`packages/tooling/pr-gate/src/__tests__/fixtures/trailpost/`: actual retained
+approved/faulty/corrected desktop/phone renders, synthetic local artwork/source and
+a concrete mismatch exercise. The faulty card preserves theme tokens while losing
+the illustrated scene, application header, intro hierarchy and secondary action.
+The required upstream gate reviewer inspects this exercise; CLI tests script the
+external reviewer/harness responses and enforce the structure, without claiming
+automated pixel judgment.
+
+For installed acceptance after release, use a disposable separate clone/container
+with the SAME released umbrella CLI and hooks in its isolated harness configuration.
+An older hook that only stamps wp-write-review cannot attest the new author purpose;
+running a new bin under it is insufficient. Never patch installed packages or forge
+stamps. Start fresh author/engineering/UX contexts in that isolated environment,
+exercise nonopted clientA and cap2/maxRounds2 clientB through real supported design,
+review/write/fixes/finish commands. Use a separate max1 fixture for exhausted ORANGE.
+Do not replay historical consumer reviews or silently change consumer/global pins.

@@ -10,6 +10,7 @@ import { GitProcessApi, NativeProcessApi, InformAiError } from '@webpieces/tooli
 import { BranchNaming } from '../workflow/branch-naming';
 import { RecoveryFile, ReviewRecoveryFiles } from '../workflow/review-recovery-files';
 import { ReviewRecoveryValidation } from '../workflow/review-recovery-validation';
+import { ReviewPolicyGate } from '../workflow/review-policy-gate';
 
 export class RecoverReviewOptions {
     constructor(
@@ -108,6 +109,7 @@ export class RecoverReviewCommand {
         if (options.migrateSelection)
             files.push(await this.evidence.migrateSelection(root, files, receipt));
         this.validation.verdicts(source, files, receipt);
+        new ReviewPolicyGate().assert(path.join(source, 'summary.json'), root);
         const audit = new ReviewRecoveryAudit(
             source,
             pr.url,

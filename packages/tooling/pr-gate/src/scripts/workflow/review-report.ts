@@ -2,11 +2,21 @@ import * as path from 'path';
 import { injectable, bindingScopeValues } from 'inversify';
 import {
     summaryJsonSchemaHint,
-    ChecklistInstructionsService, RequiredChecklist, REVIEWER_AGENTS_PLACEHOLDER, ReviewerAgentPolicy,
-    ReviewerBriefing, ReviewerInstructionsService, VERDICT_RED,
+    ChecklistInstructionsService,
+    RequiredChecklist,
+    REVIEWER_AGENTS_PLACEHOLDER,
+    ReviewerAgentPolicy,
+    ReviewerBriefing,
+    ReviewerInstructionsService,
+    VERDICT_RED,
 } from '@webpieces/rules-config';
 import { ChecklistNotice } from './checklist-notice';
-import { STANDING_CARRIED, STANDING_REJECTED, STANDING_STALE, VerdictStanding } from './verdict-provenance';
+import {
+    STANDING_CARRIED,
+    STANDING_REJECTED,
+    STANDING_STALE,
+    VerdictStanding,
+} from './verdict-provenance';
 import { ROUND_ACTION_FINISH, ROUND_ACTION_FIX, ROUND_ACTION_RECORD } from './review-round-state';
 import { ReviewRoundText } from './review-round-text';
 
@@ -42,15 +52,17 @@ export class RefusedReviewer {
  * facts about the scan that default to "nothing", so a repo with no checklists constructs it in one line.
  */
 export class ReviewReportInput {
+    independentChecklistIds: string[] = [];
+    dedicatedChecklistIds: string[] = [];
     repoRoot: string;
     featureName: string;
-    summaryPath: string;             // the branch's summary.json — the file the AI must write next
-    definedCount: number;           // how many checklists pr-gate.checklists defines
-    applicableCount: number;        // how many of them apply to THIS diff (0 ⇒ the notice, not spawn blocks)
-    reviewed: RequiredChecklist[];  // already have a passing verdict on this branch
-    formatErrors: string[];         // verdict files that exist but cannot be read as verdicts
-    briefings: ReviewerBriefing[];  // one per applicable checklist, already written to disk
-    refused: RefusedReviewer[];     // of the owed ones, those that already ran and said no (see RefusedReviewer)
+    summaryPath: string; // the branch's summary.json — the file the AI must write next
+    definedCount: number; // how many checklists pr-gate.checklists defines
+    applicableCount: number; // how many of them apply to THIS diff (0 ⇒ the notice, not spawn blocks)
+    reviewed: RequiredChecklist[]; // already have a passing verdict on this branch
+    formatErrors: string[]; // verdict files that exist but cannot be read as verdicts
+    briefings: ReviewerBriefing[]; // one per applicable checklist, already written to disk
+    refused: RefusedReviewer[]; // of the owed ones, those that already ran and said no (see RefusedReviewer)
     /**
      * The project sets `commands.pr-gate.reviewerAgents: 0`, so NO reviewer ran and
      * none will — the REQUIRED ones included. Nothing else in this class may be read as evidence of that:
@@ -152,11 +164,23 @@ export class ReviewReport {
      * this is the last review the PR will ever get before it reads which reviewers to spawn, not after.
      */
     render(input: ReviewReportInput): string {
-        const briefsFinalRound = input.briefings.length > 0 && input.round >= input.maxReviewerRounds;
-        return (briefsFinalRound ? this.roundText.finalRoundBanner(input.round, input.maxReviewerRounds) : '')
-            + '\n' + SEP + this.header(input) + SEP
-            + this.scanVerdict(input)
-            + this.nextSteps(input);
+        const briefsFinalRound =
+            input.briefings.length > 0 && input.round >= input.maxReviewerRounds;
+        return (
+            (briefsFinalRound
+                ? this.roundText.finalRoundBanner(
+                      input.round,
+                      input.maxReviewerRounds,
+                      input.independentChecklistIds.length > 0,
+                  )
+                : '') +
+            '\n' +
+            SEP +
+            this.header(input) +
+            SEP +
+            this.scanVerdict(input) +
+            this.nextSteps(input)
+        );
     }
 
     /**
@@ -171,18 +195,24 @@ export class ReviewReport {
      * single line most likely to make it do exactly that.
      */
     private header(input: ReviewReportInput): string {
-        if (input.roundAction === ROUND_ACTION_FIX) return `② ⛔ GLOBAL REVIEW ROUND ${input.round} OF ${input.maxReviewerRounds} IS RED — remediate it\n`;
-        if (input.roundAction === ROUND_ACTION_RECORD) return `② ⛔ GLOBAL REVIEW ROUND ${input.round} OF ${input.maxReviewerRounds} — record the committed remediation\n`;
+        if (input.roundAction === ROUND_ACTION_FIX)
+            return `② ⛔ GLOBAL REVIEW ROUND ${input.round} OF ${input.maxReviewerRounds} IS RED — remediate it\n`;
+        if (input.roundAction === ROUND_ACTION_RECORD)
+            return `② ⛔ GLOBAL REVIEW ROUND ${input.round} OF ${input.maxReviewerRounds} — record the committed remediation\n`;
         if (input.roundAction === ROUND_ACTION_FINISH && input.orangeChecklistIds.length > 0) {
             return `② 🟠 REVIEW ROUND ${input.round} OF ${input.maxReviewerRounds} COMPLETE — fix the orange findings, then finish\n`;
         }
-        if (input.roundAction === ROUND_ACTION_FINISH) return `② ✅ GLOBAL REVIEW ROUND ${input.round} OF ${input.maxReviewerRounds} COMPLETE — finish\n`;
+        if (input.roundAction === ROUND_ACTION_FINISH)
+            return `② ✅ GLOBAL REVIEW ROUND ${input.round} OF ${input.maxReviewerRounds} COMPLETE — finish\n`;
         // FIRST, and unconditional: with the kill switch on there is nothing to spawn and nothing to
         // offer, so every heading below would be true-but-misleading. The one thing a reader must take
         // from the first line of this block is that no reviewer looked at this branch.
-        if (input.reviewersSuppressed) return '② ⚫ ALL REVIEWERS SUPPRESSED — write the PR summary, then finish\n';
-        if (this.requiredOwed(input).length > 0) return `② GLOBAL REVIEW ROUND ${input.round} OF ${input.maxReviewerRounds} — write the PR summary, spawn reviewers, then finish\n`;
-        if (this.optionalOwed(input).length > 0) return '② Write the PR summary, offer the optional reviewers, then finish\n';
+        if (input.reviewersSuppressed)
+            return '② ⚫ ALL REVIEWERS SUPPRESSED — write the PR summary, then finish\n';
+        if (this.requiredOwed(input).length > 0)
+            return `② GLOBAL REVIEW ROUND ${input.round} OF ${input.maxReviewerRounds} — write the PR summary, spawn reviewers, then finish\n`;
+        if (this.optionalOwed(input).length > 0)
+            return '② Write the PR summary, offer the optional reviewers, then finish\n';
         return '② Write the PR summary, then finish\n';
     }
 
@@ -196,7 +226,10 @@ export class ReviewReport {
         // single most misleading sentence available here, because plenty matched and every one of them was
         // switched off.
         if (input.reviewersSuppressed) return '\n' + this.suppressionBanner(input);
-        if (input.applicableCount === 0) return '\n' + this.checklistNotice.build(input.definedCount) + this.notBriefedBlock(input);
+        if (input.applicableCount === 0)
+            return (
+                '\n' + this.checklistNotice.build(input.definedCount) + this.notBriefedBlock(input)
+            );
         const lines: string[] = [];
         // The prohibition rides on the REUSE line itself, not only in the all-clear below, because the
         // all-clear is not printed when anything is still owed — and "some reviewers are reused, others
@@ -214,7 +247,9 @@ export class ReviewReport {
     }
 
     private notBriefedLines(input: ReviewReportInput): string[] {
-        return this.roundText.notBriefedLines(input.notBriefed.map((r: RequiredChecklist): string => r.id));
+        return this.roundText.notBriefedLines(
+            input.notBriefed.map((r: RequiredChecklist): string => r.id),
+        );
     }
 
     private notBriefedBlock(input: ReviewReportInput): string {
@@ -228,16 +263,22 @@ export class ReviewReport {
      * the reason: that verdict judged exactly the diff its checklist is judged on now.
      */
     private carriedLine(input: ReviewReportInput, r: RequiredChecklist): string {
-        const standing = input.standings.find((s: VerdictStanding): boolean => s.checklistId === r.id);
+        const standing = input.standings.find(
+            (s: VerdictStanding): boolean => s.checklistId === r.id,
+        );
         if (standing === undefined) {
             return `  ✓ ${r.id} — already reviewed on this branch; verdict STANDS, do NOT re-spawn (review-round<N>-${r.id}.json)`;
         }
         if (standing.standing === STANDING_CARRIED) {
-            return `  ✓ ${r.id} — carried ${standing.status.toUpperCase()} from ${this.short(standing.fromSha)}: `
-                + `${standing.reason}; verdict STANDS, do NOT re-spawn`;
+            return (
+                `  ✓ ${r.id} — carried ${standing.status.toUpperCase()} from ${this.short(standing.fromSha)}: ` +
+                `${standing.reason}; verdict STANDS, do NOT re-spawn`
+            );
         }
-        return `  ✓ ${r.id} — carried ${standing.status.toUpperCase()} from ${this.short(standing.fromSha)}, `
-            + `in-scope files unchanged; verdict STANDS, do NOT re-spawn`;
+        return (
+            `  ✓ ${r.id} — carried ${standing.status.toUpperCase()} from ${this.short(standing.fromSha)}, ` +
+            `in-scope files unchanged; verdict STANDS, do NOT re-spawn`
+        );
     }
 
     /**
@@ -248,11 +289,19 @@ export class ReviewReport {
     private rebriefedLines(input: ReviewReportInput): string[] {
         const lines: string[] = [];
         for (const s of input.standings) {
-            if (s.standing === STANDING_STALE && s.status === VERDICT_RED && input.round < input.maxReviewerRounds) {
-                lines.push(`  ↻ ${s.checklistId} — RED from ${this.short(s.fromSha)}: ${s.reason}; still refuses until the next round re-reviews it`);
+            if (
+                s.standing === STANDING_STALE &&
+                s.status === VERDICT_RED &&
+                input.round < input.maxReviewerRounds
+            ) {
+                lines.push(
+                    `  ↻ ${s.checklistId} — RED from ${this.short(s.fromSha)}: ${s.reason}; still refuses until the next round re-reviews it`,
+                );
             }
             if (s.standing === STANDING_REJECTED) {
-                lines.push(`  ⛔ ${s.checklistId} — verdict REJECTED: ${s.reason}; re-briefed below`);
+                lines.push(
+                    `  ⛔ ${s.checklistId} — verdict REJECTED: ${s.reason}; re-briefed below`,
+                );
             }
         }
         return lines;
@@ -279,11 +328,13 @@ export class ReviewReport {
         const lines: string[] = [
             '⚫ ALL REVIEWER SUBAGENTS ARE DISABLED FOR THIS PROJECT. Nothing reviewed this branch.',
             '',
-            `   ${input.suppressed.length} checklist(s) matched this diff and were SUPPRESSED — `
-            + `${required.length} of them REQUIRED:`,
+            `   ${input.suppressed.length} checklist(s) matched this diff and were SUPPRESSED — ` +
+                `${required.length} of them REQUIRED:`,
         ];
         for (const r of input.suppressed) {
-            lines.push(`     • ${r.id}${r.required ? '  (REQUIRED — suppressed anyway)' : '  (optional)'}`);
+            lines.push(
+                `     • ${r.id}${r.required ? '  (REQUIRED — suppressed anyway)' : '  (optional)'}`,
+            );
         }
         lines.push(
             '',
@@ -295,7 +346,7 @@ export class ReviewReport {
             '   place: a fabricated verdict is worse than the absent one this setting deliberately produces.',
             '',
             '   The dashboard is the whole review product for this PR, and the suppression is carried into',
-            '   the PR body — which is the squash-merge commit body — so main\'s history records it.',
+            "   the PR body — which is the squash-merge commit body — so main's history records it.",
             '   To get reviewers back, set reviewerAgents to a positive integer and re-run this command.',
         );
         return lines.join('\n') + '\n';
@@ -316,7 +367,10 @@ export class ReviewReport {
      * gratuitous re-spawn costs a whole subagent run and records nothing.
      */
     private allClear(): string {
-        return '✅ Every checklist that applies is already reviewed — nothing to spawn.\n' + this.oncePerBranchRule();
+        return (
+            '✅ Every checklist that applies is already reviewed — nothing to spawn.\n' +
+            this.oncePerBranchRule()
+        );
     }
 
     /**
@@ -356,8 +410,14 @@ export class ReviewReport {
      * can never drift from the shape `wp-finish-upsert-pr` validates.
      */
     private nextSteps(input: ReviewReportInput): string {
-        if (input.roundAction === ROUND_ACTION_FIX) return this.roundText.fixStep(input.round, input.maxReviewerRounds, input.redChecklistIds);
-        if (input.roundAction === ROUND_ACTION_RECORD) return this.roundText.recordStep(input.round, input.maxReviewerRounds);
+        if (input.roundAction === ROUND_ACTION_FIX)
+            return this.roundText.fixStep(
+                input.round,
+                input.maxReviewerRounds,
+                input.redChecklistIds,
+            );
+        if (input.roundAction === ROUND_ACTION_RECORD)
+            return this.roundText.recordStep(input.round, input.maxReviewerRounds);
         if (input.roundAction === ROUND_ACTION_FINISH) return this.cappedFinishStep(input);
         const required = this.requiredOwed(input);
         const offerable = this.optionalOwed(input);
@@ -368,24 +428,40 @@ export class ReviewReport {
         // The wait block goes under the LAST reviewer-listing step, and only there. Printed under both
         // it would be two "what to do next" instructions in one output, which is the defect this
         // method's docstring describes — an agent reading top to bottom obeys the first one it meets.
-        const spawn = required.length === 0 ? '' : this.spawnStep(input, required, step++, offerable.length === 0);
+        const spawn =
+            required.length === 0
+                ? ''
+                : this.spawnStep(input, required, step++, offerable.length === 0);
         const offer = offerable.length === 0 ? '' : this.offerStep(input, offerable, step++, true);
-        return '\n' + SEP
-            + `▶ NEXT — ${step} steps, in this order. Step 1 is NOT optional:\n` + SEP + '\n'
-            + write + spawn + offer + this.finishStep(step, required.length + offerable.length > 0, input.ticketArgs);
+        return (
+            '\n' +
+            SEP +
+            `▶ NEXT — ${step} steps, in this order. Step 1 is NOT optional:\n` +
+            SEP +
+            '\n' +
+            write +
+            spawn +
+            offer +
+            this.finishStep(step, required.length + offerable.length > 0, input.ticketArgs)
+        );
     }
 
-    private writeSummaryStep(summaryPath: string, step: number, mainAgentInstructions: string): string {
+    private writeSummaryStep(
+        summaryPath: string,
+        step: number,
+        mainAgentInstructions: string,
+    ): string {
         return (
             `STEP ${step} — write the PR summary (title, summary, risk) to summary.json. Write it FIRST — BEFORE you spawn\n` +
             '         anything below. finish REFUSES without it, and a reviewer subagent may READ it: a\n' +
             '         checklist that judges the PR title, summary or risk level reads exactly this file, so\n' +
             '         writing it afterwards races that reviewer into seeing nothing — or, on a re-run of this\n' +
-            '         stage, into judging the PREVIOUS run\'s summary of code that has since changed.\n\n' +
+            "         stage, into judging the PREVIOUS run's summary of code that has since changed.\n\n" +
             '         For a same-PR update, keep the active summary.json unchanged when its intent, issue,\n' +
             '         title and risk are unchanged. Otherwise explicitly refresh those fields BEFORE review.\n' +
             '         Successful finish retains this active file and saves an immutable audit snapshot.\n\n' +
-            summaryJsonSchemaHint(summaryPath, mainAgentInstructions) + '\n\n'
+            summaryJsonSchemaHint(summaryPath, mainAgentInstructions) +
+            '\n\n'
         );
     }
 
@@ -396,12 +472,30 @@ export class ReviewReport {
      */
     private cappedFinishStep(input: ReviewReportInput): string {
         const oranges = input.orangeChecklistIds;
+        const blocked = oranges.filter((id): boolean => input.independentChecklistIds.includes(id));
+        if (blocked.length > 0)
+            return `INCOMPLETE independent visual acceptance: ${blocked.join(', ')}, round ${input.round}/${input.maxReviewerRounds}. Frozen budget exhausted; author fixes cannot certify missing comparison or repaired UX. Preserve original evidence; no extra round runs.\n`;
         let step = 1;
-        const fix = oranges.length === 0 ? '' : this.roundText.orangeFixStep(step++, input.round, input.maxReviewerRounds, oranges);
+        const fix =
+            oranges.length === 0
+                ? ''
+                : this.roundText.orangeFixStep(
+                      step++,
+                      input.round,
+                      input.maxReviewerRounds,
+                      oranges,
+                  );
         const write = this.writeSummaryStep(input.summaryPath, step++, '');
-        return '\n' + SEP + `▶ NEXT — ${oranges.length === 0 ? 'write summary.json, then finish' : 'fix the orange findings, write summary.json, then finish'}\n` + SEP + '\n'
-            + fix + write
-            + `STEP ${step} — run: pnpm wp-finish-upsert-pr ${input.ticketArgs}\n`;
+        return (
+            '\n' +
+            SEP +
+            `▶ NEXT — ${oranges.length === 0 ? 'write summary.json, then finish' : 'fix the orange findings, write summary.json, then finish'}\n` +
+            SEP +
+            '\n' +
+            fix +
+            write +
+            `STEP ${step} — run: pnpm wp-finish-upsert-pr ${input.ticketArgs}\n`
+        );
     }
 
     /**
@@ -414,12 +508,17 @@ export class ReviewReport {
      * the repo saying the decision was already made; putting them to the human again would re-open a question
      * the config exists to settle.
      */
-    private spawnStep(input: ReviewReportInput, owed: readonly ReviewerBriefing[], step: number, withAwait: boolean): string {
+    private spawnStep(
+        input: ReviewReportInput,
+        owed: readonly ReviewerBriefing[],
+        step: number,
+        withAwait: boolean,
+    ): string {
         const lines: string[] = [
             `STEP ${step} — only once that file is written, review these ${owed.length} REQUIRED checklist(s) with`,
             ...this.howManyAgents(input, owed.length),
             '         They block the PR, so do NOT ask whether to run them. You may NOT review your own',
-            '         work, and you may NOT submit a reviewer\'s verdict on its behalf: pnpm wp-write-review',
+            "         work, and you may NOT submit a reviewer's verdict on its behalf: pnpm wp-write-review",
             '         refuses the coordinating agent, and finish rejects a verdict file written by hand.',
             '',
         ];
@@ -475,7 +574,12 @@ export class ReviewReport {
      * governs whether a reviewer must RUN, not whether its answer counts. Choosing to run one and then
      * shrugging off a red verdict would make the whole exercise theater.
      */
-    private offerStep(input: ReviewReportInput, offerable: readonly ReviewerBriefing[], step: number, withAwait: boolean): string {
+    private offerStep(
+        input: ReviewReportInput,
+        offerable: readonly ReviewerBriefing[],
+        step: number,
+        withAwait: boolean,
+    ): string {
         const lines: string[] = [
             `STEP ${step} — these ${offerable.length} OPTIONAL review checklist(s) matched this diff. They do NOT block the`,
             '         PR, and you may NOT decide for the human whether to run them.',
@@ -506,7 +610,10 @@ export class ReviewReport {
         const required = this.requiredOwed(input).length;
         // The Codex pointer is printed once per report: by the required step when there is one.
         const codex = required > 0 ? [] : [this.agentDefinitionLine(input)];
-        const scope = required > 0 ? `, COUNTING the ${required} required checklist(s) above — fold picked ones into those subagents` : '';
+        const scope =
+            required > 0
+                ? `, COUNTING the ${required} required checklist(s) above — fold picked ones into those subagents`
+                : '';
         return [
             `         Review what they picked with \`${reviewer.agentName}\` subagents: at most ${reviewer.maxAgents} IN TOTAL`,
             `         this round${scope}. Hand each subagent the instructions file of every checklist it covers.`,
@@ -520,7 +627,9 @@ export class ReviewReport {
     // group being printed — a refusal among the REQUIRED reviewers is not a caveat on the optional list.
     private refusedWarning(input: ReviewReportInput, group: readonly ReviewerBriefing[]): string[] {
         const ids = new Set(group.map((b: ReviewerBriefing): string => b.checklistId));
-        const n = input.refused.filter((r: RefusedReviewer): boolean => ids.has(r.checklistId)).length;
+        const n = input.refused.filter((r: RefusedReviewer): boolean =>
+            ids.has(r.checklistId),
+        ).length;
         if (n === 0) return [];
         return [
             `         ${n} of them already ANSWERED and refused (marked ⛔ below). Do not spawn`,
@@ -546,7 +655,9 @@ export class ReviewReport {
     // scan verdict and the step numbering, so they cannot disagree about whether there is anything to spawn.
     private owedReviewers(input: ReviewReportInput): ReviewerBriefing[] {
         const reviewedIds = new Set(input.reviewed.map((r: RequiredChecklist): string => r.id));
-        return input.briefings.filter((b: ReviewerBriefing): boolean => !reviewedIds.has(b.checklistId));
+        return input.briefings.filter(
+            (b: ReviewerBriefing): boolean => !reviewedIds.has(b.checklistId),
+        );
     }
 
     // Owed AND blocking — spawned without asking.
@@ -570,7 +681,11 @@ export class ReviewReport {
      * loop this exists to break.
      */
     private oneSpawnBlock(input: ReviewReportInput, b: ReviewerBriefing): string[] {
-        const instructionsFile = this.reviewerInstructions.pathFor(input.repoRoot, input.featureName, b.checklistId);
+        const instructionsFile = this.reviewerInstructions.pathFor(
+            input.repoRoot,
+            input.featureName,
+            b.checklistId,
+        );
         // The subagent_type is stated once, above; each block is one checklist's file to hand to
         // whichever subagent covers it.
         return [...this.leadIn(input, b), `      instructions:  ${instructionsFile}`, ''];
@@ -590,7 +705,7 @@ export class ReviewReport {
         const cap = Math.min(reviewer.maxAgents, count);
         return [
             `         AT MOST ${cap} subagent(s) of type \`${reviewer.agentName}\` (commands.pr-gate.reviewerAgents = ${reviewer.maxAgents}).`,
-            `         ${this.checklistInstructions.groupingHint(count, cap)}`,
+            `         ${this.checklistInstructions.groupingHint(count, cap, input.dedicatedChecklistIds)}`,
             '         Spawn each one as:',
             `             subagent_type: ${reviewer.agentName}`,
             '             prompt:        Read EACH instructions file below FIRST and follow it exactly. Review each',
@@ -609,17 +724,26 @@ export class ReviewReport {
      * definition for both harnesses instead of a Codex-specific copy that drifts (#863).
      */
     private agentDefinitionLine(input: ReviewReportInput): string {
-        const file = path.join(input.repoRoot, '.claude', 'agents', `${input.reviewer.agentName}.md`);
-        return `         Codex (no agent types): spawn a generic subagent with NO forked turns (fresh context — do not\n`
-            + `         fork this conversation into it) and hand it ONLY the instructions files below; it reads\n`
-            + `         ${file} first. The brief on disk is its whole input: a forked conversation hands a\n`
-            + `         reviewer the author's reasoning, which costs tokens and its independence.`;
+        const file = path.join(
+            input.repoRoot,
+            '.claude',
+            'agents',
+            `${input.reviewer.agentName}.md`,
+        );
+        return (
+            `         Codex (no agent types): spawn a generic subagent with NO forked turns (fresh context — do not\n` +
+            `         fork this conversation into it) and hand it ONLY the instructions files below; it reads\n` +
+            `         ${file} first. The brief on disk is its whole input: a forked conversation hands a\n` +
+            `         reviewer the author's reasoning, which costs tokens and its independence.`
+        );
     }
 
     // The lines above the spawn coordinates: normally just why this reviewer is in scope; for one that
     // already refused, its verdict verbatim plus the order the two actions must happen in.
     private leadIn(input: ReviewReportInput, b: ReviewerBriefing): string[] {
-        const refusal = input.refused.find((r: RefusedReviewer): boolean => r.checklistId === b.checklistId);
+        const refusal = input.refused.find(
+            (r: RefusedReviewer): boolean => r.checklistId === b.checklistId,
+        );
         if (!refusal) return [`  ▶ ${b.checklistId} — ${this.why(b)}`, ...this.docLine(b)];
         return [
             `  ⛔ ${b.checklistId} — ALREADY REVIEWED THIS BRANCH AND REFUSED. It will refuse again on unchanged code.`,

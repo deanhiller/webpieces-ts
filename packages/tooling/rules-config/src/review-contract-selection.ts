@@ -3,9 +3,110 @@ import * as path from 'path';
 import { InformAiError } from '@webpieces/tooling-common';
 import { VISUAL_CONTRACT } from './visual-review-data';
 import { ArtifactJsonReader } from './artifact-json-reader';
+import { ReviewPolicy } from './review-policy';
+import { ReviewVerdictHash } from './review-verdict-hash';
 
 /** Historical client policy, shared by submission, finish and archived recovery. */
 export class ReviewContractSelection {
+    // webpieces-disable no-any-unknown -- canonical policy binding stored with actual independent provenance
+    binding(raw: Record<string, unknown>): string {
+        return new ReviewVerdictHash().content([
+            raw['reviewPolicyVersion'],
+            raw['reviewPolicies'],
+            raw['authorIdentities'],
+            raw['reviewerAgentCap'],
+            raw['maxReviewerRounds'],
+            raw['evidenceContracts'],
+        ]);
+    }
+    // webpieces-disable no-any-unknown -- historical policy is validated before use
+    receipt(anchor: string, round: number): Record<string, unknown> {
+        const dir = path.dirname(anchor);
+        const snapshot = this.file(dir, round);
+        const live = path.join(dir, 'review-stage.json');
+        const raw = new ArtifactJsonReader().read(fs.existsSync(snapshot) ? snapshot : live);
+        if (raw['round'] !== round) throw new InformAiError(this.unknown(round));
+        if (fs.existsSync(snapshot) && fs.existsSync(live)) {
+            const current = new ArtifactJsonReader().read(live);
+            if (current['round'] === round) {
+                for (const key of [
+                    'reviewPolicyVersion',
+                    'reviewPolicies',
+                    'authorIdentities',
+                    'reviewerAgentCap',
+                ])
+                    if (
+                        new ReviewVerdictHash().content(raw[key]) !==
+                        new ReviewVerdictHash().content(current[key])
+                    )
+                        throw new InformAiError(
+                            `Original contract invalid: snapshot/receipt ${key} mismatch.`,
+                        );
+            }
+        }
+        return raw;
+    }
+
+    policies(anchor: string, round: number): Record<string, ReviewPolicy> {
+        return this.policiesFrom(this.receipt(anchor, round));
+    }
+
+    policy(anchor: string, id: string, round: number): ReviewPolicy {
+        return this.policies(anchor, round)[id] ?? new ReviewPolicy();
+    }
+
+    // webpieces-disable no-any-unknown -- versioned history distinguishes pre-capability records from malformed new records
+    policiesFrom(raw: Record<string, unknown>): Record<string, ReviewPolicy> {
+        if (raw['reviewPolicyVersion'] === undefined && raw['reviewPolicies'] === undefined)
+            return {};
+        const value = raw['reviewPolicies'];
+        if (
+            raw['reviewPolicyVersion'] !== 1 ||
+            !value ||
+            typeof value !== 'object' ||
+            Array.isArray(value)
+        )
+            throw new InformAiError(
+                'Original review policy unknown or malformed; preserve its authenticated original snapshot.',
+            );
+        const result: Record<string, ReviewPolicy> = {};
+        for (const [id, entry] of Object.entries(value)) {
+            if (!entry || typeof entry !== 'object' || Array.isArray(entry))
+                throw new InformAiError(`Malformed review policy for ${id}.`);
+            const assignment = Reflect.get(entry, 'reviewerAssignment');
+            const closure = Reflect.get(entry, 'repairAcceptance');
+            if (
+                Object.keys(entry).some(
+                    (key): boolean => !['reviewerAssignment', 'repairAcceptance'].includes(key),
+                ) ||
+                (assignment !== undefined && assignment !== 'dedicated') ||
+                (closure !== undefined && (closure !== 'independent' || assignment !== 'dedicated'))
+            )
+                throw new InformAiError(`Malformed review policy for ${id}.`);
+            result[id] = Object.assign(new ReviewPolicy(), entry);
+            if (
+                closure === 'independent' &&
+                (!raw['evidenceContracts'] ||
+                    typeof raw['evidenceContracts'] !== 'object' ||
+                    Reflect.get(raw['evidenceContracts'], id) !== VISUAL_CONTRACT)
+            )
+                throw new InformAiError(
+                    `Original independent repair policy lacks its selected visual contract: ${id}.`,
+                );
+        }
+        if (
+            Object.keys(result).length > 0 &&
+            (!Number.isInteger(raw['reviewerAgentCap']) ||
+                Number(raw['reviewerAgentCap']) < 1 ||
+                !Array.isArray(raw['authorIdentities']) ||
+                raw['authorIdentities'].length === 0)
+        )
+            throw new InformAiError(
+                'Original selected policy lacks a valid reviewer cap or authenticated author binding.',
+            );
+        return result;
+    }
+
     file(dir: string, round: number): string {
         return path.join(dir, `review-selection-round${round}.json`);
     }

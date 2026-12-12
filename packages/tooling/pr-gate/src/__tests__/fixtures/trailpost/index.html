@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Trailpost composition regression</title>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+        body {
+            margin: 0;
+            background: #15111e;
+            color: #faf7ff;
+            font: 18px system-ui;
+        }
+        header {
+            background: #08070b;
+            padding: 24px 32px;
+            border-bottom: 1px solid #51415e;
+            font-weight: 800;
+        }
+        header span {
+            color: #c7a4ff;
+            float: right;
+        }
+        main {
+            max-width: 1120px;
+            margin: 64px auto;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 48px;
+            padding: 24px;
+            align-items: center;
+        }
+        h1 {
+            font-size: 50px;
+            line-height: 1.08;
+            margin: 20px 0;
+        }
+        h2 {
+            font-size: 28px;
+            line-height: 1.2;
+            margin-top: 0;
+        }
+        .eyebrow {
+            color: #c7a4ff;
+            letter-spacing: 2px;
+            font-size: 14px;
+            font-weight: 800;
+        }
+        .intro p,
+        li {
+            color: #dfd5ec;
+            line-height: 1.6;
+        }
+        article {
+            background: #21182c;
+            border: 1px solid #6e4583;
+            border-radius: 24px;
+            overflow: hidden;
+        }
+        .content {
+            padding: 26px;
+        }
+        svg {
+            width: 100%;
+            height: 240px;
+            display: block;
+            background: #f4ba75;
+        }
+        ul {
+            padding-left: 22px;
+            font-size: 16px;
+        }
+        button {
+            background: #9435ec;
+            color: white;
+            border: 0;
+            padding: 15px 24px;
+            font: 700 17px system-ui;
+            border-radius: 28px;
+        }
+        a {
+            color: #d2b3ff;
+            padding-left: 18px;
+            font-size: 15px;
+        }
+        .faulty header,
+        .faulty svg,
+        .faulty .intro {
+            display: none;
+        }
+        .faulty main {
+            display: block;
+            max-width: 620px;
+        }
+        .faulty article {
+            border: 2px solid #b650cb;
+        }
+        .faulty h2 {
+            margin-top: 12px;
+        }
+        @media (max-width: 600px) {
+            header {
+                padding: 22px;
+                font-size: 21px;
+            }
+            main {
+                display: block;
+                margin: 0 auto;
+                padding: 24px 20px;
+            }
+            h1 {
+                font-size: 36px;
+            }
+            .intro {
+                padding-bottom: 18px;
+            }
+            svg {
+                height: 205px;
+            }
+            .content {
+                padding: 24px;
+            }
+            h2 {
+                font-size: 25px;
+            }
+        }
+    </style>
+    <body>
+        <header>☰ &nbsp; ✉ Trailpost <span>●</span></header>
+        <main>
+            <section class="intro">
+                <div class="eyebrow">THE OPEN TRAIL</div>
+                <h1>Your next adventure is waiting.</h1>
+                <p>Learn a little. Explore a little.</p>
+            </section>
+            <article>
+                <svg
+                    viewBox="0 0 520 240"
+                    role="img"
+                    aria-label="Illustrated rider on a mountain trail"
+                >
+                    <defs>
+                        <linearGradient id="sky" x2="0" y2="1">
+                            <stop stop-color="#efb878" />
+                            <stop offset="1" stop-color="#dbc4be" />
+                        </linearGradient>
+                    </defs>
+                    <path fill="url(#sky)" d="M0 0h520v240H0z" />
+                    <circle fill="#ffe4ad" cx="95" cy="58" r="30" />
+                    <path fill="#7a8261" d="M0 160 100 64 230 180 355 78 520 168V240H0z" />
+                    <path fill="#56613e" d="M0 190 130 146 260 199 420 122 520 185V240H0z" />
+                    <path fill="#c9a77b" d="M100 240 310 151 295 161 210 240z" />
+                    <ellipse fill="#412e32" cx="364" cy="207" rx="55" ry="23" />
+                    <path stroke="#412e32" stroke-width="12" d="m325 211-8 27m66-25 12 25" />
+                    <circle fill="#bd7955" cx="359" cy="126" r="25" />
+                    <path fill="#633f35" d="m331 116 12-31h30l13 31z" />
+                    <ellipse fill="#633f35" cx="358" cy="116" rx="45" ry="9" />
+                    <path fill="#976bd1" d="m338 153 40-1 18 49h-65z" />
+                </svg>
+                <div class="content">
+                    <h2>The last letter to Pine Valley</h2>
+                    <p>You are a rider with an important delivery.</p>
+                    <ul>
+                        <li>Deliver the letter across the valley.</li>
+                        <li>Explore the trail and collect tools.</li>
+                        <li>Use what you find to solve challenges.</li>
+                    </ul>
+                    <button>Start adventure →</button><a href="#help">How to play</a>
+                </div>
+            </article>
+        </main>
+        <script>
+            if (new URLSearchParams(location.search).has('faulty')) {
+                document.body.classList.add('faulty');
+                document.querySelector('h2').textContent = 'Delivery game';
+                document.querySelector('button').textContent = 'Start';
+                document.querySelector('a').remove();
+            }
+        </script>
+    </body>
+</html>
