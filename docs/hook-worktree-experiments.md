@@ -51,3 +51,13 @@ support does not change that API. Keep the existing real shared-tree guard. The 
 is a genuine top-level session rooted with `codex exec --cd <registered-worktree>`, as used for this
 source owner; ordinary reviewer subagents remain distinct actual contexts in the rooted session.
 No foreground desktop activation or live consumer trust experiment was required by these source tests.
+
+`wp-start-work --worktree` creates the target from `origin/main`; local or uncommitted primary
+configuration edits do not propagate there. Before writing a new phase/receipt/work association,
+start-work reloads the actual target configuration and compares only active new experimental
+behavior and selected design limits/capacity with the caller's requested policy. A mismatch names both config
+paths, target branch and inherited base, preserves the created empty branch/worktree, and writes no
+new work record. Upgrade the primary installation first; configure the actual target file to the
+intended policy, or commit/sync that policy before creation. Retry from the preserved target without
+`--worktree`; use `--adopt` only when adopting existing implementation commits. Inactive or nonmatching experiments create no new comparison gate; equivalent active global/exact
+selectors use the target policy. No unrelated primary rules are copied into a target. Subsequent hooks and CLI commands use that target's actual policy.

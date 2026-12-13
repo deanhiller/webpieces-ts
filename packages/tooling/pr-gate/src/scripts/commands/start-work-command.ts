@@ -2,7 +2,7 @@ import { ReviewStageReceipt, ReviewStageReceiptService } from '../workflow/revie
 import * as fs from 'fs';
 import * as path from 'path';
 import { injectable, bindingScopeValues } from 'inversify';
-import { BuildsLog, Option, RuleFailError, StartWorkConfig, WP_START_UPSERT_PR, loadAndValidate } from '@webpieces/rules-config';
+import { BuildsLog, Option, RuleFailError, LoadedConfig, UxReviewConfig, StartWorkConfig, WP_START_UPSERT_PR, loadAndValidate } from '@webpieces/rules-config';
 import { DESIGN_REVIEW_DIR, DETACHED_HEAD, DotWebpieces, GitCheckout, GitProcessApi, GitResultDto, TimerApi } from '@webpieces/tooling-common';
 import { BranchIdentity, DESIGN_FILE, PHASE_DESIGN, PHASE_DESIGN_DISABLED, PHASE_DESIGN_UX_DISABLED, PHASE_IMPLEMENT, WorkRecord, WorkRecordReader, WorkRecordService } from '@webpieces/repo-workflow-core';
 
@@ -93,15 +93,17 @@ export class StartWorkCommand {
     ) {}
 
     async run(options: StartWorkOptions, write: (text: string) => void): Promise<void> {
-        const startWork = loadAndValidate(options.cwd).commands.startWork;
-        startWork.selectBranch(options.cwd, options.branch);
+        const requested = loadAndValidate(options.cwd);
+        const caller = requested.commands.startWork;
+        caller.selectBranch(options.cwd, options.branch);
         const startTree = this.checkout.facts(options.cwd).toplevel;
         if (startTree === null) throw this.refuse(`${options.cwd} is not inside a git checkout. Run it from the repository you are working in.`);
-        this.assertArgs(options, startWork);
+        this.assertArgs(options, caller);
         this.assertNoOperationInProgress(startTree);
         await this.assertBranchName(options, startTree);
 
-        const outcome = await this.startBranch(options, startTree, startWork);
+        const outcome = await this.startBranch(options, startTree, caller);
+        const startWork = this.targetStartWork(options, outcome, requested);
         const ticket = options.ticket;
         const existing = ticket.isNone() ? null : this.reader.read(outcome.tree, ticket.label);
         const rerun = existing !== null && this.reader.ticketOfBranch(outcome.tree, options.branch) === ticket.label;
@@ -120,6 +122,34 @@ export class StartWorkCommand {
         const base = await this.headSha(outcome.tree);
         if (!rerun) this.log(options, outcome, startWork, existing === null ? 'START' : 'JOIN', record, base);
         write(this.render(options, outcome, startWork, record, existing !== null && !rerun, base));
+    }
+
+    private targetStartWork(
+        options: StartWorkOptions,
+        outcome: BranchOutcome,
+        requested: LoadedConfig,
+    ): StartWorkConfig {
+        const file = path.join(outcome.tree, 'webpieces.config.json');
+        const caller = new StartWorkExperimentSelection(requested, options.cwd, options.branch);
+        const target = fs.existsSync(file) ? loadAndValidate(outcome.tree) : null;
+        const selected = target === null ? null : new StartWorkExperimentSelection(target, outcome.tree, options.branch);
+        if (!caller.present() && !selected?.present()) return requested.commands.startWork;
+        if (target === null || selected === null || JSON.stringify(caller) !== JSON.stringify(selected))
+            throw this.refuse([
+                `Experimental start-work policy differs for target branch ${options.branch}.`,
+                `Caller config: ${requested.configPath}`,
+                `Target config: ${file}${selected === null ? ' (missing)' : ''}`,
+                `Target tree: ${outcome.tree}; new branches/worktrees inherit origin/main.`,
+                'No new work record or receipt was written; the created branch/tree and existing records are preserved.',
+                'Upgrade the primary installation first. Local primary policy edits do not propagate to origin-based worktrees.',
+                'Configure the actual target file to the intended policy, or commit/sync the intended policy before creation.',
+                'Then retry from the preserved target tree (omit --worktree; use --adopt only for existing implementation commits):',
+                `  pnpm wp-start-work ${options.ticket.args} \\`,
+                `    --branch ${options.branch} \\`,
+                `    --kind ${options.kind}`,
+            ].join('\n'));
+        target.commands.startWork.selectBranch(outcome.tree, options.branch);
+        return target.commands.startWork;
     }
 
     private newRecord(
@@ -340,5 +370,44 @@ export class StartWorkCommand {
 
     private refuse(message: string): RuleFailError {
         return new RuleFailError(START_WORK_RULE, message);
+    }
+}
+
+/** Only active new behavior/budgets are compared, never inactive selectors or unrelated policy. */
+class StartWorkExperimentSelection {
+    readonly designExperiment?: true;
+    readonly designRounds?: number;
+    readonly designMinFiles?: number;
+    readonly engineeringAgents?: number;
+    readonly designUx?: SelectedUxBudget;
+    readonly prUx?: SelectedUxBudget;
+
+    constructor(config: LoadedConfig, root: string, branch: string) {
+        const start = config.commands.startWork;
+        start.selectBranch(root, branch);
+        if (start.enabled && start.experiment !== undefined) this.designExperiment = true;
+        if (start.enabled && start.uxReview?.active(root, branch))
+            this.designUx = new SelectedUxBudget(start.uxReview);
+        if (this.designExperiment || this.designUx) {
+            this.designRounds = start.maxDesignRounds;
+            this.designMinFiles = start.designReviewMinFiles;
+            this.engineeringAgents = start.reviewer.maxAgents;
+        }
+        if (config.prGate.uxReview?.active(root, branch))
+            this.prUx = new SelectedUxBudget(config.prGate.uxReview);
+    }
+
+    present(): boolean {
+        return this.designExperiment !== undefined || this.designUx !== undefined || this.prUx !== undefined;
+    }
+}
+
+class SelectedUxBudget {
+    readonly agents: number;
+    readonly rounds: number;
+
+    constructor(config: UxReviewConfig) {
+        this.agents = config.reviewerAgents;
+        this.rounds = config.maxReviewerRounds;
     }
 }

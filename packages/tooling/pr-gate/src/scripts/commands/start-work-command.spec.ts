@@ -328,3 +328,72 @@ describe('positive exact start-work experiment selection', () => {
         },
     );
 });
+
+
+describe('new worktree experimental policy agreement', () => {
+    it.each(['matching', 'matching-unrelated', 'matching-global', 'inactive-OFF', 'inactive-absent', 'target-OFF', 'target-missing', 'target-only', 'target-budget', 'ux-only-OFF'])(
+        'resolves actual inherited %s policy before binding work',
+        async (kind: string) => {
+            checkoutLayout.primary(primary, 'main');
+            const branch = 'dean/1555-target';
+            const selected = Object.assign({}, ON, {
+                experiment: { mode: 'ON', onWhileOnBranch: branch },
+                uxReview: { mode: 'ON', onWhileOnBranch: branch, reviewerAgents: 1, maxReviewerRounds: 2 },
+            });
+            if (kind === 'ux-only-OFF') Reflect.deleteProperty(selected, 'experiment');
+            if (kind.startsWith('inactive')) {
+                selected.experiment.onWhileOnBranch = 'another/task';
+                selected.uxReview.onWhileOnBranch = 'another/task';
+            }
+            writeConfig(primary, kind === 'target-only' ? OFF : selected);
+            scriptReads(primary, '0');
+            const dir = path.join(primary, '.claude/worktrees/target');
+            feature.git.respond(['fetch', 'origin', 'main'], feature.git.ok());
+            feature.git.respond(['worktree', 'add', dir, '-b', branch, 'origin/main'], () => {
+                checkoutLayout.primaryWithWorktree(primary, dir, branch);
+                if (kind !== 'target-missing') {
+                    const inherited = Object.assign({}, kind === 'target-OFF' ? OFF : selected);
+                    if (kind === 'target-budget') inherited.maxDesignRounds = 2;
+                    if (kind === 'ux-only-OFF') inherited.maxDesignRounds = 0;
+                    if (kind === 'matching-global') {
+                        Reflect.set(Reflect.get(inherited, 'experiment'), 'onWhileOnBranch', null);
+                        Reflect.set(Reflect.get(inherited, 'uxReview'), 'onWhileOnBranch', null);
+                    }
+                    if (kind.startsWith('inactive')) {
+                        Reflect.deleteProperty(inherited, 'uxReview');
+                        Reflect.deleteProperty(inherited, 'experiment');
+                        if (kind === 'inactive-OFF') Reflect.set(inherited, 'experiment', { mode: 'OFF', onWhileOnBranch: null });
+                    }
+                    if (kind === 'matching-unrelated')
+                        Reflect.set(inherited, 'prompts', { ...PROMPTS, feature: 'TARGET-PROMPT' });
+                    writeConfig(dir, inherited);
+                }
+                return feature.git.ok();
+            });
+            const result = await startWork(primary, [
+                'gh', '1555', '--branch', branch, '--kind', 'feature', '--worktree', dir,
+            ]);
+            if (kind.startsWith('inactive')) {
+                expect(result.stderr).toBe('');
+                expect(result.stdout).toContain('phase IMPLEMENT');
+            } else if (kind.startsWith('matching')) {
+                expect(result.stderr).toBe('');
+                expect(result.stdout).toContain('phase DESIGN');
+                if (kind === 'matching-unrelated') expect(result.stdout).toContain('TARGET-PROMPT');
+                expect(phaseLog(dir)).toContain('START phase=DESIGN');
+                expect(mutations()).toContain('git config wpwork.gh-1555.phase DESIGN');
+                expect(fs.existsSync(path.join(dir, '.webpieces/design-review/dean-1555-target/review-stage.json'))).toBe(true);
+            } else {
+                expect(result.exit).toBe(1);
+                expect(result.stderr).toContain('Experimental start-work policy differs');
+                expect(result.stderr).toContain(path.join(primary, 'webpieces.config.json'));
+                expect(result.stderr).toContain(path.join(dir, 'webpieces.config.json'));
+                expect(result.stderr).toContain('origin/main');
+                expect(result.stderr).toContain('--branch dean/1555-target');
+                expect(fs.existsSync(dir)).toBe(true);
+                expect(phaseLog(dir)).toBe('');
+                expect(mutations().some((line): boolean => line.startsWith('git config'))).toBe(false);
+            }
+        },
+    );
+});
