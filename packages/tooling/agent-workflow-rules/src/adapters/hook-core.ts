@@ -161,6 +161,7 @@ function handleFileTool(event: AgentHookEvent, cwd: string, mode: HookMode): nev
     for (const file of event.files) {
         handleOneFile(event, file, cwd, mode);
     }
+    REVIEW_IDENTITY_STAMPER.observeEdit(event, cwd);
     emitAllow();
 }
 

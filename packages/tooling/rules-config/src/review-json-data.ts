@@ -26,7 +26,12 @@ export const VERDICT_GREEN = 'green';
 export const VERDICT_YELLOW = 'yellow';
 export const VERDICT_ORANGE = 'orange';
 export const VERDICT_RED = 'red';
-export const VERDICT_STATUSES = [VERDICT_GREEN, VERDICT_YELLOW, VERDICT_ORANGE, VERDICT_RED] as const;
+export const VERDICT_STATUSES = [
+    VERDICT_GREEN,
+    VERDICT_YELLOW,
+    VERDICT_ORANGE,
+    VERDICT_RED,
+] as const;
 
 // The verdict a reviewer SUBAGENT submits into `.webpieces/pr-review/<featureSlug>/review-round<N>-<id>.json`,
 // one per briefed checklist per round. One file per checklist per ROUND, so N concurrent reviewer subagents
@@ -102,6 +107,8 @@ export class ChecklistResult {
  * Whether the reviewer must actually run is the {@link RequiredChecklist.required} field below.
  */
 export class RequiredChecklist {
+    reviewerAssignment?: 'dedicated';
+    repairAcceptance?: 'independent';
     evidenceContract?: 'visual-v1';
     id: string; // the checklist's name; keys review-round<N>-<id>.json and its instructions file
     reviewer: ReviewerAgentPolicy; // the agent type to spawn (agentType the harness stamps) + the round cap
@@ -248,14 +255,14 @@ export class PrSummary {
 
 // A checklist's resolved outcome, shared by summary.json enforcement and the dashboard so both agree.
 // PASS, WARN, ORANGE_FIXED and OVERRIDDEN all ship; ORANGE, FAIL, MISSING and BAD_FORMAT all refuse the PR.
-export const CK_PASS = 'pass';               // latest verdict status:'green'
-export const CK_WARN = 'warn';               // latest verdict status:'yellow' → 🟡 passes WITH concerns
+export const CK_PASS = 'pass'; // latest verdict status:'green'
+export const CK_WARN = 'warn'; // latest verdict status:'yellow' → 🟡 passes WITH concerns
 export const CK_ORANGE_FIXED = 'orange-fixed'; // status:'orange' + a recorded author fix → 🟠 ships, NOT re-reviewed
-export const CK_ORANGE = 'orange';           // status:'orange' + no recorded fix → refuse until one is recorded
-export const CK_OVERRIDDEN = 'overridden';   // status:'red' + a human's override-<id>.json → 🟠
-export const CK_FAIL = 'fail';               // latest verdict status:'red' + no override → refuse
-export const CK_MISSING = 'missing';         // no verdict submitted → refuse
-export const CK_BAD_FORMAT = 'bad-format';   // written, but its verdict is unreadable (e.g. legacy `success`)
+export const CK_ORANGE = 'orange'; // status:'orange' + no recorded fix → refuse until one is recorded
+export const CK_OVERRIDDEN = 'overridden'; // status:'red' + a human's override-<id>.json → 🟠
+export const CK_FAIL = 'fail'; // latest verdict status:'red' + no override → refuse
+export const CK_MISSING = 'missing'; // no verdict submitted → refuse
+export const CK_BAD_FORMAT = 'bad-format'; // written, but its verdict is unreadable (e.g. legacy `success`)
 
 export class ChecklistVerdict {
     id: string;

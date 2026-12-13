@@ -2,10 +2,20 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { injectable, bindingScopeValues } from 'inversify';
 import {
-    PrGateConfig, RequiredChecklist, ReviewerBriefing, ReviewerInstructionsService, ReviewJsonService,
-    StartWorkConfig, VERDICT_RED, loadAndValidate,
+    PrGateConfig,
+    RequiredChecklist,
+    ReviewerBriefing,
+    ReviewerInstructionsService,
+    ReviewJsonService,
+    StartWorkConfig,
+    VERDICT_RED,
+    loadAndValidate,
 } from '@webpieces/rules-config';
-import { PHASE_DESIGN_REVIEW, PHASE_IMPLEMENT, WorkRecordService } from '@webpieces/repo-workflow-core';
+import {
+    PHASE_DESIGN_REVIEW,
+    PHASE_IMPLEMENT,
+    WorkRecordService,
+} from '@webpieces/repo-workflow-core';
 import { InformAiError } from '@webpieces/tooling-common';
 
 import { ChecklistDetector } from '../workflow/checklist-detector';
@@ -19,6 +29,7 @@ import { ReviewRoundStateService } from '../workflow/review-round-state';
 import { ReviewStageReceipt, ReviewStageReceiptService } from '../workflow/review-stage-receipt';
 import { ReviewerBriefingBuilder } from '../workflow/reviewer-briefing-builder';
 import { WorkTicket } from '../workflow/work-ticket';
+import { ReviewPolicyGate } from '../workflow/review-policy-gate';
 
 export const REVIEW_DESIGN_COMMAND = 'wp-review-design';
 
@@ -64,29 +75,73 @@ export class ReviewDesignCommand {
         const loaded = loadAndValidate(options.cwd);
         const startWork = loaded.commands.startWork;
         if (!startWork.enabled) {
-            throw new InformAiError(`${REVIEW_DESIGN_COMMAND}: commands.start-work is OFF (maxDesignRounds 0), so work has no design phase and there is nothing to review.`);
+            throw new InformAiError(
+                `${REVIEW_DESIGN_COMMAND}: commands.start-work is OFF (maxDesignRounds 0), so work has no design phase and there is nothing to review.`,
+            );
         }
         const loc = this.locator.forTicket(options.cwd, options.ticket, REVIEW_DESIGN_COMMAND);
         if (loc.record.phase === PHASE_IMPLEMENT) {
-            write(`${REVIEW_DESIGN_COMMAND}: ${loc.record.ticket} is already in IMPLEMENT — its design is done, and code edits are allowed.\n`);
+            write(
+                `${REVIEW_DESIGN_COMMAND}: ${loc.record.ticket} is already in IMPLEMENT — its design is done, and code edits are allowed.\n`,
+            );
             return;
         }
         const doc = this.docs.read(loc.designPath);
-        const declared = [...doc.files.map((f: DeclaredFile): string => f.path), ...this.projectPaths.globs(loc.tree, doc.projects)];
+        const declared = [
+            ...doc.files.map((f: DeclaredFile): string => f.path),
+            ...this.projectPaths.globs(loc.tree, doc.projects),
+        ];
         const receipt = this.receipts.readIn(loc.designDir);
         if (receipt === null) {
-            await this.firstRound(loc, options.ticket, startWork, loaded.prGate, doc, declared, write);
+            await this.firstRound(
+                loc,
+                options.ticket,
+                startWork,
+                loaded.prGate,
+                doc,
+                declared,
+                write,
+            );
             return;
         }
-        await this.nextRound(loc, options.ticket, startWork, loaded.prGate, receipt, declared, write);
+        const originalStartWork = new StartWorkConfig(
+            receipt.maxReviewerRounds,
+            startWork.designReviewMinFiles,
+            startWork.reviewer,
+            startWork.checklists,
+            startWork.prompts,
+        );
+        await this.nextRound(
+            loc,
+            options.ticket,
+            originalStartWork,
+            loaded.prGate,
+            receipt,
+            declared,
+            write,
+        );
     }
 
     // eslint-disable-next-line @typescript-eslint/max-params
-    private async firstRound(loc: DesignLocation, ticket: WorkTicket, startWork: StartWorkConfig, prGate: PrGateConfig, doc: DesignDoc, declared: string[], write: (text: string) => void): Promise<void> {
+    private async firstRound(
+        loc: DesignLocation,
+        ticket: WorkTicket,
+        startWork: StartWorkConfig,
+        prGate: PrGateConfig,
+        doc: DesignDoc,
+        declared: string[],
+        write: (text: string) => void,
+    ): Promise<void> {
         const required = this.requiredFor(startWork, declared);
+        new ReviewPolicyGate().capacity(required, startWork.reviewer.maxAgents);
         const skip = this.skipReason(startWork, doc, required);
         if (skip !== '') {
-            this.phase.log(loc, startWork, 'DESIGN_SKIPPED', `declared=${doc.declaredCount()} reason=${skip.replace(/\s+/g, '_')}`);
+            this.phase.log(
+                loc,
+                startWork,
+                'DESIGN_SKIPPED',
+                `declared=${doc.declaredCount()} reason=${skip.replace(/\s+/g, '_')}`,
+            );
             const designMd = await this.phase.toImplement(loc, startWork, doc, [], 'skip');
             write(this.report.skipped(ticket.args, skip, designMd));
             return;
@@ -95,12 +150,24 @@ export class ReviewDesignCommand {
     }
 
     // eslint-disable-next-line @typescript-eslint/max-params
-    private async nextRound(loc: DesignLocation, ticket: WorkTicket, startWork: StartWorkConfig, prGate: PrGateConfig, receipt: ReviewStageReceipt, declared: string[], write: (text: string) => void): Promise<void> {
+    private async nextRound(
+        loc: DesignLocation,
+        ticket: WorkTicket,
+        startWork: StartWorkConfig,
+        prGate: PrGateConfig,
+        receipt: ReviewStageReceipt,
+        declared: string[],
+        write: (text: string) => void,
+    ): Promise<void> {
         const anchor = loc.designPath;
         const snap = this.rounds.snapshot(anchor, receipt);
         if (!snap.complete) {
-            const owed = snap.roster.filter((id: string): boolean => !this.rounds.hasVerdict(anchor, id, snap.round));
-            write(this.report.pending(loc, ticket.args, owed, snap.round, startWork.maxDesignRounds));
+            const owed = snap.roster.filter(
+                (id: string): boolean => !this.rounds.hasVerdict(anchor, id, snap.round),
+            );
+            write(
+                this.report.pending(loc, ticket.args, owed, snap.round, startWork.maxDesignRounds),
+            );
             return;
         }
         const reds = this.rounds.checklistIdsWithStatus(anchor, snap, VERDICT_RED);
@@ -109,29 +176,44 @@ export class ReviewDesignCommand {
             return;
         }
         const revised = this.docs.hash(anchor) !== snap.headSha;
-        if (!revised || await this.rounds.validFixes(new DesignRevision(anchor, this.docs), anchor, snap) === null) {
+        if (
+            !revised ||
+            (await this.rounds.validFixes(new DesignRevision(anchor, this.docs), anchor, snap)) ===
+                null
+        ) {
             write(this.report.fixFirst(loc, ticket.args, reds, snap.round, revised));
             return;
         }
         // A red checklist is re-briefed even if the revised design no longer matches it: its finding stands
         // until a reviewer says otherwise.
-        const roster = this.detector.toRequired(this.detector.roster(startWork.checklists, declared))
+        const roster = this.detector
+            .toRequired(this.detector.roster(startWork.checklists, declared))
             .filter((r: RequiredChecklist): boolean => reds.includes(r.id));
+        new ReviewPolicyGate().applyHistorical(anchor, roster);
         await this.brief(loc, ticket, startWork, prGate, roster, snap.round + 1, write);
     }
 
     /** The design checklists the declared paths matched. Only REQUIRED ones are briefed (#1529). */
-    private requiredFor(startWork: StartWorkConfig, declared: readonly string[]): RequiredChecklist[] {
-        return this.detector.toRequired(this.detector.detect(startWork.checklists, declared))
+    private requiredFor(
+        startWork: StartWorkConfig,
+        declared: readonly string[],
+    ): RequiredChecklist[] {
+        return this.detector
+            .toRequired(this.detector.detect(startWork.checklists, declared))
             .filter((r: RequiredChecklist): boolean => r.required);
     }
 
-    private skipReason(startWork: StartWorkConfig, doc: DesignDoc, required: readonly RequiredChecklist[]): string {
+    private skipReason(
+        startWork: StartWorkConfig,
+        doc: DesignDoc,
+        required: readonly RequiredChecklist[],
+    ): string {
         if (doc.declaredCount() < startWork.designReviewMinFiles) {
             return `the design declares ${doc.declaredCount()} path(s), below commands.start-work.designReviewMinFiles (${startWork.designReviewMinFiles})`;
         }
         if (startWork.reviewer.maxAgents === 0) return 'commands.start-work.reviewerAgents is 0';
-        if (required.length === 0) return 'no required design checklist in commands.start-work.checklists matches the declared paths';
+        if (required.length === 0)
+            return 'no required design checklist in commands.start-work.checklists matches the declared paths';
         return '';
     }
 
@@ -171,6 +253,13 @@ export class ReviewDesignCommand {
                 receipt.evidenceContracts[b.checklistId] = b.evidenceContract;
         receipt.round = round;
         receipt.maxReviewerRounds = startWork.maxDesignRounds;
+        new ReviewPolicyGate().prepare(
+            loc.tree,
+            anchor,
+            receipt,
+            checklists,
+            startWork.reviewer.maxAgents,
+        );
         this.receipts.writeIn(loc.designDir, receipt);
         await this.records.setPhase(loc.tree, loc.record.ticket, PHASE_DESIGN_REVIEW);
         this.phase.log(

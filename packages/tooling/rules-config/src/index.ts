@@ -1,5 +1,6 @@
 export { ResolvedConfig, ResolvedRuleConfig, RuleOptions } from './types';
 export { ReviewContractSelection } from './review-contract-selection';
+export * from './review-policy';
 export { ArtifactJsonReader } from './artifact-json-reader';
 
 export { RuleFailError, renderRuleFailForAi, renderRuleFailForHuman } from './rule-fail-error';
@@ -99,10 +100,7 @@ export {
     seedEntryForRule,
 } from './validate-config';
 export { validateCommandsSection } from './commands-section-validators';
-export {
-    unknownKeyErrors,
-    validateTopLevelKeys,
-} from './config-key-rules';
+export { unknownKeyErrors, validateTopLevelKeys } from './config-key-rules';
 export { CONFIG_DOCUMENTATION_KEY, CONFIG_DOCUMENTATION_PATH } from './config-documentation';
 // The retired-key table + the no-back-compat policy it enforces. Exported so the installer can migrate
 // what the errors instruct, and so consumers can enumerate retirements.
@@ -387,7 +385,12 @@ export {
     DEFAULT_UPSERT_PR_COMMAND,
     DEFAULT_MERGE_COMPLETE_COMMAND,
 } from './commands-config';
-export { StartWorkConfig, StartWorkPrompts, START_WORK_NOT_CONFIGURED, buildStartWorkConfig } from './start-work-config';
+export {
+    StartWorkConfig,
+    StartWorkPrompts,
+    START_WORK_NOT_CONFIGURED,
+    buildStartWorkConfig,
+} from './start-work-config';
 export { validateStartWorkSection } from './start-work-section-validators';
 export { ConfigBlock, PR_GATE_BLOCK, START_WORK_BLOCK } from './config-block';
 export { StaleBinRemoval, StaleBinSweeper, staleBinSweeper } from './stale-bin-sweep';
@@ -439,4 +442,9 @@ export {
 export { FirstPathMatch, FirstPathMatchResult, PathMatchCandidate } from './first-path-match';
 // A `node` Activity Monitor names `wp-<…>` (#1483, #1493): ONE implementation for a build's processes
 // (pr-gate's BuildProcessName) and an agent session's (agent-workflow-rules' wp-session-env-hook).
-export { NodeProcessName, NamedNodeDir, NODE_NAME_BIN_DIR, MAX_PROCESS_NAME } from './node-process-name';
+export {
+    NodeProcessName,
+    NamedNodeDir,
+    NODE_NAME_BIN_DIR,
+    MAX_PROCESS_NAME,
+} from './node-process-name';

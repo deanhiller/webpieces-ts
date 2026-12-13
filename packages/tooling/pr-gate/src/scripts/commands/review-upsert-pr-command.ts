@@ -1,5 +1,15 @@
 import * as fs from 'fs';
-import { loadAndValidate, writeTemplate, PrGateConfig, RepoRootFinder, RequiredChecklist, ReviewerBriefing, ReviewerInstructionsService, ReviewJsonService, summaryJsonSchemaHint } from '@webpieces/rules-config';
+import {
+    loadAndValidate,
+    writeTemplate,
+    PrGateConfig,
+    RepoRootFinder,
+    RequiredChecklist,
+    ReviewerBriefing,
+    ReviewerInstructionsService,
+    ReviewJsonService,
+    summaryJsonSchemaHint,
+} from '@webpieces/rules-config';
 import { injectable, bindingScopeValues } from 'inversify';
 import { ActiveHatch, ActiveHatchReport } from '../workflow/active-hatches';
 import { AiBranchName } from '../workflow/git-readAiBranchName';
@@ -8,7 +18,11 @@ import { BuildAffected, BuildGateOptions, QUEUE_PLACE_FIFO } from '../workflow/b
 import { WorkTicket } from '../workflow/work-ticket';
 import { REVIEW_STAGE } from '../workflow/build-gate-log';
 import { BuildArtifactGate } from '../workflow/build-artifact-gate';
-import { ChecklistScan, ChecklistScanOptions, ChecklistScanner } from '../workflow/checklist-scanner';
+import {
+    ChecklistScan,
+    ChecklistScanOptions,
+    ChecklistScanner,
+} from '../workflow/checklist-scanner';
 import { DiffMaterializer } from '../workflow/diff-materializer';
 import { GitExec } from '../workflow/git-exec';
 import { MergeContext } from '../workflow/merge-start';
@@ -20,8 +34,12 @@ import { RefusedReviewer, ReviewReport, ReviewReportInput } from '../workflow/re
 import { ReviewStageReceipt, ReviewStageReceiptService } from '../workflow/review-stage-receipt';
 import { StageOutputLog, REVIEW_CONSOLE_LOG } from '../workflow/stage-output-log';
 import { HotfixRedirect } from '../workflow/hotfix-redirect';
+import { ReviewPolicyGate } from '../workflow/review-policy-gate';
 import {
-    ReviewRoundPlan, ReviewRoundStateService, ROUND_ACTION_REVIEW, ROUND_ACTION_RESUME,
+    ReviewRoundPlan,
+    ReviewRoundStateService,
+    ROUND_ACTION_REVIEW,
+    ROUND_ACTION_RESUME,
 } from '../workflow/review-round-state';
 
 const SEP = '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n';
@@ -90,54 +108,143 @@ export class ReviewUpsertPrCommand {
         // A /hotfix/ branch has no review stage — it publishes with wp-upsert-hotfix-pr (issue #1057).
         this.hotfixRedirect.assertNotHotfix('wp-review-upsert-pr');
         const repoRoot = this.repoRootFinder.resolveRepoRoot(process.cwd());
-        await this.stageConsole.withCapture(repoRoot, REVIEW_CONSOLE_LOG, (): Promise<void> => this.runStage(repoRoot, ticket, priority));
+        await this.stageConsole.withCapture(
+            repoRoot,
+            REVIEW_CONSOLE_LOG,
+            (): Promise<void> => this.runStage(repoRoot, ticket, priority),
+        );
     }
 
-    private async runStage(repoRoot: string, ticket: WorkTicket, priority: QueuePriority): Promise<void> {
+    private async runStage(
+        repoRoot: string,
+        ticket: WorkTicket,
+        priority: QueuePriority,
+    ): Promise<void> {
         writeTemplate(repoRoot, 'webpieces.git-workflow.md');
         writeTemplate(repoRoot, 'webpieces.review-checklists.md');
         const featureName = await this.aiBranchName.getFeatureName();
         const config = loadAndValidate(repoRoot).prGate;
 
+        const capturedAuthors = await this.preflightPolicy(repoRoot, featureName, config);
+
         const mergeValidated = await this.finalizeAnyInProgressMerge(repoRoot);
         await this.gitExec.assertCleanTree(repoRoot);
         const buildPassedAt = await this.runBuildGate(repoRoot, ticket, priority);
 
-        const scan = await this.checklistScanner.scan(repoRoot, config.checklists, new ChecklistScanOptions(config.maxReviewerRounds, false, '')); // '' — THIS command writes the context itself, after materializing
+        const scan = await this.checklistScanner.scan(
+            repoRoot,
+            config.checklists,
+            new ChecklistScanOptions(config.maxReviewerRounds, false, ''),
+        ); // '' — THIS command writes the context itself, after materializing
         const previousReceipt = this.receipts.read(repoRoot, featureName);
-        const plan = await this.rounds.plan(repoRoot, scan.summaryPath, previousReceipt, config.maxReviewerRounds, scan.basis);
+        new ReviewPolicyGate().applyHistorical(scan.summaryPath, scan.applicable);
+        const budget = previousReceipt?.maxReviewerRounds || config.maxReviewerRounds;
+        const plan = await this.rounds.plan(
+            repoRoot,
+            scan.summaryPath,
+            previousReceipt,
+            budget,
+            scan.basis,
+        );
         if (plan.action === ROUND_ACTION_RESUME && previousReceipt !== null) {
-            this.resumeRound(repoRoot, featureName, scan, previousReceipt, mergeValidated, buildPassedAt, ticket);
+            this.resumeRound(
+                repoRoot,
+                featureName,
+                scan,
+                previousReceipt,
+                mergeValidated,
+                buildPassedAt,
+                ticket,
+            );
             this.reportActiveHatches(repoRoot);
-            if (scan.reviewersDisabled) this.report(repoRoot, featureName, scan, [], plan, config, ticket);
+            if (scan.reviewersDisabled)
+                this.report(repoRoot, featureName, scan, [], plan, config, ticket);
             return;
         }
         const shouldBrief = plan.action === ROUND_ACTION_REVIEW;
         const briefings = shouldBrief
             ? await this.briefReviewers(repoRoot, featureName, scan, config, plan)
             : [];
-        const recordedReviewers = briefings.map((b: ReviewerBriefing): string => b.checklistId);
         if (shouldBrief) {
-            const receipt = new ReviewStageReceipt(scan.basis.headSha, mergeValidated, this.buildAffected.resolveBuildCommand(repoRoot), buildPassedAt, recordedReviewers);
-            receipt.scopeHashes = scan.scopeHashes;
-            // Which briefed checklists are OPTIONAL: a round is complete once every REQUIRED one has a
-            // verdict, and an optional one joins the round only if it actually submitted (issue #1062).
-            receipt.optionalBriefed = briefings.filter((b: ReviewerBriefing): boolean => !b.required).map((b: ReviewerBriefing): string => b.checklistId);
-            // A global round begins only when a non-empty fixed roster is actually briefed.
-            receipt.round = recordedReviewers.length === 0 ? 0 : plan.round;
-            receipt.evidenceContracts = {};
-            for (const req of scan.applicable) if (req.evidenceContract !== undefined) receipt.evidenceContracts[req.id] = req.evidenceContract;
-            receipt.maxReviewerRounds = plan.maxRounds;
+            const receipt = new ReviewStageReceipt(
+                scan.basis.headSha,
+                mergeValidated,
+                this.buildAffected.resolveBuildCommand(repoRoot),
+                buildPassedAt,
+            );
+            receipt.authorIdentities = capturedAuthors ?? [];
+            receipt.reviewerAgentCap = config.reviewer.maxAgents;
+            this.recordBriefing(repoRoot, scan, briefings, plan, receipt);
             this.receipts.write(repoRoot, featureName, receipt);
         } else if (previousReceipt !== null) {
-            previousReceipt.buildHeadSha = scan.basis.headSha;
-            previousReceipt.mergeValidated = mergeValidated;
-            previousReceipt.buildCommand = this.buildAffected.resolveBuildCommand(repoRoot);
-            previousReceipt.buildPassedAt = buildPassedAt;
-            this.receipts.write(repoRoot, featureName, previousReceipt);
+            this.refreshBuildReceipt(repoRoot, featureName, scan, previousReceipt, mergeValidated, buildPassedAt);
         }
         this.reportActiveHatches(repoRoot);
         this.report(repoRoot, featureName, scan, briefings, plan, config, ticket);
+    }
+
+    // eslint-disable-next-line @typescript-eslint/max-params
+    private refreshBuildReceipt(repoRoot: string, featureName: string, scan: ChecklistScan, previousReceipt: ReviewStageReceipt, mergeValidated: boolean, buildPassedAt: string): void {
+        previousReceipt.buildHeadSha = scan.basis.headSha;
+        previousReceipt.mergeValidated = mergeValidated;
+        previousReceipt.buildCommand = this.buildAffected.resolveBuildCommand(repoRoot);
+        previousReceipt.buildPassedAt = buildPassedAt;
+        this.receipts.write(repoRoot, featureName, previousReceipt);
+    }
+
+    private async preflightPolicy(
+        repoRoot: string,
+        featureName: string,
+        config: PrGateConfig,
+    ): Promise<string[] | undefined> {
+        const historical = this.receipts.read(repoRoot, featureName);
+        if (
+            config.checklists.some((entry): boolean => entry.reviewerAssignment !== undefined) ||
+            Object.keys(historical?.reviewPolicies ?? {}).length > 0
+        ) {
+            const early = await this.checklistScanner.scan(
+                repoRoot,
+                config.checklists,
+                new ChecklistScanOptions(config.maxReviewerRounds, false, ''),
+            );
+            new ReviewPolicyGate().applyHistorical(early.summaryPath, early.applicable);
+            new ReviewPolicyGate().capacity(
+                early.applicable,
+                historical?.reviewerAgentCap || config.reviewer.maxAgents,
+            );
+            if (early.applicable.some((entry): boolean => entry.reviewerAssignment !== undefined))
+                return new ReviewPolicyGate().author(repoRoot);
+        }
+
+        return undefined;
+    }
+
+    private recordBriefing(
+        repoRoot: string,
+        scan: ChecklistScan,
+        briefings: readonly ReviewerBriefing[],
+        plan: ReviewRoundPlan,
+        receipt: ReviewStageReceipt,
+    ): void {
+        receipt.reviewersBriefed = briefings.map((b): string => b.checklistId);
+        receipt.scopeHashes = scan.scopeHashes;
+        receipt.optionalBriefed = briefings
+            .filter((b): boolean => !b.required)
+            .map((b): string => b.checklistId);
+        receipt.round = receipt.reviewersBriefed.length === 0 ? 0 : plan.round;
+        receipt.evidenceContracts = {};
+        for (const req of scan.applicable)
+            if (req.evidenceContract !== undefined)
+                receipt.evidenceContracts[req.id] = req.evidenceContract;
+        receipt.maxReviewerRounds = plan.maxRounds;
+        new ReviewPolicyGate().prepare(
+            repoRoot,
+            scan.summaryPath,
+            receipt,
+            scan.applicable,
+            receipt.reviewerAgentCap,
+            receipt.authorIdentities.length > 0 ? receipt.authorIdentities : undefined,
+        );
     }
 
     /** Keep the original briefing, diff, roster and provenance intact while refreshing build evidence. */
@@ -209,13 +316,27 @@ export class ReviewUpsertPrCommand {
      * false when validation fails, so the receipt can never record an unvalidated merge as validated.
      */
     private async finalizeAnyInProgressMerge(repoRoot: string): Promise<boolean> {
-        const home = this.mergeState.mergeDirFor(repoRoot, await this.aiBranchName.getFeatureName());
+        const home = this.mergeState.mergeDirFor(
+            repoRoot,
+            await this.aiBranchName.getFeatureName(),
+        );
         const activeDir = this.mergeState.findActiveMergeRunDir(home);
         const marker = activeDir ? this.mergeState.readMergeMarker(activeDir) : null;
         if (!activeDir || !marker || marker.validated) return true;
         process.stdout.write('\n' + SEP + '① Validating your 3-point merge\n' + SEP + '\n');
         // pushRemote:false — finish still owns the single push.
-        await this.mergeEnd.mergeEnd(repoRoot, 'wp-review-upsert-pr', activeDir, new MergeContext(marker.currentBranch, marker.squashBranch, marker.backupBranch, marker.prNumber), new MergeEndOptions(marker.conflictedFiles, false));
+        await this.mergeEnd.mergeEnd(
+            repoRoot,
+            'wp-review-upsert-pr',
+            activeDir,
+            new MergeContext(
+                marker.currentBranch,
+                marker.squashBranch,
+                marker.backupBranch,
+                marker.prNumber,
+            ),
+            new MergeEndOptions(marker.conflictedFiles, false),
+        );
         return true;
     }
 
@@ -224,8 +345,23 @@ export class ReviewUpsertPrCommand {
      * which is what lets `wp-finish-upsert-pr` skip its own gate when HEAD has not moved, so moving the gate
      * earlier did not turn one build into two.
      */
-    private async runBuildGate(repoRoot: string, ticket: WorkTicket, priority: QueuePriority): Promise<string> {
-        await this.buildAffected.runBuildGate(repoRoot, new BuildGateOptions('🛠️  Build gate', `pnpm wp-review-upsert-pr ${ticket.args}`, 'Build failed — NO reviewer was briefed and no diff was extracted. Fix it, then re-run.', REVIEW_STAGE, QUEUE_PLACE_FIFO, ticket, priority));
+    private async runBuildGate(
+        repoRoot: string,
+        ticket: WorkTicket,
+        priority: QueuePriority,
+    ): Promise<string> {
+        await this.buildAffected.runBuildGate(
+            repoRoot,
+            new BuildGateOptions(
+                '🛠️  Build gate',
+                `pnpm wp-review-upsert-pr ${ticket.args}`,
+                'Build failed — NO reviewer was briefed and no diff was extracted. Fix it, then re-run.',
+                REVIEW_STAGE,
+                QUEUE_PLACE_FIFO,
+                ticket,
+                priority,
+            ),
+        );
         // Repo-wide: the build must not have left anything uncommitted AND unstaged. Runs HERE, not in
         // finish, because this is the stage that ran buildCommand and is therefore holding the dirty
         // tree at the exact moment the question is answerable. Replaces the per-project
@@ -240,37 +376,74 @@ export class ReviewUpsertPrCommand {
      * The changed-file set and the basis both come off the SCAN rather than being recomputed, so the diff a
      * reviewer reads covers exactly the files its checklist matched against.
      */
-    private async briefReviewers(repoRoot: string, featureName: string, scan: ChecklistScan, config: PrGateConfig, plan: ReviewRoundPlan): Promise<ReviewerBriefing[]> {
+    // Write pr-context.json ONCE, here — after materializing, so `diffDir` is populated on the first
+    // write. The scan deliberately did not write it (ChecklistScanOptions.contextStage === ''); it used
+    // to, which meant this command wrote the same file twice, the first time with an empty diffDir.
+    // `scan.changedFiles` is passed through so the context is not recomputed from a second git call.
+    private async briefReviewers(
+        repoRoot: string,
+        featureName: string,
+        scan: ChecklistScan,
+        config: PrGateConfig,
+        plan: ReviewRoundPlan,
+    ): Promise<ReviewerBriefing[]> {
         if (plan.basis.unresolved) return [];
         const changedFiles = plan.round > 1 ? plan.changedFiles : scan.changedFiles;
-        const manifest = await this.materializer.materialize(repoRoot, featureName, plan.basis, changedFiles, config.reviewDiffExclude);
+        const manifest = await this.materializer.materialize(
+            repoRoot,
+            featureName,
+            plan.basis,
+            changedFiles,
+            config.reviewDiffExclude,
+        );
         const diffDir = this.materializer.diffDirFor(repoRoot, featureName);
-        // Write pr-context.json ONCE, here — after materializing, so `diffDir` is populated on the first
-        // write. The scan deliberately did not write it (ChecklistScanOptions.contextStage === ''); it used
-        // to, which meant this command wrote the same file twice, the first time with an empty diffDir.
-        // `scan.changedFiles` is passed through so the context is not recomputed from a second git call.
-        scan.context = await this.prContextWriter.ensure(repoRoot, featureName, plan.basis, 'stage2-review', changedFiles, diffDir);
+        scan.context = await this.prContextWriter.ensure(
+            repoRoot,
+            featureName,
+            plan.basis,
+            'stage2-review',
+            changedFiles,
+            diffDir,
+        );
         // ONLY the checklists still owed a verdict (issue #863). A green or yellow CARRIES whatever changed
         // since (issue #1053) — the scan left it in `reviewed` — so briefing it again would pay a reviewer to
         // re-read code it already judged. A later round re-briefs exactly the previous round's REDS.
         const reviewedIds = new Set(scan.reviewed.map((r: RequiredChecklist): string => r.id));
-        const owed = scan.applicable.filter((r: RequiredChecklist): boolean => plan.round > 1
-            ? plan.redChecklistIds.includes(r.id)
-            : !reviewedIds.has(r.id));
-        const briefings = this.briefingBuilder.build(repoRoot, scan, owed, manifest, diffDir, config);
+        const owed = scan.applicable.filter((r: RequiredChecklist): boolean =>
+            plan.round > 1 ? plan.redChecklistIds.includes(r.id) : !reviewedIds.has(r.id),
+        );
+        const briefings = this.briefingBuilder.build(
+            repoRoot,
+            scan,
+            owed,
+            manifest,
+            diffDir,
+            config,
+        );
         const dir = this.reviewerInstructions.instructionsDirFor(repoRoot, featureName);
         fs.rmSync(dir, { recursive: true, force: true }); // stale instructions read as current are worse than none
         fs.mkdirSync(dir, { recursive: true });
         for (const b of briefings) {
             b.round = plan.round;
             b.maxRounds = plan.maxRounds;
-            b.verdictPath = this.reviewJsonService.checklistResultPath(scan.summaryPath, b.checklistId, plan.round);
+            b.verdictPath = this.reviewJsonService.checklistResultPath(
+                scan.summaryPath,
+                b.checklistId,
+                plan.round,
+            );
             b.remediationOnly = plan.round > 1;
             if (b.remediationOnly) {
-                b.previousVerdictPath = this.reviewJsonService.checklistResultPath(scan.summaryPath, b.checklistId, plan.round - 1);
+                b.previousVerdictPath = this.reviewJsonService.checklistResultPath(
+                    scan.summaryPath,
+                    b.checklistId,
+                    plan.round - 1,
+                );
                 b.remediationPath = this.rounds.fixesPath(scan.summaryPath, plan.round - 1);
             }
-            fs.writeFileSync(this.reviewerInstructions.pathFor(repoRoot, featureName, b.checklistId), this.reviewerInstructions.render(b));
+            fs.writeFileSync(
+                this.reviewerInstructions.pathFor(repoRoot, featureName, b.checklistId),
+                this.reviewerInstructions.render(b),
+            );
         }
         return briefings;
     }
@@ -284,13 +457,27 @@ export class ReviewUpsertPrCommand {
      * obeyed the first line and posted a PR with no review at all.
      */
     // eslint-disable-next-line @typescript-eslint/max-params
-    private report(repoRoot: string, featureName: string, scan: ChecklistScan, briefings: readonly ReviewerBriefing[], plan: ReviewRoundPlan, config: PrGateConfig, ticket: WorkTicket): void {
+    private report(
+        repoRoot: string,
+        featureName: string,
+        scan: ChecklistScan,
+        briefings: readonly ReviewerBriefing[],
+        plan: ReviewRoundPlan,
+        config: PrGateConfig,
+        ticket: WorkTicket,
+    ): void {
         const input = new ReviewReportInput(repoRoot, featureName, scan.summaryPath, ticket.args);
         input.definedCount = scan.defined.length;
         input.applicableCount = scan.applicable.length;
         input.reviewed = scan.reviewed.slice();
         input.formatErrors = scan.formatErrors.slice();
         input.briefings = briefings.slice();
+        input.independentChecklistIds = scan.applicable
+            .filter((r): boolean => r.repairAcceptance === 'independent')
+            .map((r): string => r.id);
+        input.dedicatedChecklistIds = scan.applicable
+            .filter((r): boolean => r.reviewerAssignment === 'dedicated')
+            .map((r): string => r.id);
         input.refused = this.refusals(scan);
         input.reviewer = config.reviewer;
         // Straight off the SCAN — the one place reviewer suppression (`reviewerAgents: 0`) is decided. This
@@ -327,6 +514,16 @@ export class ReviewUpsertPrCommand {
      */
     private refusals(scan: ChecklistScan): RefusedReviewer[] {
         const refused = this.reviewJsonService.refusedChecklists(scan.applicable, scan.results);
-        return refused.map((req: RequiredChecklist): RefusedReviewer => new RefusedReviewer(req.id, this.reviewJsonService.refusalError(req, this.reviewJsonService.resolveVerdict(req, scan.results), scan.summaryPath)));
+        return refused.map(
+            (req: RequiredChecklist): RefusedReviewer =>
+                new RefusedReviewer(
+                    req.id,
+                    this.reviewJsonService.refusalError(
+                        req,
+                        this.reviewJsonService.resolveVerdict(req, scan.results),
+                        scan.summaryPath,
+                    ),
+                ),
+        );
     }
 }

@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { ReviewContractSelection, ReviewJsonService } from '@webpieces/rules-config';
+import { ReviewContractSelection, ReviewJsonService, ReviewPolicy } from '@webpieces/rules-config';
 import { toError } from '@webpieces/tooling-common/to-error';
 import { injectable, bindingScopeValues } from 'inversify';
 
@@ -10,12 +10,16 @@ export const RECEIPT_FILE = 'review-stage.json';
  * Proof that stage ② (`wp-review-upsert-pr`) actually ran, and on WHICH commit. Data-only (per CLAUDE.md).
  */
 export class ReviewStageReceipt {
+    reviewPolicyVersion: number | undefined = 1;
+    reviewPolicies: Record<string, ReviewPolicy> | undefined = {};
+    authorIdentities: string[] = [];
+    reviewerAgentCap = 0;
     evidenceContracts: Record<string, string> | undefined = {};
-    headSha: string;          // historical SHA the fixed roster was briefed on
-    buildHeadSha: string;     // current SHA the merge validation and build evidence apply to
-    mergeValidated: boolean;  // a 3-point merge was finalized here, or there was none to finalize
+    headSha: string; // historical SHA the fixed roster was briefed on
+    buildHeadSha: string; // current SHA the merge validation and build evidence apply to
+    mergeValidated: boolean; // a 3-point merge was finalized here, or there was none to finalize
     buildCommand: string;
-    buildPassedAt: string;    // ISO; '' when the gate was skipped (mode OFF / no command)
+    buildPassedAt: string; // ISO; '' when the gate was skipped (mode OFF / no command)
     reviewersBriefed: string[];
     /**
      * The OPTIONAL subset of `reviewersBriefed` (issue #1062). Every briefed checklist may submit a verdict,
@@ -41,7 +45,13 @@ export class ReviewStageReceipt {
     maxReviewerRounds: number;
 
     // eslint-disable-next-line @typescript-eslint/max-params
-    constructor(headSha = '', mergeValidated = false, buildCommand = '', buildPassedAt = '', reviewersBriefed: string[] = []) {
+    constructor(
+        headSha = '',
+        mergeValidated = false,
+        buildCommand = '',
+        buildPassedAt = '',
+        reviewersBriefed: string[] = [],
+    ) {
         this.headSha = headSha;
         this.buildHeadSha = headSha;
         this.mergeValidated = mergeValidated;
@@ -138,6 +148,15 @@ export class ReviewStageReceiptService {
             );
             receipt.buildHeadSha =
                 typeof raw['buildHeadSha'] === 'string' ? (raw['buildHeadSha'] as string) : '';
+            receipt.reviewPolicyVersion = raw['reviewPolicyVersion'] as number | undefined;
+            receipt.reviewPolicies = raw['reviewPolicies'] as
+                | Record<string, ReviewPolicy>
+                | undefined;
+            receipt.authorIdentities = Array.isArray(raw['authorIdentities'])
+                ? (raw['authorIdentities'] as string[])
+                : [];
+            receipt.reviewerAgentCap =
+                typeof raw['reviewerAgentCap'] === 'number' ? raw['reviewerAgentCap'] : 0;
             receipt.optionalBriefed = Array.isArray(raw['optionalBriefed'])
                 ? (raw['optionalBriefed'] as string[]).filter(
                       (id: string): boolean => typeof id === 'string',

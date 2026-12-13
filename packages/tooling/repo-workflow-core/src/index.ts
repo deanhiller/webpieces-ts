@@ -11,6 +11,7 @@ export * from './harness-agent-activity';
 export * from './branch-archiver';
 export * from './branch-mutation-log';
 export * from './review-identity-stamp';
+export * from './review-context-identity';
 export * from './branch-identity';
 export * from './command-timeouts';
 export * from './main-sync-lock';

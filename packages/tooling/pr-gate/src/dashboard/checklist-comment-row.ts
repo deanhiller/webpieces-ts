@@ -11,6 +11,7 @@
  * reads them.
  */
 export class ChecklistCommentRow {
+    reviewerIdentity = '';
     agent: string;
     model: string;
     checklistId: string; // the checklist id
@@ -50,7 +51,9 @@ export class ChecklistCommentRow {
     notBriefed: boolean = false;
 
     // eslint-disable-next-line @typescript-eslint/max-params
-    constructor(agent: string, model: string,
+    constructor(
+        agent: string,
+        model: string,
         checklistId: string,
         status: string,
         detail: string,

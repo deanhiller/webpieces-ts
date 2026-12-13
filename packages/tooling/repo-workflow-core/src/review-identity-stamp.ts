@@ -1,8 +1,11 @@
 import * as fs from 'fs';
 import { injectable, bindingScopeValues } from 'inversify';
-import { AtomicFile } from '@webpieces/tooling-common';
+import { AtomicFile, InformAiError } from '@webpieces/tooling-common';
 import { DotWebpieces, dotWebpieces } from '@webpieces/tooling-common';
 import { toError } from '@webpieces/tooling-common/to-error';
+import { WorkRecordReader } from './work-record';
+import { gitCheckout } from '@webpieces/tooling-common';
+import { ReviewContextIdentity } from './review-context-identity';
 
 /** The ONE sanctioned way a reviewer submits a checklist verdict (issue #863). */
 export const WRITE_REVIEW_BIN = 'wp-write-review';
@@ -12,6 +15,8 @@ export const WRITE_REVIEW_CHECKLIST_FLAG = '--checklist';
 
 /** Where the stamps live, beneath this worktree's tooling-owned state dir (never the AI-writable one). */
 export const REVIEW_STAMP_DIR = 'review-stamps';
+/** A separate author-purpose hook stamp; never consumed as a checklist verdict identity. */
+export const REVIEW_AUTHOR_CONTEXT = '__author_context__';
 
 /**
  * How long a stamp stays usable. The hook writes it a few milliseconds before the harness starts the very
@@ -71,6 +76,42 @@ export class ReviewIdentityStamp {
  */
 @injectable(bindingScopeValues.Singleton)
 export class ReviewIdentityStampService {
+    authorCommand(command: string): boolean {
+        return /\bwp-(?:start-work|review-design|review-upsert-pr|write-review-fixes)\b/.test(command);
+    }
+
+    observeAuthor(startDir: string, stamp: ReviewIdentityStamp): void {
+        const file = this.authorFile(startDir);
+        const authors = this.observedAuthors(startDir);
+        const key = new ReviewContextIdentity(stamp.aiType, stamp.sessionId, stamp.agentId).key();
+        if (!stamp.sessionId || authors.includes(key)) return;
+        this.atomicFile.writeJsonAtomic(file, [...authors, key]);
+    }
+
+    observedAuthors(startDir: string): string[] {
+        const file = this.authorFile(startDir);
+        if (!fs.existsSync(file)) return [];
+        // webpieces-disable no-any-unknown -- tool-owned author list is narrowed at its owning boundary
+        let raw: unknown;
+        // webpieces-disable no-unmanaged-exceptions -- lower-layer author state cannot depend on rules-config; translate parse errors with original path and cause
+        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
+        try {
+            raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+        } catch (err: unknown) {
+            const error = toError(err);
+            throw new InformAiError(`Invalid author identity state: ${file}. Preserve original hook evidence; recover authenticated state, never infer authors.`, { cause: error });
+        }
+        if (!Array.isArray(raw) || raw.some((entry): boolean => typeof entry !== 'string' || !entry.trim()))
+            throw new InformAiError(`Invalid author identity state: ${file}; expected an array of authenticated identity strings. Preserve original hook evidence.`);
+        return raw;
+    }
+
+    private authorFile(startDir: string): string {
+        const branch = gitCheckout.branch(startDir) ?? '';
+        const ticket = new WorkRecordReader().ticketOfBranch(startDir, branch) ?? branch;
+        return this.dotDir.treeFile(startDir, REVIEW_STAMP_DIR, `authors-${ticket.replace(/[^A-Za-z0-9._-]/g, '_')}.json`);
+    }
+
     constructor(
         private readonly dotDir: DotWebpieces = dotWebpieces,
         private readonly atomicFile: AtomicFile = new AtomicFile(),

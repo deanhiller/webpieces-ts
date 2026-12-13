@@ -1,5 +1,14 @@
 import { ReviewIdentityRenderer } from './review-identity-renderer';
-import { formatFileList, CK_PASS, CK_WARN, CK_OVERRIDDEN, CK_ORANGE_FIXED, CK_FAIL, CK_MISSING, HOTFIX_AUDIT_BANNER } from '@webpieces/rules-config';
+import {
+    formatFileList,
+    CK_PASS,
+    CK_WARN,
+    CK_OVERRIDDEN,
+    CK_ORANGE_FIXED,
+    CK_FAIL,
+    CK_MISSING,
+    HOTFIX_AUDIT_BANNER,
+} from '@webpieces/rules-config';
 import { injectable, bindingScopeValues } from 'inversify';
 import { ChecklistCommentRow } from './checklist-comment-row';
 
@@ -67,7 +76,15 @@ export class ChecklistCommentRenderer {
         if (hotfix) return this.hotfixComment(rows);
         if (suppressedCount > 0) return this.suppressedComment(rows, suppressedCount);
         const ran = this.ranOrdered(rows);
-        const prov = provenanceVerified ? '_Each reviewer ran as its own independent subagent, verified from the Claude Code harness._' : '_⚠️ Reviewer provenance was NOT verified (no Claude Code session) — treat these as unverified._';
+        const distinct = new Set(
+            ran.map((row): string => row.reviewerIdentity).filter((key): boolean => key !== ''),
+        );
+        const unknown = ran.filter((row): boolean => row.reviewerIdentity === '').length;
+        const prov =
+            `_${distinct.size} distinct authenticated reviewer agent(s); ${ran.length} checklist verdict(s)` +
+            `${unknown > 0 ? `; ${unknown} verdict(s) without an authenticated agent identity` : ''}. ` +
+            `${provenanceVerified ? 'Submission provenance verified' : 'Submission provenance unverified'}. ` +
+            'Identity and counts alone do not establish reference inspection, paired comparison or visual fidelity._';
         // The roster lives in the HEADER, never in a section: fitComment only ever shrinks section bodies,
         // so a roster line can never be the thing an oversize comment silently drops.
         const lines: string[] = [CHECKLIST_COMMENT_MARKER, this.rollupHeader(rows, baseResolved)];
@@ -96,8 +113,12 @@ export class ChecklistCommentRenderer {
             `### Checklists (all ${rows.length})`,
         ];
         for (const row of rows) {
-            const applicability = row.ran ? 'would have applied to this diff' : 'did not apply to this diff';
-            lines.push(`- [ ] **${row.checklistId}** — ⚫ BYPASSED (${applicability}; no reviewer ran)`);
+            const applicability = row.ran
+                ? 'would have applied to this diff'
+                : 'did not apply to this diff';
+            lines.push(
+                `- [ ] **${row.checklistId}** — ⚫ BYPASSED (${applicability}; no reviewer ran)`,
+            );
         }
         return lines.join('\n');
     }
@@ -114,7 +135,10 @@ export class ChecklistCommentRenderer {
      * It keeps the full roster — every checklist unchecked, with which ones were REQUIRED — because the
      * count alone cannot answer "which required reviewer did this PR skip?".
      */
-    private suppressedComment(rows: readonly ChecklistCommentRow[], suppressedCount: number): string {
+    private suppressedComment(
+        rows: readonly ChecklistCommentRow[],
+        suppressedCount: number,
+    ): string {
         const required = rows.filter((r: ChecklistCommentRow): boolean => r.required && r.ran);
         const lines: string[] = [
             CHECKLIST_COMMENT_MARKER,
@@ -141,7 +165,9 @@ export class ChecklistCommentRenderer {
      * deliver, and dropping either would make the reader recompute the diff to tell them apart.
      */
     private suppressedBullet(row: ChecklistCommentRow): string {
-        const state = row.ran ? `⚫ SUPPRESSED${row.required ? ' (REQUIRED)' : ' (optional)'} — no reviewer ran` : '⚪ did not apply to this diff';
+        const state = row.ran
+            ? `⚫ SUPPRESSED${row.required ? ' (REQUIRED)' : ' (optional)'} — no reviewer ran`
+            : '⚪ did not apply to this diff';
         return `- [ ] **${row.checklistId}** — ${state}\n  - ${this.whyLine(row)}`;
     }
 
@@ -156,7 +182,10 @@ export class ChecklistCommentRenderer {
         if (declined.length === 0) {
             return '_No reviewer had to run on this diff — every configured checklist was evaluated and none of them applied._';
         }
-        return `_No reviewer ran. ${declined.length} OPTIONAL checklist(s) DID apply to this diff and were not ` + `run; the rest were evaluated and did not apply._`;
+        return (
+            `_No reviewer ran. ${declined.length} OPTIONAL checklist(s) DID apply to this diff and were not ` +
+            `run; the rest were evaluated and did not apply._`
+        );
     }
 
     // The roll-up line. `baseResolved:false` replaces it entirely: with no fork point the changed-file set is
@@ -164,7 +193,11 @@ export class ChecklistCommentRenderer {
     // "all skipped ✅" would post a green all-clear for a PR where nothing was actually evaluated.
     private rollupHeader(rows: readonly ChecklistCommentRow[], baseResolved: boolean): string {
         if (!baseResolved) {
-            return `## 🔍 Company review checklists — ⚠️ NOT EVALUATED (${rows.length} defined)\n` + `_No diff base (fork point of main) could be resolved, so no checklist was matched against ` + `anything. This is **not** an all-clear._`;
+            return (
+                `## 🔍 Company review checklists — ⚠️ NOT EVALUATED (${rows.length} defined)\n` +
+                `_No diff base (fork point of main) could be resolved, so no checklist was matched against ` +
+                `anything. This is **not** an all-clear._`
+            );
         }
         const ran = rows.filter((r: ChecklistCommentRow): boolean => this.reviewerRan(r));
         const declined = rows.filter((r: ChecklistCommentRow): boolean => this.declined(r));
@@ -196,7 +229,11 @@ export class ChecklistCommentRenderer {
     // checklist was evaluated and did not apply, which the words state as the good news it is.
     private rosterBullet(row: ChecklistCommentRow): string {
         const box = this.reviewerRan(row) ? '- [x]' : '- [ ]';
-        return `${box} ${this.verdictEmoji(row)} **${row.checklistId}**${this.optionalTag(row)} — ` + `${this.verdictWords(row)}${this.evidenceSuffix(row)}\n` + `  - ${this.whyLine(row)}`;
+        return (
+            `${box} ${this.verdictEmoji(row)} **${row.checklistId}**${this.optionalTag(row)} — ` +
+            `${this.verdictWords(row)}${this.evidenceSuffix(row)}\n` +
+            `  - ${this.whyLine(row)}`
+        );
     }
 
     /**
@@ -249,8 +286,10 @@ export class ChecklistCommentRenderer {
         // Two different unchecked boxes, two different sentences. "Not applicable" is the diff's doing;
         // "not run" is a person's, and reporting the second as the first would quietly credit a review that
         // a human deliberately declined.
-        if (this.declined(row)) return 'OPTIONAL — applied to this diff but was NOT run (not selected)';
-        if (row.notBriefed) return 'NOT REVIEWED, not blocking — first triggered after the review was briefed';
+        if (this.declined(row))
+            return 'OPTIONAL — applied to this diff but was NOT run (not selected)';
+        if (row.notBriefed)
+            return 'NOT REVIEWED, not blocking — first triggered after the review was briefed';
         if (!row.ran) return 'skipped, not applicable to this diff (expected ✅)';
         if (row.status === CK_PASS) return 'passed';
         if (row.status === CK_WARN) return 'passed with concerns';
@@ -260,7 +299,8 @@ export class ChecklistCommentRenderer {
         if (row.status === CK_OVERRIDDEN) {
             return `OVERRIDDEN — a human authorized shipping it (recorded in override-${row.checklistId}.json)`;
         }
-        if (row.status === CK_ORANGE_FIXED) return 'ORANGE on the final round — author-fixed, NOT re-reviewed';
+        if (row.status === CK_ORANGE_FIXED)
+            return 'ORANGE on the final round — author-fixed, NOT re-reviewed';
         if (row.status === CK_FAIL) return 'FAILED review';
         if (row.status === CK_MISSING) return 'no verdict written';
         return `unknown verdict (${row.status})`;
@@ -279,13 +319,19 @@ export class ChecklistCommentRenderer {
             // gate (every PR names a ticket, every PR has an owner) is exactly what it is FOR — so telling
             // every such row to "add `patterns` if that is not intended" nags the repos that meant it, on
             // every PR, forever. A reader who wants to know whether it was intended can read the config.
-            return `ALWAYS RUNS (no patterns) — whole diff in scope, ${total} changed file(s): ` + `${formatFileList(row.matchedFiles)}`;
+            return (
+                `ALWAYS RUNS (no patterns) — whole diff in scope, ${total} changed file(s): ` +
+                `${formatFileList(row.matchedFiles)}`
+            );
         }
         const configured = this.asCode(row.configuredPatterns);
         if (row.firedPatterns.length === 0) {
             return `${configured} matched 0 of ${total} changed file(s)`;
         }
-        return `matched ${this.asCode(row.firedPatterns)} → ${row.matchedFiles.length} of ${total} ` + `changed file(s): ${formatFileList(row.matchedFiles)}`;
+        return (
+            `matched ${this.asCode(row.firedPatterns)} → ${row.matchedFiles.length} of ${total} ` +
+            `changed file(s): ${formatFileList(row.matchedFiles)}`
+        );
     }
 
     private asCode(patterns: readonly string[]): string {
@@ -299,7 +345,10 @@ export class ChecklistCommentRenderer {
         return rows
             .filter((r: ChecklistCommentRow): boolean => this.reviewerRan(r))
             .slice()
-            .sort((a: ChecklistCommentRow, b: ChecklistCommentRow): number => this.rankOf(rank, a.status) - this.rankOf(rank, b.status));
+            .sort(
+                (a: ChecklistCommentRow, b: ChecklistCommentRow): number =>
+                    this.rankOf(rank, a.status) - this.rankOf(rank, b.status),
+            );
     }
 
     private rankOf(rank: readonly string[], status: string): number {
@@ -309,14 +358,19 @@ export class ChecklistCommentRenderer {
 
     private commentSection(row: ChecklistCommentRow): CommentSection {
         const heading = `#### ${this.verdictEmoji(row)} ${row.checklistId} — ${this.verdictWords(row)}`;
-        const body = row.detail.trim() !== '' ? row.detail.trim() : '_(reviewer recorded no output)_';
-        return new CommentSection(heading + '\n\n' + new ReviewIdentityRenderer().render(row.agent, row.model), body);
+        const body =
+            row.detail.trim() !== '' ? row.detail.trim() : '_(reviewer recorded no output)_';
+        return new CommentSection(
+            heading + '\n\n' + new ReviewIdentityRenderer().render(row.agent, row.model),
+            body,
+        );
     }
 
     // Keep the comment under GitHub's size cap by shrinking the LONGEST section body first (so a short
     // overridden note is never cut to make room for a long passing one), never dropping a verdict heading.
     private fitComment(header: string, sections: CommentSection[]): string {
-        const assemble = (): string => `${header}\n\n${sections.map((s: CommentSection): string => `${s.heading}\n\n${s.body}`).join('\n\n')}`;
+        const assemble = (): string =>
+            `${header}\n\n${sections.map((s: CommentSection): string => `${s.heading}\n\n${s.body}`).join('\n\n')}`;
         const trunc = '\n\n…_[truncated to fit the GitHub comment size limit]_';
         let out = assemble();
         while (out.length > COMMENT_LIMIT) {

@@ -1,10 +1,13 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { createHash } from 'crypto';
 import { InformAiError, gitCheckout } from '@webpieces/tooling-common';
 import { WorkRecordReader } from '@webpieces/repo-workflow-core';
 import { ReviewVerdictHash } from './review-verdict-hash';
-import { VisualImageStructure } from './visual-image-structure';
+import { VisualArtifactContract } from './visual-artifact-contract';
+import { VisualApplicationContract } from './visual-application-contract';
+import { VisualReviewInstructions } from './visual-review-instructions';
+import { VisualSourceInventory } from './visual-source-inventory';
+import { ReviewContractSelection } from './review-contract-selection';
 import {
     FrozenVisualReview,
     VisualArtifact,
@@ -35,6 +38,44 @@ const OBSERVATIONS = [
 
 /** Shared by generated briefings, reviewer submission and persisted verdict/provenance validation. */
 export class VisualReviewContract {
+    constructor(
+        private readonly artifacts: VisualArtifactContract = new VisualArtifactContract(),
+    ) {}
+    private expectedInventory(frozen: FrozenVisualReview): void {
+        if (frozen.expectations === undefined)
+            throw new InformAiError('Missing original client-authoritative visual expectations.');
+        this.artifacts.validate(frozen.expectations, false);
+        const expected = this.readScope(frozen.expectations.path, frozen.workIdentity);
+        this.equal(
+            new ReviewVerdictHash().content(frozen.scope),
+            new ReviewVerdictHash().content(expected),
+            'client-authoritative expected inventory',
+        );
+        for (const reference of expected.references)
+            if (reference.authority === undefined || reference.availability === undefined)
+                throw new InformAiError(
+                    'Independent references require explicit composition/theme-controls authority and accessible/inaccessible availability.',
+                );
+        for (const page of expected.pages)
+            if (
+                !expected.references.some(
+                    (reference): boolean =>
+                        reference.pageId === page.id &&
+                        reference.role === 'approved' &&
+                        reference.authority === 'composition',
+                )
+            )
+                throw new InformAiError(
+                    `Expected page ${page.id} lacks approved ticket-specific composition authority; shared theme cannot substitute.`,
+                );
+    }
+
+    // webpieces-disable no-any-unknown -- delegate the selected runtime provenance boundary
+    private applicationProvenance(c: Record<string, unknown>, frozen: FrozenVisualReview): void {
+        new VisualApplicationContract().validate(c, frozen, (artifact): void =>
+            this.artifacts.validate(artifact, false),
+        );
+    }
     frozenPath(anchor: string, id: string, round: number): string {
         return path.join(path.dirname(anchor), `visual-round${round}-${id}.json`);
     }
@@ -50,7 +91,7 @@ export class VisualReviewContract {
         const scopePath =
             scopeSource === '' ? path.join(path.dirname(anchor), VISUAL_SCOPE_FILE) : scopeSource;
         const scope = this.readScope(scopePath, context.workIdentity);
-        this.issueIdentity(scope, context.workIdentity);
+        new VisualSourceInventory().assertIssue(scope, context.workIdentity);
         if (
             context.stage === 'pr' &&
             scope.references.some(
@@ -62,7 +103,9 @@ export class VisualReviewContract {
                 'Approved visual pages require the resolved independent design-review handoff before implementation review.',
             );
         context.scope = scope;
-        context.scopeHash = new ReviewVerdictHash().content([scope, context.workIdentity]);
+        if (context.independentAcceptance === true)
+            this.freezeExpectations(anchor, id, round, context);
+        context.scopeHash = new VisualSourceInventory().digest(context);
         const target = this.frozenPath(anchor, id, round);
         if (fs.existsSync(target)) {
             const previous = this.object(this.read(target), 'frozen visual contract');
@@ -80,15 +123,68 @@ export class VisualReviewContract {
         return target;
     }
 
+    private freezeExpectations(
+        anchor: string,
+        id: string,
+        round: number,
+        context: FrozenVisualReview,
+    ): void {
+        const scope = context.scope;
+        const expectedFile = path.join(
+            path.dirname(context.workIdentity.designPath),
+            'visual-expectations.json',
+        );
+        context.expectations = this.artifactIdentity(expectedFile);
+        const initial = this.frozenPath(anchor, id, 1);
+        if (round > 1 && fs.existsSync(initial)) {
+            const original = this.object(this.read(initial), 'original independent expectations');
+            this.equal(
+                new ReviewVerdictHash().content(context.expectations),
+                new ReviewVerdictHash().content(original['expectations']),
+                'original frozen expectation identity across focused rounds',
+            );
+        }
+        const expected = this.readScope(expectedFile, context.workIdentity);
+        this.equal(
+            new ReviewVerdictHash().content(scope),
+            new ReviewVerdictHash().content(expected),
+            'client-authoritative expected inventory',
+        );
+        if (scope.pages.length > 0)
+            new VisualApplicationContract().expected(
+                scope.expectedApplication,
+                anchor,
+                (value): void => this.artifacts.validate(value, false),
+            );
+        if (context.stage === 'pr' && scope.pages.length > 0) {
+            const source = path.join(path.dirname(anchor), 'visual-application.json');
+            const retained = path.join(
+                path.dirname(anchor),
+                `visual-application-round${round}-${id}.json`,
+            );
+            if (!fs.existsSync(retained))
+                fs.copyFileSync(source, retained, fs.constants.COPYFILE_EXCL);
+            else if (!fs.readFileSync(retained).equals(fs.readFileSync(source)))
+                throw new InformAiError(
+                    'Application provenance changed inside an immutable review round.',
+                );
+            context.applicationManifest = this.artifactIdentity(retained);
+        }
+    }
+
     readScope(file: string, expectedWork?: VisualWorkIdentity): VisualReviewScope {
         const raw = this.scopeData(file, expectedWork);
-        this.keys(raw, ['contract', 'source', 'references', 'pages', 'decisions'], 'visual scope');
+        this.keys(
+            raw,
+            ['contract', 'source', 'references', 'pages', 'decisions', 'expectedApplication'],
+            'visual scope',
+        );
         this.equal(raw['contract'], VISUAL_CONTRACT, 'scope.contract');
         const source = this.object(raw['source'], 'scope.source');
         this.keys(source, ['path', 'sha256', 'url', 'capturedAt'], 'scope.source');
         this.https(source['url'], 'source.url');
         this.nonempty(source['capturedAt'], 'source.capturedAt');
-        this.artifact(source, false);
+        this.artifacts.validate(source, false);
         const references = this.array(raw['references'], 'scope.references');
         const pages = this.array(raw['pages'], 'scope.pages');
         // webpieces-disable no-any-unknown -- external JSON/canonical data is opaque until the boundary validates its fields
@@ -119,7 +215,10 @@ export class VisualReviewContract {
                         `Approved visual scope requires BOTH browser and mobile compositions; missing ${platform}.`,
                     );
         }
-        this.inventory(this.issueCapture(source), references);
+        new VisualSourceInventory().validate(
+            this.issueCapture(source),
+            references as VisualReference[],
+        );
         this.decisions(raw['decisions'], referenceIds);
         // Every declared page is independently covered: dropping its reference AND comparison is refused.
         for (const id of pageIds) {
@@ -154,7 +253,11 @@ export class VisualReviewContract {
         if (
             'scope' in container &&
             container['scopeHash'] !==
-                new ReviewVerdictHash().content([raw, container['workIdentity']])
+                new ReviewVerdictHash().content(
+                    container['expectations'] === undefined
+                        ? [raw, container['workIdentity']]
+                        : [raw, container['workIdentity'], container['expectations']],
+                )
         )
             throw new InformAiError('Resolved design scope hash mismatch.');
         return raw;
@@ -179,21 +282,6 @@ export class VisualReviewContract {
         return identity;
     }
 
-    private issueIdentity(scope: VisualReviewScope, identity: VisualWorkIdentity): void {
-        const separator = identity.ticket.indexOf('-');
-        const id = identity.ticket.slice(separator + 1).toLowerCase();
-        if (
-            separator < 1 ||
-            !scope.source.url
-                .toLowerCase()
-                .split(/[/#?]/)
-                .some((part): boolean => part === id || part.endsWith(`-${id}`))
-        )
-            throw new InformAiError(
-                'Captured issue URL does not name the current work ticket; foreign/replayed issue evidence refuses.',
-            );
-    }
-
     // webpieces-disable no-any-unknown -- resolved external handoff JSON is verified against its original independent artifacts
     private resolvedDesign(
         record: Record<string, unknown>,
@@ -201,7 +289,15 @@ export class VisualReviewContract {
     ): void {
         this.keys(
             record,
-            ['workIdentity', 'scope', 'scopeHash', 'design', 'verdicts', 'resolvedAt'],
+            [
+                'workIdentity',
+                'scope',
+                'scopeHash',
+                'design',
+                'verdicts',
+                'resolvedAt',
+                'expectations',
+            ],
             'resolved design',
         );
         const identity = this.object(record['workIdentity'], 'resolved work identity');
@@ -219,7 +315,7 @@ export class VisualReviewContract {
         const design = this.object(record['design'], 'resolved design artifact');
         this.keys(design, ['path', 'sha256'], 'resolved design artifact');
         this.equal(design['path'], identity['designPath'], 'resolved original design path');
-        this.artifact(design, false);
+        this.artifacts.validate(design, false);
         const scopeHash = this.nonempty(record['scopeHash'], 'resolved scopeHash');
         const verdicts = this.array(record['verdicts'], 'resolved design verdicts');
         this.resolvedRoster(verdicts, String(design['path']));
@@ -284,7 +380,7 @@ export class VisualReviewContract {
             base + '.provenance.json',
             'original design provenance path',
         );
-        this.artifact(provenance, false);
+        this.artifacts.validate(provenance, false);
         const original = this.object(this.read(base + '.json'), 'original design verdict');
         this.keys(
             original,
@@ -371,10 +467,16 @@ export class VisualReviewContract {
         // webpieces-disable no-any-unknown -- external JSON/canonical data is opaque until the boundary validates its fields
         const frozen = rawFrozen as unknown as FrozenVisualReview;
         if (
-            new ReviewVerdictHash().content([frozen.scope, frozen.workIdentity]) !==
-            frozen.scopeHash
+            new ReviewContractSelection().policy(anchor, id, round).repairAcceptance ===
+                'independent' &&
+            frozen.independentAcceptance !== true
         )
+            throw new InformAiError(
+                'Originally selected independent acceptance cannot lose its frozen visual expectations.',
+            );
+        if (new VisualSourceInventory().digest(frozen) !== frozen.scopeHash)
             throw new InformAiError('Frozen visual scope hash mismatch.');
+        if (frozen.independentAcceptance === true) this.expectedInventory(frozen);
         if (status !== 'green' && status !== 'yellow') return;
         const raw = this.object(evidence, 'visualEvidence (required for green/yellow)');
         this.evidenceHeader(raw, frozen);
@@ -402,14 +504,17 @@ export class VisualReviewContract {
                 'Visual evidence must pair EVERY approved source reference; theme-only or missing browser/mobile comparisons cannot pass.',
             );
         for (const item of comparisons) this.comparison(item, frozen);
-        this.artifact(frozen.scope.source, false);
+        this.validateOriginalDesign(frozen);
+    }
+
+    private validateOriginalDesign(frozen: FrozenVisualReview): void {
+        this.artifacts.validate(frozen.scope.source, false);
         if (frozen.designResolution !== null) {
-            this.artifact(frozen.designResolution, false);
+            this.artifacts.validate(frozen.designResolution, false);
             const resolved = this.readScope(frozen.designResolution.path, frozen.workIdentity);
-            if (
-                new ReviewVerdictHash().content([resolved, frozen.workIdentity]) !==
-                frozen.scopeHash
-            )
+            const resolvedContext = Object.assign(new FrozenVisualReview(), frozen);
+            resolvedContext.scope = resolved;
+            if (new VisualSourceInventory().digest(resolvedContext) !== frozen.scopeHash)
                 throw new InformAiError(
                     'PR frozen scope differs from original independently reviewed design scope.',
                 );
@@ -427,12 +532,17 @@ export class VisualReviewContract {
         const file = this.frozenPath(anchor, id, round);
         if (!fs.existsSync(file)) return '';
         const frozen = this.object(this.read(file), 'frozen visual contract');
+        const policy = new ReviewContractSelection().policy(anchor, id, round);
+        const validation =
+            policy.repairAcceptance === 'independent' && round > 1 && evidence !== undefined
+                ? `Independent repair validation: reviewer-submitted paired comparison in focused round ${round}. Author repair is recorded separately.\n`
+                : 'Reference inspection, actual-render inspection and paired comparison are reviewer declarations; no automated pixel judgment.\n';
         const disclosure =
             frozen['headSha'] === currentHead
                 ? 'Evidence certifies only the reviewed HEAD and retained artifact identities below; later repairs are author-only; not independently recertified.'
                 : 'Current HEAD differs from reviewed HEAD: later changes are author-only; not independently recertified. Original findings and missing evidence remain disclosed.';
         return (
-            `\n\n#### Structured visual evidence audit\nReviewed HEAD: ${String(frozen['headSha'])}\nCurrent HEAD: ${currentHead}\nScope SHA256: ${String(frozen['scopeHash'])}\nFrozen manifest SHA256: ${this.artifactIdentity(file).sha256}\n${disclosure}\n\nExpected source/page/decision identities:\n\n` +
+            `\n\n#### Structured visual evidence audit\nReviewed HEAD: ${String(frozen['headSha'])}\nCurrent HEAD: ${currentHead}\nScope SHA256: ${String(frozen['scopeHash'])}\nFrozen manifest SHA256: ${this.artifactIdentity(file).sha256}\n${validation}${disclosure}\n\nExpected source/page/decision identities:\n\n` +
             '```json\n' +
             JSON.stringify(frozen['scope'], null, 2) +
             '\n```\n' +
@@ -443,10 +553,7 @@ export class VisualReviewContract {
     }
 
     artifactIdentity(file: string): VisualArtifact {
-        const result = new VisualArtifact();
-        result.path = path.resolve(file);
-        result.sha256 = createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-        return result;
+        return this.artifacts.identity(file);
     }
 
     /** Resolved design handoff retains every original scope, verdict hash and honest ORANGE status. */
@@ -462,6 +569,7 @@ export class VisualReviewContract {
         const target = path.join(path.dirname(anchor), VISUAL_RESOLVED_FILE);
         const record = {
             workIdentity: first['workIdentity'],
+            ...(first['expectations'] === undefined ? {} : { expectations: first['expectations'] }),
             scope: first['scope'],
             scopeHash: first['scopeHash'],
             design: this.artifactIdentity(anchor),
@@ -487,31 +595,11 @@ export class VisualReviewContract {
     }
 
     instructions(file: string, stage: string): string[] {
-        const frozen = this.object(this.read(file), 'visual contract');
-        return [
-            '## REQUIRED structured visual evidence — visual-v1',
-            '',
-            `Frozen expected source/design scope: ${file}`,
-            `scopeHash: ${String(frozen['scopeHash'])}`,
-            `Tool-owned repository/ticket/design identity: ${JSON.stringify(frozen['workIdentity'])}`,
-            ...(frozen['designResolution'] === null
-                ? []
-                : [
-                      `Resolved independent design handoff: ${JSON.stringify(frozen['designResolution'])}. Open it and preserve every original verdict/provenance identity, ORANGE finding and unresolved gap; author changes do not recertify that design.`,
-                  ]),
-            '',
-            'Read the captured LIVE issue BODY AND EVERY COMMENT, the entire reference inventory and every page/platform scope. Verify inventory completeness independently; silently reclassifying an approved mock as context is a false verdict.',
-            'Render every approved HTML reference, including base64 documents, in a background browser and actually open the retained images. Raw/truncated HTML, source-only reads or shared-theme-only checks cannot pass.',
-            stage === 'design'
-                ? 'Before coding, inspect BOTH browser and mobile proposed compositions against shared theme/components. Explicitly resolve conflicts; preserve ticket composition authority and scoped live human approvals.'
-                : 'Compare every approved mock with final ACTUAL application full-shell renders at matching browser/mobile screen/state/viewport/theme/locale. Record HEAD, dirty state, global styles/assets and fixture limitations.',
-            'Add visualEvidence to the verdict: {contract:"visual-v1",scopeHash,stage,applicability:"visual"|"no-visible-change",rationale,sourceInventoryVerified:true,comparisons:[],unresolved:[]}.',
-            'Each comparison has referenceId,page (exact frozen page),referenceRender:{path,sha256,inputSha256,inspected:true,fullPage:true},actualRender (same render shape for pr),themeReferences,observations:{geometry,background,copy,hierarchy,artwork,borders,focusSelection,back},fullShell,headSha,dirty,globalStyles,assets,fixtureLimitations,decisionIds.',
-            'Record concrete observations, not only image paths. Source/render files must be accessible and match hashes. Metadata validates identity/completeness, never pixel truth or human approval validity.',
-            'Missing/inaccessible references, one absent platform, mismatch, conflict or incomplete full-shell comparison MUST be red before the cap, ORANGE on the final round. Never GREEN/YELLOW. Use unresolved gaps and output for the concrete fix; do not invent a new round.',
-            'no-visible-change requires explicit independent rationale and an expected scope with no approved references/pages; every source locator still needs its context-classification rationale.',
-            '',
-        ];
+        return new VisualReviewInstructions().render(
+            file,
+            stage,
+            this.object(this.read(file), 'visual contract'),
+        );
     }
 
     // webpieces-disable no-any-unknown -- external JSON/canonical data is opaque until the boundary validates its fields
@@ -594,6 +682,7 @@ export class VisualReviewContract {
                 'assets',
                 'fixtureLimitations',
                 'decisionIds',
+                'application',
             ],
             'comparison',
         );
@@ -614,14 +703,16 @@ export class VisualReviewContract {
             throw new InformAiError(
                 'Reference/actual page, state, viewport, platform, theme or locale mismatch.',
             );
-        this.referenceSource(reference);
-        this.render(c['referenceRender'], reference.sha256);
+        this.artifacts.reference(reference);
+        this.artifacts.render(c['referenceRender'], reference.sha256);
         this.actualProvenance(c, frozen);
         this.strings(c['themeReferences'], 'shared themeReferences', true);
         const observations = this.object(c['observations'], 'observations');
-        this.keys(observations, OBSERVATIONS, 'observations');
+        this.keys(observations, [...OBSERVATIONS, 'actions'], 'observations');
         for (const field of OBSERVATIONS)
             this.nonempty(observations[field], `concrete observations.${field}`);
+        if (frozen.independentAcceptance === true)
+            this.nonempty(observations['actions'], 'concrete observations.actions');
         const decisions = this.strings(c['decisionIds'], 'decisionIds', false);
         if (
             decisions.some(
@@ -642,7 +733,7 @@ export class VisualReviewContract {
     // webpieces-disable no-any-unknown -- validated comparison JSON remains opaque at the artifact boundary
     private actualProvenance(c: Record<string, unknown>, frozen: FrozenVisualReview): void {
         if (frozen.stage === 'pr') {
-            this.render(c['actualRender'], '');
+            this.artifacts.render(c['actualRender'], '');
             this.equal(c['fullShell'], true, 'actual fullShell');
             this.equal(c['headSha'], frozen.headSha, 'actual headSha');
             this.equal(c['dirty'], frozen.dirty, 'actual dirty state');
@@ -652,24 +743,8 @@ export class VisualReviewContract {
                 c['fixtureLimitations'],
                 'actual fixtureLimitations (write "none" explicitly when none)',
             );
+            if (frozen.independentAcceptance === true) this.applicationProvenance(c, frozen);
         }
-    }
-
-    // webpieces-disable no-any-unknown -- external JSON/canonical data is opaque until the boundary validates its fields
-    private render(value: unknown, inputHash: string): void {
-        const render = this.object(value, 'render');
-        this.keys(render, ['path', 'sha256', 'inputSha256', 'inspected', 'fullPage'], 'render');
-        this.equal(
-            render['inspected'],
-            true,
-            'render.inspected (raw/truncated HTML is not rendered inspection)',
-        );
-        this.equal(render['fullPage'], true, 'render.fullPage');
-        if (!SHA.test(String(render['inputSha256'])))
-            throw new InformAiError('Render inputSha256 must identify its exact input.');
-        if (inputHash !== '')
-            this.equal(render['inputSha256'], inputHash, 'reference render inputSha256');
-        this.artifact(render, true);
     }
 
     // webpieces-disable no-any-unknown -- external JSON/canonical data is opaque until the boundary validates its fields
@@ -677,18 +752,41 @@ export class VisualReviewContract {
         const r = this.object(value, 'reference');
         this.keys(
             r,
-            ['id', 'locator', 'sourcePath', 'sha256', 'approvalUrl', 'role', 'reason', 'pageId'],
+            [
+                'id',
+                'locator',
+                'sourcePath',
+                'sha256',
+                'approvalUrl',
+                'role',
+                'reason',
+                'pageId',
+                'authority',
+                'availability',
+            ],
             'reference',
         );
         const id = this.nonempty(r['id'], 'reference.id');
         this.nonempty(r['locator'], 'reference.locator');
+        if (
+            r['authority'] !== undefined &&
+            !['composition', 'theme-controls'].includes(String(r['authority']))
+        )
+            throw new InformAiError('reference.authority must be composition or theme-controls.');
+        if (
+            r['availability'] !== undefined &&
+            !['accessible', 'inaccessible'].includes(String(r['availability']))
+        )
+            throw new InformAiError('reference.availability must be accessible or inaccessible.');
         if (r['role'] === 'approved') {
-            if (!SHA.test(String(r['sha256'])))
+            if (r['availability'] !== 'inaccessible' && !SHA.test(String(r['sha256'])))
                 throw new InformAiError(
                     'Approved reference needs exact sha256; inaccessible reference remains incomplete.',
                 );
             this.https(r['approvalUrl'], 'reference.approvalUrl');
-            this.referenceSource(r);
+            if (r['availability'] === 'inaccessible')
+                this.nonempty(r['reason'], 'inaccessible reference reason');
+            else this.artifacts.reference(r);
             if (!pages.includes(String(r['pageId'])))
                 throw new InformAiError(
                     `Approved reference ${id} lacks declared page/platform scope.`,
@@ -701,32 +799,6 @@ export class VisualReviewContract {
             this.nonempty(r['reason'], 'context classification rationale');
         }
         return id;
-    }
-
-    /** Extract every HTML/image locator from the captured issue, including ones omitted from BOTH lists. */
-    // webpieces-disable no-any-unknown -- external JSON/canonical data is opaque until the boundary validates its fields
-    private inventory(body: string, references: unknown[]): void {
-        const absolute =
-            /(?:https?:\/\/|file:\/\/\/)[^\s`<>"()[\]{}=,;*]+?\.(?:html?|png|jpe?g|webp|svg)(?![a-z0-9_/-]|\.[a-z0-9])(?:[?#][^\s`<>"()[\]{}]*)?/gi;
-        const relative =
-            /[^\s`<>"()[\]{}=,:;*]+?\.(?:html?|png|jpe?g|webp|svg)(?![a-z0-9_/-]|\.[a-z0-9])(?:[?#][^\s`<>"()[\]{}]*)?/gi;
-        const locators: string[] = [];
-        const remainder = body.replace(absolute, (locator: string): string => {
-            locators.push(locator);
-            return ' ';
-        });
-        locators.push(...[...remainder.matchAll(relative)].map((m): string => m[0]));
-        for (const locator of new Set(locators)) {
-            // webpieces-disable no-any-unknown -- external JSON/canonical data is opaque until the boundary validates its fields
-            if (
-                !references.some(
-                    (r: unknown): boolean => this.object(r, 'reference')['locator'] === locator,
-                )
-            )
-                throw new InformAiError(
-                    `Captured issue reference is missing from expected scope: ${locator}. Retain it as approved or classify context with a reviewer-checked rationale.`,
-                );
-        }
     }
 
     // webpieces-disable no-any-unknown -- external JSON/canonical data is opaque until the boundary validates its fields
@@ -767,29 +839,6 @@ export class VisualReviewContract {
                 throw new InformAiError(`page.${key} must be a positive viewport dimension.`);
         // webpieces-disable no-any-unknown -- external JSON/canonical data is opaque until the boundary validates its fields
         return raw as unknown as VisualPage;
-    }
-
-    // webpieces-disable no-any-unknown -- external JSON/canonical data is opaque until the boundary validates its fields
-    private artifact(raw: VisualArtifact | Record<string, unknown>, image: boolean): void {
-        const file = String(Reflect.get(raw, 'path'));
-        const hash = Reflect.get(raw, 'sha256');
-        if (!path.isAbsolute(file) || !fs.existsSync(file) || !fs.statSync(file).isFile())
-            throw new InformAiError(`Visual artifact inaccessible: ${file}`);
-        const bytes = fs.readFileSync(file);
-        if (!SHA.test(String(hash)) || createHash('sha256').update(bytes).digest('hex') !== hash)
-            throw new InformAiError(`Visual artifact hash mismatch: ${file}`);
-        if (image && !new VisualImageStructure().valid(bytes))
-            throw new InformAiError(
-                `Rendered image required; source/HTML/PDF alone is incomplete: ${file}`,
-            );
-    }
-
-    // webpieces-disable no-any-unknown -- external JSON/canonical data is opaque until the boundary validates its fields
-    private referenceSource(reference: VisualReference | Record<string, unknown>): void {
-        const source = new VisualArtifact();
-        source.path = String(Reflect.get(reference, 'sourcePath'));
-        source.sha256 = String(Reflect.get(reference, 'sha256'));
-        this.artifact(source, false);
     }
 
     // webpieces-disable no-any-unknown -- external JSON/canonical data is opaque until the boundary validates its fields

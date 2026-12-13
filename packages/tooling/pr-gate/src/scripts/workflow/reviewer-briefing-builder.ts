@@ -46,6 +46,8 @@ export class ReviewerBriefingBuilder {
             const b = new ReviewerBriefing(req.reviewer.agentName, req.id, repoRoot);
             b.stage = DESIGN_STAGE;
             b.evidenceContract = req.evidenceContract;
+            b.reviewerAssignment = req.reviewerAssignment;
+            b.repairAcceptance = req.repairAcceptance;
             if (b.evidenceContract !== undefined) b.hashFeatureHead = new VisualReviewContract().artifactIdentity(designPath).sha256;
             b.designPath = designPath;
             b.docPath = req.doc.trim() === '' ? '' : path.resolve(repoRoot, req.doc);
@@ -67,6 +69,8 @@ export class ReviewerBriefingBuilder {
     ): ReviewerBriefing {
         const b = new ReviewerBriefing(req.reviewer.agentName, req.id, repoRoot);
         b.evidenceContract = req.evidenceContract;
+        b.reviewerAssignment = req.reviewerAssignment;
+        b.repairAcceptance = req.repairAcceptance;
         this.designScope(repoRoot, b);
         b.docPath = req.doc.trim() === '' ? '' : path.resolve(repoRoot, req.doc);
         b.diffDir = diffDir;

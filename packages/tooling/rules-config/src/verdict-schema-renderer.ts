@@ -21,8 +21,8 @@ export class VerdictSchemaRenderer {
     render(id: string, stage: ReviewStageName, indent: string): string {
         return [
             `${indent}{ "id": "${id}", "status": "${VERDICT_GREEN} | ${VERDICT_YELLOW} | ${VERDICT_ORANGE} | ${VERDICT_RED}", ` +
-            `"agent": "claude | codex | unknown", "model": "opus | sonnet | actual readable model name | unknown", ` +
-            `"output": "what you checked / found" }`,
+                `"agent": "claude | codex | unknown", "model": "opus | sonnet | actual readable model name | unknown", ` +
+                `"output": "what you checked / found" }`,
             `${indent}When the generated briefing selects visual-v1, visualEvidence is REQUIRED for green/yellow; follow its frozen expected scope and structured schema.`,
             `${indent}Identity fields are REQUIRED non-empty strings. Use your own harness and model, never the parent's.`,
             `${indent}Use the literal "unknown" when unavailable; never guess. These are self-reported, not provenance.`,
@@ -31,7 +31,7 @@ export class VerdictSchemaRenderer {
             `${indent}  ${VERDICT_RED}    → REFUSES the PR and the author's fix is REVIEWED AGAIN next round; your "output" is printed verbatim.`,
             `${indent}         NOT allowed on the FINAL review round (round N of maxReviewerRounds N): use ${VERDICT_ORANGE} there.`,
             `${indent}  ${VERDICT_ORANGE} → FINAL ROUND ONLY: must-fix, and there is NO re-review. The author applies your fix`,
-            `${indent}         best effort and ships; put every finding in now, each with a concrete, actionable fix.`,
+            `${indent}         best effort. Ordinary author-fix policy may ship; selected independent repairAcceptance stays incomplete until independently validated within its frozen budget.`,
             `${indent}Prefer "${VERDICT_YELLOW}" over red when the change is acceptable but worth a human's attention —`,
             `${indent}a red a human then authorizes reads as a deliberately-accepted defect, a yellow reads as a note.`,
             // The one sentence that stops a reviewer doing what a reviewer did once: telling the human to run
