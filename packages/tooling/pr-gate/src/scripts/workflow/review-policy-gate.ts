@@ -228,6 +228,7 @@ export class ReviewPolicyGate {
     }
 
     private assertPoolCapacity(
+        // webpieces-disable no-any-unknown -- authenticated persisted fields are narrowed by the shared pool contract before enforcement
         snapshot: Record<string, unknown>,
         records: ActorVerdict[],
         pools: import('@webpieces/rules-config').ReviewPools,

@@ -337,6 +337,7 @@ interface RawPrGateSection {
     checklists?: RawChecklistItem[];
     overrideReviewerAgent?: boolean;
     reviewerAgentName?: string;
+    // webpieces-disable no-any-unknown -- optional client JSON validated before building its explicit UX config
     uxReview?: unknown;
     reviewerAgents?: number;
     maxReviewerRounds?: number;

@@ -100,7 +100,9 @@ export const START_WORK_NOT_CONFIGURED = new StartWorkConfig(
 
 // The block straight from JSON, before it is narrowed into classes.
 interface RawStartWorkSection {
+    // webpieces-disable no-any-unknown -- opaque optional client experiment JSON, validated before its transform
     experiment?: unknown;
+    // webpieces-disable no-any-unknown -- opaque optional client pool JSON, validated before its transform
     uxReview?: unknown;
     // webpieces-disable no-any-unknown -- opaque consumer JSON, narrowed by buildStartWorkConfig
     maxDesignRounds?: unknown;

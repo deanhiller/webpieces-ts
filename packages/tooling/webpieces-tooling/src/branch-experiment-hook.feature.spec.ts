@@ -12,10 +12,10 @@ import {
     HookStdoutSink,
     HookProcessExit,
 } from '@webpieces/hook-runtime';
-import { HookPipelineEvaluator } from './hook-pipeline-evaluator';
+import { HookPipelineEvaluator } from '../../agent-workflow-rules/src/adapters/hook-pipeline-evaluator';
 import { ReviewIdentityStampService } from '@webpieces/repo-workflow-core';
-import { rulePackManifest } from '../rule-pack';
-import { RepoConfigFixture } from '../../../pr-gate/src/scripts/workflow/repo-config-testkit';
+import { rulePackManifest } from '../../agent-workflow-rules/src/rule-pack';
+import { RepoConfigFixture } from '../../pr-gate/src/scripts/workflow/repo-config-testkit';
 
 vi.mock(
     'node:child_process',
@@ -27,8 +27,8 @@ vi.mock(
 
 // Only the installed managed-surface probe is external to the fixture, and legitimately one release behind source.
 vi.mock(
-    '../bin/hook-registration',
-    async (original: () => Promise<typeof import('../bin/hook-registration')>) => {
+    '../../agent-workflow-rules/src/bin/hook-registration',
+    async (original: () => Promise<typeof import('../../agent-workflow-rules/src/bin/hook-registration')>) => {
         const actual = await original();
         return { ...actual, managedSurfaceDrift: (): readonly string[] => [] };
     },

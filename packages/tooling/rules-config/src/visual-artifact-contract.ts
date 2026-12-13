@@ -22,7 +22,10 @@ export class VisualArtifactContract {
         try {
             if (!fs.statSync(file).isFile()) throw new InformAiError(`Visual artifact inaccessible: ${file}; expected a retained file.`);
             return fs.readFileSync(file);
-        } catch (err: unknown) { throw new InformAiError(`Visual artifact inaccessible: ${file}`, { cause: toError(err) }); }
+        } catch (err: unknown) {
+            const error = toError(err);
+            throw new InformAiError(`Visual artifact inaccessible: ${file}`, { cause: error });
+        }
     }
 
     // webpieces-disable no-any-unknown -- opaque artifact JSON is validated against retained filesystem bytes

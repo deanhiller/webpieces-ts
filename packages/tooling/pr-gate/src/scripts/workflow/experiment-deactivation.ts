@@ -45,6 +45,7 @@ export class ExperimentDeactivation {
                         independentlyAccepted: false,
                         disabledChecklistIds: ids,
                         originalPolicyHash: new ReviewContractSelection().binding(
+                            // webpieces-disable no-any-unknown -- declared receipt data is bound by canonical historical hashing; no identities are synthesized
                             receipt as unknown as Record<string, unknown>,
                         ),
                         originalBranch:

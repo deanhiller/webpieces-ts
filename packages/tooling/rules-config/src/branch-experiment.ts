@@ -45,6 +45,7 @@ export class BranchExperimentConfig {
     // webpieces-disable no-any-unknown -- external optional configuration is validated before this transform
     build(value: unknown, ux = false): BranchExperiment | undefined {
         if (value === undefined) return undefined;
+        // webpieces-disable no-any-unknown -- external client JSON is narrowed field by field below
         const raw = value as Record<string, unknown>;
         return ux
             ? new UxReviewConfig(
@@ -64,6 +65,7 @@ export class BranchExperimentConfig {
         if (value === undefined) return [];
         if (!value || typeof value !== 'object' || Array.isArray(value))
             return [`${label} must be an object.`];
+        // webpieces-disable no-any-unknown -- external client JSON is narrowed field by field below
         const raw = value as Record<string, unknown>;
         const errors = unknownKeyErrors(
             raw,

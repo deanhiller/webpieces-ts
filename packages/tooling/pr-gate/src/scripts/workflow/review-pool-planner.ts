@@ -6,6 +6,7 @@ import {
     ReviewPoolBudget,
     ReviewPoolContract,
     ReviewPools,
+    ReviewerPoolName,
     BranchExperiment,
 } from '@webpieces/rules-config';
 import { InformAiError } from '@webpieces/tooling-common';
@@ -51,12 +52,7 @@ export class ReviewPoolPlanner {
             pools = new ReviewPools(
                 new ReviewPoolBudget(stage.reviewer.maxAgents, limit, 0),
                 new ReviewPoolBudget(config.reviewerAgents, config.maxReviewerRounds, 0),
-                Object.fromEntries(
-                    checklists.map((entry): [string, 'engineering' | 'ux'] => [
-                        entry.id,
-                        entry.reviewerPool ?? 'engineering',
-                    ]),
-                ),
+                this.assignments(checklists),
                 new BranchExperiment(config.mode, config.onWhileOnBranch),
                 config.originalBranch(root),
                 loaded.configPath!,
@@ -75,4 +71,10 @@ export class ReviewPoolPlanner {
         }
         return new ReviewPoolContract().read(pools);
     }
+    private assignments(checklists: readonly RequiredChecklist[]): Record<string, ReviewerPoolName> {
+        const result: Record<string, ReviewerPoolName> = {};
+        for (const entry of checklists) result[entry.id] = entry.reviewerPool ?? 'engineering';
+        return result;
+    }
+
 }

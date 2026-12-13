@@ -14,6 +14,7 @@ export class ArtifactJsonReader {
         const value = this.parseValue(bytes, artifact);
         if (value === null || typeof value !== 'object' || Array.isArray(value))
             throw new InformAiError(`Invalid JSON artifact: ${artifact}; expected an object`);
+        // webpieces-disable no-any-unknown -- object shape validated above; individual fields remain opaque for their owning schema
         return value as Record<string, unknown>;
     }
 
@@ -25,7 +26,10 @@ export class ArtifactJsonReader {
     private bytes(file: string): string {
         // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
         try { return fs.readFileSync(file, 'utf8'); }
-        catch (err: unknown) { throw new InformAiError(`JSON artifact inaccessible: ${file}`, { cause: toError(err) }); }
+        catch (err: unknown) {
+            const error = toError(err);
+            throw new InformAiError(`JSON artifact inaccessible: ${file}`, { cause: error });
+        }
     }
 
     // webpieces-disable no-any-unknown -- narrow JSON before exposing any schema-specific fields

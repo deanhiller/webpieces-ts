@@ -629,7 +629,6 @@ export class VisualReviewContract {
     /** Reader boundary used by recovery consumers too; returns no alternative schema. */
     // webpieces-disable no-any-unknown -- external JSON/canonical data is opaque until the boundary validates its fields
     read(file: string): unknown {
-        // webpieces-disable no-any-unknown -- external JSON/canonical data is opaque until the boundary validates its fields
         return new ArtifactJsonReader().value(file);
     }
 
