@@ -1,4 +1,4 @@
-import { specTempDirs } from '@webpieces/tooling-testkit';
+import { ProcessCallDto, specTempDirs } from '@webpieces/tooling-testkit';
 import { ReviewPoolContract } from '@webpieces/rules-config';
 import 'reflect-metadata';
 import * as fs from 'fs';
@@ -68,6 +68,35 @@ describe('exact original branch experiments and independent pools through shippe
         expect(r.pools.ux).toEqual({ agents: 1, limit: 2, round: 1 });
         expect((await f.verdict('engineering')).error).toBe('');
         expect((await f.verdict('visual', 'red')).error).toBe('');
+    });
+    it.each(['failure', 'cancellation'])('retries event1 after pre-briefing build %s without spending either pool budget', async (ending: string) => {
+        const base = f.repo.answer(new ProcessCallDto('git', ['merge-base', 'main', 'HEAD'], f.root, 'run')).stdout.trim();
+        await f.brief();
+        await f.verdict('engineering');
+        await f.verdict('visual', 'green', 'mock-ux', f.evidence());
+        await f.finishDesign();
+        f.feature.processes.respondToShell('fixture build', ending === 'failure' ? f.feature.processes.exited(1) : f.feature.processes.killed('SIGTERM'));
+        f.beginImplementation();
+        f.manifest();
+        f.currentActor = 'mock-author';
+        expect((await f.cli('wp-review-upsert-pr', ['gh', '1544'])).code).toBe(1);
+        const dir = path.dirname(f.prAnchor);
+        expect(fs.existsSync(path.join(dir, 'review-stage.json'))).toBe(false);
+        expect(fs.existsSync(path.join(dir, 'review-selection-round1.json'))).toBe(false);
+        f.repo.write('screen.ts', 'export const actual=2; // fixed build');
+        f.head = f.repo.commitAll('repair pre-briefing build failure');
+        f.manifest();
+        expect((await f.sanctionedUpdate(base)).error).toBe('');
+        f.feature.processes.respondToShell('fixture build', f.feature.processes.exited(0));
+        expect((await f.cli('wp-review-upsert-pr', ['gh', '1544'])).error).toBe('');
+        expect(receipt().round, capture.stdout).toBe(1);
+        expect(receipt().pools.engineering).toEqual({ agents: 1, limit: 1, round: 1 });
+        expect(receipt().pools.ux).toEqual({ agents: 1, limit: 2, round: 1 });
+        expect(receipt().reviewersBriefed).toEqual(['engineering', 'visual']);
+        await f.verdict('engineering');
+        expect((await f.verdict('visual', 'green', 'mock-ux', f.evidence())).error).toBe('');
+        f.publishing();
+        expect((await f.finish()).error).toBe('');
     });
     it('carries engineering original identity/SHA while only UX advances to2', async () => {
         await f.implementation();
