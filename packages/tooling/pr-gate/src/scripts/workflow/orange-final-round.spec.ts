@@ -17,12 +17,17 @@ import { DiffBasisResolver } from './diff-basis';
 import { PrContextWriter } from './pr-context-writer';
 import { ReviewRoundStateService, ROUND_ACTION_FINISH, ROUND_ACTION_REVIEW } from './review-round-state';
 import { ReviewStageReceipt, ReviewStageReceiptService } from './review-stage-receipt';
+import { ReviewPolicyGate } from './review-policy-gate';
 import { ReviewerVerdictGate } from './reviewer-verdict-gate';
 import {
     STANDING_CARRIED, SubmittedVerdict, VerdictProvenance, VerdictProvenanceService, VerdictStanding,
 } from './verdict-provenance';
 import { WriteReviewFixesCommand, WriteReviewFixesOptions } from '../commands/write-review-fixes-command';
-import { PrGateFeature } from '../../__tests__/feature-harness';
+import { PrGateFeature, CapturedOutput } from '../../__tests__/feature-harness';
+import { PrGateApp } from '../pr-gate-app';
+import { RepoConfigFixture } from './repo-config-testkit';
+import { WorkTicket } from './work-ticket';
+import { QueuePriority } from '../buildd/build-daemon-protocol';
 import { ScriptedRepo } from '../../__tests__/scripted-repo';
 
 /**
@@ -172,6 +177,103 @@ function refusal(scan: ChecklistScan): string {
         return error.message;
     }
 }
+
+/** Persisted output of the pre-contract release, before any authentic verdict is submitted. */
+async function legacyBrief(dir: string, round: number, cap: number, roster: string[]): Promise<ReviewStageReceipt> {
+    const receipt = await brief(dir, round, cap, roster);
+    const folder = path.dirname(summaryPath(dir));
+    const file = path.join(folder, 'review-stage.json');
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    for (const key of ['reviewContractVersion', 'reviewPolicyVersion', 'reviewPolicies', 'evidenceContracts']) delete raw[key];
+    fs.writeFileSync(file, JSON.stringify(raw));
+    for (const name of fs.readdirSync(folder))
+        if (/^review-selection-round\d+\.json$/.test(name)) fs.unlinkSync(path.join(folder, name));
+    return receipt;
+}
+
+describe('upgrade with completed legacy rounds and carried original verdicts (#1559)', () => {
+    it.each([false, true])('finishes round2 without rewriting earlier evidence (tampered verdict: %s)', async (tampered) => {
+        const dir = repo();
+        const one = await legacyBrief(dir, 1, 2, [ISSUE, ERRORS]);
+        submit(dir, one, ISSUE, 'green', 'accepted original round1');
+        submit(dir, one, ERRORS, 'red', 'throw on corrupt JSON');
+        await fixAndRecord(dir, [ERRORS], 'export function load(): string { return read(); }\n');
+        const two = await legacyBrief(dir, 2, 2, [ERRORS]);
+        submit(dir, two, ERRORS, 'green', 'accepted original round2');
+        const folder = path.dirname(summaryPath(dir));
+        if (tampered) {
+            const file = path.join(folder, `review-round1-${ISSUE}.json`);
+            const verdict = JSON.parse(fs.readFileSync(file, 'utf8'));
+            verdict.output = 'changed after the genuine submission';
+            fs.writeFileSync(file, JSON.stringify(verdict));
+        }
+        const before = new Map(fs.readdirSync(folder).filter((name) => fs.statSync(path.join(folder, name)).isFile()).map((name) => [name, fs.readFileSync(path.join(folder, name))]));
+        const scan = await finishScan(dir, 2);
+        expect(refusal(scan) === '').toBe(!tampered);
+        if (!tampered) {
+            expect(scan.outstanding).toEqual([]);
+            expect(standingOf(scan, ISSUE)?.fromSha).toBe(one.headSha);
+            expect(() => new ReviewPolicyGate().assert(summaryPath(dir), dir)).not.toThrow();
+            expect(await planOf(dir, 2)).toBe(ROUND_ACTION_FINISH);
+        } else expect(standingOf(scan, ISSUE)?.standing).toBe('rejected');
+        for (const [name, bytes] of before) expect(fs.readFileSync(path.join(folder, name))).toEqual(bytes);
+        expect(fs.existsSync(path.join(folder, 'review-selection-round1.json'))).toBe(false);
+    });
+    it('the normal review stage advances a legacy workflow within its original budget and keeps carried reviews', async () => {
+        const dir = repo();
+        const configFixture = new RepoConfigFixture();
+        const config = configFixture.load();
+        const settings = (config['commands'] as Record<string, Record<string, unknown>>)['pr-gate'];
+        settings['buildCommand'] = 'echo fresh-mocked-build';
+        settings['maxReviewerRounds'] = 3;
+        settings['reviewerAgents'] = 1;
+        settings['checklists'] = [ISSUE, ERRORS].map((id) => ({ id, required: true, doc: `checklists/${id}.md`, patterns: ['**'] }));
+        for (const id of [ISSUE, ERRORS]) repoModel.write(`checklists/${id}.md`, 'Check this change');
+        configFixture.writeTo(dir, config);
+        repoModel.commitAll('client policy');
+        const one = await legacyBrief(dir, 1, 3, [ISSUE, ERRORS]);
+        submit(dir, one, ISSUE, 'green', 'accepted original round1');
+        submit(dir, one, ERRORS, 'red', 'throw on corrupt JSON');
+        await fixAndRecord(dir, [ERRORS], 'export function load(): string { return read(); }\n');
+        const two = await legacyBrief(dir, 2, 3, [ERRORS]);
+        submit(dir, two, ERRORS, 'red', 'trim the value too');
+        await fixAndRecord(dir, [ERRORS], 'export function load(): string { return read().trim(); }\n');
+        const original = fs.readFileSync(path.join(path.dirname(summaryPath(dir)), `review-round1-${ISSUE}.provenance.json`));
+        feature.git.respond(['status', '--porcelain'], feature.git.ok());
+        feature.git.respond(['-C', dir, 'rev-parse', '--short', 'HEAD'], feature.git.ok(repoModel.headSha().slice(0, 8)));
+        feature.processes.respondToShell('echo fresh-mocked-build', feature.processes.exited(0, 'passed'));
+        const cwd = vi.spyOn(process, 'cwd').mockReturnValue(dir);
+        const output = CapturedOutput.start();
+        try {
+            await feature.container.get(PrGateApp).reviewUpsertPr(new WorkTicket('none', ''), QueuePriority.NORMAL);
+        } finally {
+            output.stop();
+            cwd.mockRestore();
+        }
+        const three = receipts.read(dir, FEATURE)!;
+        expect(three.round).toBe(3);
+        expect(three.maxReviewerRounds).toBe(3);
+        expect(three.reviewersBriefed).toEqual([ERRORS]);
+        submit(dir, three, ERRORS, 'green', 'fixed at final permitted round');
+        const scan = await finishScan(dir, 3);
+        expect(refusal(scan)).toBe('');
+        expect(() => new ReviewPolicyGate().assert(summaryPath(dir), dir)).not.toThrow();
+        expect(fs.readFileSync(path.join(path.dirname(summaryPath(dir)), `review-round1-${ISSUE}.provenance.json`))).toEqual(original);
+        expect(fs.existsSync(path.join(path.dirname(summaryPath(dir)), 'review-selection-round1.json'))).toBe(false);
+    });
+    it('does not treat a missing earlier modern snapshot as legacy history', async () => {
+        const dir = repo();
+        const one = await brief(dir, 1, 2, [ISSUE, ERRORS]);
+        submit(dir, one, ISSUE, 'green', 'accepted modern round1');
+        submit(dir, one, ERRORS, 'red', 'throw on corrupt JSON');
+        await fixAndRecord(dir, [ERRORS], 'export function load(): string { return read(); }\n');
+        const two = await brief(dir, 2, 2, [ERRORS]);
+        submit(dir, two, ERRORS, 'green', 'accepted modern round2');
+        fs.unlinkSync(path.join(path.dirname(summaryPath(dir)), 'review-selection-round1.json'));
+        await expect(finishScan(dir, 2)).rejects.toThrow('Original contract selection unknown');
+        expect(() => new ReviewPolicyGate().assert(summaryPath(dir), dir)).toThrow('Original contract selection unknown');
+    });
+});
 
 describe('maxReviewerRounds: 1 — round 1 is the final round, and it ends orange → fix → finish', () => {
     it('legacy accepted reviews and final author fixes finish after upgrade without migration', async () => {

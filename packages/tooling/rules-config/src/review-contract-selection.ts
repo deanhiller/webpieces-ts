@@ -29,7 +29,10 @@ export class ReviewContractSelection {
         const snapshot = this.file(dir, round);
         const live = path.join(dir, 'review-stage.json');
         const raw = new ArtifactJsonReader().read(fs.existsSync(snapshot) ? snapshot : live);
-        if (raw['round'] !== round) throw new InformAiError(this.unknown(round));
+        // Older releases kept only the live receipt. For their carried rounds this supplies
+        // the legacy protocol/budget only, never a replacement reviewed SHA or scope.
+        if (raw['round'] !== round && (fs.existsSync(snapshot) || !this.legacyHistory(raw, round)))
+            throw new InformAiError(this.unknown(round));
         if (fs.existsSync(snapshot) && fs.existsSync(live)) {
             const current = new ArtifactJsonReader().read(live);
             if (current['round'] === round) {
@@ -90,8 +93,8 @@ export class ReviewContractSelection {
                 ) ||
                 (Reflect.get(entry, 'reviewerPool') !== undefined &&
                     Reflect.get(entry, 'reviewerPool') !== 'ux') ||
-                assignment !== undefined && assignment !== 'dedicated' ||
-                closure !== undefined && (closure !== 'independent' || assignment !== 'dedicated')
+                (assignment !== undefined && assignment !== 'dedicated') ||
+                (closure !== undefined && (closure !== 'independent' || assignment !== 'dedicated'))
             )
                 throw new InformAiError(`Malformed review policy for ${id}.`);
             result[id] = Object.assign(new ReviewPolicy(), entry);
@@ -108,7 +111,9 @@ export class ReviewContractSelection {
         if (
             Object.keys(result).length > 0 &&
             (!Number.isInteger(raw['reviewerAgentCap']) ||
-                (pools ? raw['reviewerAgentCap'] !== pools.engineering.agents : Number(raw['reviewerAgentCap']) < 1) ||
+                (pools
+                    ? raw['reviewerAgentCap'] !== pools.engineering.agents
+                    : Number(raw['reviewerAgentCap']) < 1) ||
                 !Array.isArray(raw['authorIdentities']) ||
                 raw['authorIdentities'].length === 0)
         )
@@ -129,6 +134,8 @@ export class ReviewContractSelection {
         if (!fs.existsSync(source)) throw new InformAiError(this.unknown(round));
         // webpieces-disable no-any-unknown -- historical JSON is narrowed before deciding client policy
         const raw = new ArtifactJsonReader().read(source);
+        if (!fs.existsSync(snapshot) && raw['round'] !== round && this.legacyHistory(raw, round))
+            return false; // Original verdict/provenance validation still owns the earlier SHA/scope.
         const selected = this.fromReceipt(raw, id, round);
         const receiptFile = path.join(dir, 'review-stage.json');
         if (source !== receiptFile && fs.existsSync(receiptFile)) {
@@ -180,15 +187,33 @@ export class ReviewContractSelection {
             throw new InformAiError(
                 `Unsupported original review contract version for round ${round}.`,
             );
-        if (
+        if (this.isLegacy(raw)) return {};
+        return this.contracts(raw['evidenceContracts'], round);
+    }
+
+    /** A persisted pre-capability workflow, rather than missing metadata in a new protocol. */
+    // webpieces-disable no-any-unknown -- classify only explicit absence of all newer protocol markers
+    isLegacy(raw: Record<string, unknown>): boolean {
+        return (
+            raw['reviewContractVersion'] === undefined &&
             raw['evidenceContracts'] === undefined &&
-            version === undefined &&
             raw['reviewPolicyVersion'] === undefined &&
             raw['reviewPolicies'] === undefined &&
             raw['pools'] === undefined
-        )
-            return {};
-        return this.contracts(raw['evidenceContracts'], round);
+        );
+    }
+
+    // webpieces-disable no-any-unknown -- old live receipts retain the finite workflow budget
+    private legacyHistory(raw: Record<string, unknown>, round: number): boolean {
+        return (
+            this.isLegacy(raw) &&
+            Number.isInteger(round) &&
+            round > 0 &&
+            Number.isInteger(raw['round']) &&
+            Number.isInteger(raw['maxReviewerRounds']) &&
+            Number(raw['round']) >= round &&
+            Number(raw['round']) <= Number(raw['maxReviewerRounds'])
+        );
     }
 
     // webpieces-disable no-any-unknown -- distinguish explicit none from unknown/malformed historical policy
@@ -210,7 +235,7 @@ export class ReviewContractSelection {
     private unknown(round: number): string {
         return (
             `Original contract selection unknown for round ${round}. Preserve the completed reviews; ` +
-            'this versioned review requires its original selection metadata. Restore the original tool-written receipt/snapshot; legacy unversioned reviews continue automatically. ' +
+            'A review using the newer protocol requires its original selection metadata. Restore the original tool-written receipt/snapshot; legacy unversioned reviews continue automatically. ' +
             'Do not infer current policy, fabricate evidence, reset the receipt or replay a capped round. ' +
             'See docs/visual-review-evidence.md for legacy recovery.'
         );

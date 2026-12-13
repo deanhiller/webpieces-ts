@@ -28,7 +28,7 @@ export class ReviewPolicyGate {
         if (ux.length > 0 && cap === 0 && requiredEngineering.length > 0)
             throw new InformAiError(
                 `Selected engineering checklists require positive reviewerAgents while the UX pool is active: ${requiredEngineering.map((entry): string => entry.id).join(', ')}. ` +
-                `${policyLocation}. Engineering cap ${cap}; UX cap ${ux[0].reviewer.maxAgents}. Set the named stage's reviewerAgents positive for those required engineering checks, or select only the intended UX checks. UX capacity cannot be borrowed for engineering.`,
+                    `${policyLocation}. Engineering cap ${cap}; UX cap ${ux[0].reviewer.maxAgents}. Set the named stage's reviewerAgents positive for those required engineering checks, or select only the intended UX checks. UX capacity cannot be borrowed for engineering.`,
             );
         this.poolCapacity(engineering, cap, 'engineering', policyLocation);
         if (ux.length > 0) this.poolCapacity(ux, ux[0].reviewer.maxAgents, 'ux', policyLocation);
@@ -68,8 +68,29 @@ export class ReviewPolicyGate {
     ): void {
         const reader = new ReviewContractSelection();
         const first = reader.file(path.dirname(anchor), 1);
-        if (receipt.round > 1 && fs.existsSync(first)) {
+        if (
+            receipt.round > 1 &&
+            (fs.existsSync(first) ||
+                fs.existsSync(path.join(path.dirname(anchor), 'review-stage.json')))
+        ) {
             const original = reader.receipt(anchor, 1);
+            if (reader.isLegacy(original)) {
+                receipt.reviewContractVersion = undefined;
+                receipt.reviewPolicyVersion = undefined;
+                receipt.reviewPolicies = undefined;
+                receipt.evidenceContracts = undefined;
+                receipt.maxReviewerRounds = Number(original['maxReviewerRounds']);
+                receipt.reviewerAgentCap =
+                    typeof original['reviewerAgentCap'] === 'number'
+                        ? original['reviewerAgentCap']
+                        : cap;
+                receipt.authorIdentities = Array.isArray(original['authorIdentities'])
+                    ? original['authorIdentities'].filter(
+                          (entry): entry is string => typeof entry === 'string',
+                      )
+                    : [];
+                return; // Continuing the old workflow does not opt it into a new protocol.
+            }
             receipt.reviewContractVersion = original['reviewContractVersion'] as number | undefined;
             receipt.reviewPolicies = reader.policiesFrom(original);
             receipt.authorIdentities =
@@ -121,7 +142,7 @@ export class ReviewPolicyGate {
         const dir = path.dirname(anchor);
         if (!fs.existsSync(reader.file(dir, 1))) {
             const live = path.join(dir, 'review-stage.json');
-            if (!fs.existsSync(live) || new ArtifactJsonReader().read(live)['round'] !== 1) return;
+            if (!fs.existsSync(live) || new ArtifactJsonReader().read(live)['round'] === 0) return;
         }
         const policies = reader.policies(anchor, 1);
         const contracts = reader.contractsFor(reader.receipt(anchor, 1), 1);
@@ -209,10 +230,16 @@ export class ReviewPolicyGate {
 
     private dedicated(anchor: string, records: ActorVerdict[]): ActorVerdict[] {
         const reader = new ReviewContractSelection();
-        const disabled = new Set(new ExperimentDeactivation().disabled(anchor, new ReviewStageReceiptService(new ReviewJsonService()).readIn(path.dirname(anchor))));
+        const disabled = new Set(
+            new ExperimentDeactivation().disabled(
+                anchor,
+                new ReviewStageReceiptService(new ReviewJsonService()).readIn(path.dirname(anchor)),
+            ),
+        );
         return records.filter(
             (record): boolean =>
-                !disabled.has(record.id) && reader.policy(anchor, record.id, record.round).reviewerAssignment === 'dedicated',
+                !disabled.has(record.id) &&
+                reader.policy(anchor, record.id, record.round).reviewerAssignment === 'dedicated',
         );
     }
 
@@ -225,8 +252,7 @@ export class ReviewPolicyGate {
             if (pools) {
                 this.assertPoolCapacity(
                     snapshot,
-                    records
-                    .filter((entry): boolean => entry.round === activeRound),
+                    records.filter((entry): boolean => entry.round === activeRound),
                     pools,
                 );
                 continue;
