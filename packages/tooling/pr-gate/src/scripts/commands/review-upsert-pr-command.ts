@@ -8,6 +8,7 @@ import {
     RepoRootFinder,
     RequiredChecklist,
     ReviewPoolContract,
+    ReviewContractSelection,
     ReviewerBriefing,
     ReviewerInstructionsService,
     ReviewJsonService,
@@ -221,6 +222,11 @@ export class ReviewUpsertPrCommand {
         config: PrGateConfig,
     ): Promise<string[] | undefined> {
         const historical = this.receipts.read(repoRoot, featureName);
+        if (historical && historical.round > 0) {
+            const anchor = path.join(this.reviewJsonService.prDirFor(repoRoot, featureName), 'summary.json');
+            for (const id of historical.reviewersBriefed)
+                new ReviewContractSelection().selected(anchor, id, historical.round);
+        }
         if (
             config.checklists.some((entry): boolean => entry.reviewerAssignment !== undefined) ||
             Object.keys(historical?.reviewPolicies ?? {}).length > 0

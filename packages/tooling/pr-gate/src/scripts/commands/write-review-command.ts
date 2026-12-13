@@ -125,6 +125,7 @@ export class WriteReviewCommand {
         // consumes must not survive to lend itself to a later call.
         const who: ReviewerIdentity = this.identity.resolve(cwd, id);
         this.assertWithinBudget(place.anchorPath, receipt, id);
+        new ReviewContractSelection().selected(place.anchorPath, id, receipt.round);
         new ReviewPolicyGate().assert(place.anchorPath, cwd, who, id, receipt.round);
         const verdict = this.parse(opts.json, id, receipt);
         const selected = new ReviewContractSelection().selected(
@@ -167,6 +168,7 @@ export class WriteReviewCommand {
         const place = await this.placeOf(opts.stage, opts.cwd);
         const receipt = this.briefedReceipt(place, id);
         this.assertWithinBudget(place.anchorPath, receipt, id);
+        new ReviewContractSelection().selected(place.anchorPath, id, receipt.round);
         if (
             receipt.pools !== undefined ||
             new ReviewContractSelection().policy(place.anchorPath, id, receipt.round)

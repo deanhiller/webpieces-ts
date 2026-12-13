@@ -70,6 +70,7 @@ export class ReviewPolicyGate {
         const first = reader.file(path.dirname(anchor), 1);
         if (receipt.round > 1 && fs.existsSync(first)) {
             const original = reader.receipt(anchor, 1);
+            receipt.reviewContractVersion = original['reviewContractVersion'] as number | undefined;
             receipt.reviewPolicies = reader.policiesFrom(original);
             receipt.authorIdentities =
                 Object.keys(receipt.reviewPolicies).length === 0 ? [] : this.authors(original);
@@ -78,7 +79,7 @@ export class ReviewPolicyGate {
                     ? original['reviewerAgentCap']
                     : cap;
             receipt.maxReviewerRounds = Number(original['maxReviewerRounds']);
-            receipt.evidenceContracts = reader.contracts(original['evidenceContracts'], 1);
+            receipt.evidenceContracts = reader.contractsFor(original, 1);
         } else {
             receipt.reviewPolicies = {};
             for (const entry of checklists) {
@@ -117,9 +118,13 @@ export class ReviewPolicyGate {
 
     applyHistorical(anchor: string, checklists: readonly RequiredChecklist[]): void {
         const reader = new ReviewContractSelection();
-        if (!fs.existsSync(reader.file(path.dirname(anchor), 1))) return;
+        const dir = path.dirname(anchor);
+        if (!fs.existsSync(reader.file(dir, 1))) {
+            const live = path.join(dir, 'review-stage.json');
+            if (!fs.existsSync(live) || new ArtifactJsonReader().read(live)['round'] !== 1) return;
+        }
         const policies = reader.policies(anchor, 1);
-        const contracts = reader.contracts(reader.receipt(anchor, 1)['evidenceContracts'], 1);
+        const contracts = reader.contractsFor(reader.receipt(anchor, 1), 1);
         const cap = Number(reader.receipt(anchor, 1)['reviewerAgentCap']);
         const pools = new ReviewPoolContract().read(reader.receipt(anchor, 1)['pools']);
         for (const entry of checklists) {

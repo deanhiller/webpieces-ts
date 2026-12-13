@@ -34,6 +34,7 @@ export class ReviewContractSelection {
             const current = new ArtifactJsonReader().read(live);
             if (current['round'] === round) {
                 for (const key of [
+                    'reviewContractVersion',
                     'reviewPolicyVersion',
                     'reviewPolicies',
                     'authorIdentities',
@@ -163,12 +164,31 @@ export class ReviewContractSelection {
     // webpieces-disable no-any-unknown -- also used for independently authenticated recovery/migration artifacts
     fromReceipt(raw: Record<string, unknown>, id: string, round: number): boolean {
         if (raw['round'] !== round) throw new InformAiError(this.unknown(round));
-        const contracts = this.contracts(raw['evidenceContracts'], round);
+        const contracts = this.contractsFor(raw, round);
         if (!Array.isArray(raw['reviewersBriefed']) || !raw['reviewersBriefed'].includes(id))
             throw new InformAiError(
                 `Original contract invalid: ${id} is outside round ${round}'s briefing`,
             );
         return contracts[id] === VISUAL_CONTRACT;
+    }
+
+    /** Absence before this capability means the legacy identity/output review protocol. */
+    // webpieces-disable no-any-unknown -- persisted capability markers distinguish legacy work from damaged new receipts
+    contractsFor(raw: Record<string, unknown>, round: number): Record<string, string> {
+        const version = raw['reviewContractVersion'];
+        if (version !== undefined && version !== 1)
+            throw new InformAiError(
+                `Unsupported original review contract version for round ${round}.`,
+            );
+        if (
+            raw['evidenceContracts'] === undefined &&
+            version === undefined &&
+            raw['reviewPolicyVersion'] === undefined &&
+            raw['reviewPolicies'] === undefined &&
+            raw['pools'] === undefined
+        )
+            return {};
+        return this.contracts(raw['evidenceContracts'], round);
     }
 
     // webpieces-disable no-any-unknown -- distinguish explicit none from unknown/malformed historical policy
@@ -190,7 +210,7 @@ export class ReviewContractSelection {
     private unknown(round: number): string {
         return (
             `Original contract selection unknown for round ${round}. Preserve the completed reviews; ` +
-            'recover the original briefing/receipt from its authenticated archive with wp-recover-review. ' +
+            'this versioned review requires its original selection metadata. Restore the original tool-written receipt/snapshot; legacy unversioned reviews continue automatically. ' +
             'Do not infer current policy, fabricate evidence, reset the receipt or replay a capped round. ' +
             'See docs/visual-review-evidence.md for legacy recovery.'
         );
