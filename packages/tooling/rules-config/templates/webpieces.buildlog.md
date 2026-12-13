@@ -232,7 +232,10 @@ A machine at 50 GB that never reached 56 GB admits freely; one that reached 56 G
   swapping." — then which build it is stopping (or why it cannot stop one), used/total memory, how many
   builds wait, and the biggest memory users — "Open Activity Monitor" is one click away.
 - **A build's processes are named `wp-<repo>` in Activity Monitor** (the main repo's directory name, so
-  every worktree of one repo shares it), through a hard link of node under `~/.webpieces/bin/<repo>/`.
+  every worktree of one repo shares it), through an independent copy/COW clone of Node under
+  `~/.webpieces/process-names-v2/<runtime>/<name>/<generation>/bin`. Runtime content keys immutable paths;
+  cleanup requires four-day inactivity plus liveness checks, preserving live absolute `process.execPath`
+  children. Legacy `bin` pruners cannot reach this namespace.
   When that link cannot be made the build runs as plain `node` and says so in one line.
 - **If no daemon can be started or reached, the build FAILS** and says so — it never runs unqueued.
 

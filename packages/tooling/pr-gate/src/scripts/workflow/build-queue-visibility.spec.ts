@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
+import { createHash } from 'crypto';
 import { PID_START_TOLERANCE_MS, RuleFailError } from '@webpieces/rules-config';
 import { ShellTerminationDto } from '@webpieces/tooling-common';
 import { CheckoutLayout, ScriptedShellRun, specTempDirs } from '@webpieces/tooling-testkit';
@@ -21,12 +22,17 @@ import { QueuePriority } from '../buildd/build-daemon-protocol';
  * resolved from the shipped container with only the edges mocked: the build command, the clock, the build
  * daemon's socket (an in-memory one, with the REAL daemon running in this process), and the MACHINE — a
  * throwaway HOME, a process table the test edits (dead pids, and when the process holding a pid was
- * STARTED, which is how a recycled pid is staged), and the hard-link call. No process is started, no file is
+ * STARTED, which is how a recycled pid is staged), and the executable-copy call. No process is started, no file is
  * linked, and no real time passes.
  */
 
 let feature: PrGateFeature;
 let output: CapturedOutput;
+
+function namedBin(leaf: string, lib = ''): string {
+    const identity = createHash('sha256').update('mock-runtime-v1').update(lib).digest('hex');
+    return dotWebpieces('process-names-v2', identity, `wp-${leaf}`, '0', 'bin');
+}
 
 beforeEach(async () => {
     feature = await PrGateFeature.create();
@@ -43,21 +49,40 @@ class HeldBuild {
     readonly done: Promise<void>;
     error: Error | null = null;
 
-    constructor(readonly name: string, readonly dir: string, ticket: WorkTicket = new WorkTicket('none', '')) {
-        const started = new Promise<ScriptedShellRun>((resolve: (run: ScriptedShellRun) => void): void => {
-            this.finish = resolve;
-        });
+    constructor(
+        readonly name: string,
+        readonly dir: string,
+        ticket: WorkTicket = new WorkTicket('none', ''),
+    ) {
+        const started = new Promise<ScriptedShellRun>(
+            (resolve: (run: ScriptedShellRun) => void): void => {
+                this.finish = resolve;
+            },
+        );
         feature.processes.respondToShell(`build-${name}`, (): Promise<ScriptedShellRun> => started);
-        this.done = feature.container.get(BuildAffected)
-            .runBuildGate(dir, new BuildGateOptions('🛠️  Build gate', 'pnpm wp-build', 'Build failed.', BUILD_STAGE,
-                QUEUE_PLACE_FIFO, ticket, QueuePriority.NORMAL))
+        this.done = feature.container
+            .get(BuildAffected)
+            .runBuildGate(
+                dir,
+                new BuildGateOptions(
+                    '🛠️  Build gate',
+                    'pnpm wp-build',
+                    'Build failed.',
+                    BUILD_STAGE,
+                    QUEUE_PLACE_FIFO,
+                    ticket,
+                    QueuePriority.NORMAL,
+                ),
+            )
             .catch((err: Error): void => {
                 this.error = err;
             });
     }
 
     async end(): Promise<void> {
-        this.finish(new ScriptedShellRun(`${this.name} built\n`, new ShellTerminationDto(0, null, null)));
+        this.finish(
+            new ScriptedShellRun(`${this.name} built\n`, new ShellTerminationDto(0, null, null)),
+        );
         await this.done;
     }
 
@@ -71,7 +96,9 @@ class HeldBuild {
     }
 
     private shellIndex(): number {
-        return feature.processes.shellCalls.findIndex((c): boolean => c.args[0] === `build-${this.name}`);
+        return feature.processes.shellCalls.findIndex(
+            (c): boolean => c.args[0] === `build-${this.name}`,
+        );
     }
 }
 
@@ -108,12 +135,18 @@ function build(name: string, dir: string = repo(name)): HeldBuild {
 }
 
 async function settle(): Promise<void> {
-    for (let i = 0; i < 50; i += 1) await new Promise<void>((resolve: () => void): void => void setImmediate(resolve));
+    for (let i = 0; i < 50; i += 1)
+        await new Promise<void>((resolve: () => void): void => void setImmediate(resolve));
 }
 
 function ledger(): string[] {
     const file = dotWebpieces('builds.log');
-    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter((l: string): boolean => l !== '') : [];
+    return fs.existsSync(file)
+        ? fs
+              .readFileSync(file, 'utf8')
+              .split('\n')
+              .filter((l: string): boolean => l !== '')
+        : [];
 }
 
 function rowsFor(kind: string): string[] {
@@ -128,10 +161,12 @@ function field(row: string, name: string): string {
 /** A START row for a build some OTHER process wrote at `ms` — the shape the ledger holds for every build. */
 function startRow(id: string, pid: number, ms: number, waitedMs: number | null = null): void {
     fs.mkdirSync(dotWebpieces(), { recursive: true });
-    fs.appendFileSync(dotWebpieces('builds.log'),
+    fs.appendFileSync(
+        dotWebpieces('builds.log'),
         `START\tid=${id}\tt=${new Date(ms).toISOString()}\tms=${String(ms)}\tby=review\trepo=/repos/monorepo5\t` +
-        `tree=primary\tcwd=/repos/monorepo5\tbranch=dean/old\tpid=${String(pid)}\twp=0.4.1018` +
-        `${waitedMs === null ? '' : `\twaited=${String(waitedMs)}`}\n`);
+            `tree=primary\tcwd=/repos/monorepo5\tbranch=dean/old\tpid=${String(pid)}\twp=0.4.1018` +
+            `${waitedMs === null ? '' : `\twaited=${String(waitedMs)}`}\n`,
+    );
 }
 
 async function queueCommand(options: BuildQueueOptions): Promise<string> {
@@ -147,7 +182,10 @@ async function release(id: string): Promise<string> {
 }
 
 async function refusal(id: string): Promise<RuleFailError> {
-    const err = await release(id).then((): null => null, (e: unknown): unknown => e);
+    const err = await release(id).then(
+        (): null => null,
+        (e: unknown): unknown => e,
+    );
     expect(err).toBeInstanceOf(RuleFailError);
     return err as RuleFailError;
 }
@@ -287,7 +325,9 @@ describe('queue WAIT and BUILD time are two numbers', () => {
         feature.timer.setNow(t0 + 90_000 + 45_000);
 
         const text = await queueCommand(new BuildQueueOptions(false, '', false, '', ''));
-        expect(text).toContain('branch=dean/b ticket=none stage=build — waited 1m 30s, building 0m 45s');
+        expect(text).toContain(
+            'branch=dean/b ticket=none stage=build — waited 1m 30s, building 0m 45s',
+        );
         expect(text).toContain('branch=dean/c ticket=none stage=build — waiting 0m 45s');
         await b.end();
         await settle();
@@ -304,23 +344,26 @@ describe('queue WAIT and BUILD time are two numbers', () => {
 });
 
 describe('build processes are named wp-<repo> in Activity Monitor', () => {
-    it('runs the build with a node shim first on PATH that execs a hard link named after the repo', async () => {
+    it('runs the build with a node shim first on PATH that execs a independent copy named after the repo', async () => {
         const a = build('a', repo('a', 'monorepo6'));
         await settle();
-        const bin = dotWebpieces('bin', 'monorepo6');
-        expect(feature.machine.hardLinks.map((l): string => `${l.existing} -> ${l.linkPath}`))
-            .toEqual([`/opt/mock-node/bin/node -> ${path.join(bin, 'wp-monorepo6')}`]);
+        const bin = namedBin('monorepo6');
+        expect(
+            feature.machine.executableCopies.map((l): string => `${l.existing} -> ${l.linkPath}`),
+        ).toEqual([`/opt/mock-node/bin/node -> ${path.join(bin, 'wp-monorepo6')}`]);
         const env = a.env();
         expect((env['PATH'] ?? '').split(path.delimiter)[0]).toBe(bin);
         expect(env['PATH']).toContain(process.env['PATH'] ?? '');
         const shim = path.join(bin, 'node');
-        expect(fs.readFileSync(shim, 'utf8')).toContain(`exec '${path.join(bin, 'wp-monorepo6')}' "$@"`);
+        expect(fs.readFileSync(shim, 'utf8')).toContain(
+            `exec '${path.join(bin, 'wp-monorepo6')}' "$@"`,
+        );
         expect(fs.statSync(shim).mode & 0o111).not.toBe(0);
         await a.end();
         expect(a.error).toBeNull();
     });
 
-    it('a linked worktree takes the MAIN repo\'s name, so every build of one repo shares it', async () => {
+    it("a linked worktree takes the MAIN repo's name, so every build of one repo shares it", async () => {
         const root = specTempDirs.makeReal('wp-visibility-wt-');
         const primary = path.join(root, 'mealco-internal-monorepo-nx');
         const worktree = path.join(primary, '.claude', 'worktrees', 'agent-1');
@@ -328,21 +371,23 @@ describe('build processes are named wp-<repo> in Activity Monitor', () => {
         configure(worktree, 'wt');
         const w = build('wt', worktree);
         await settle();
-        expect(path.basename(feature.machine.hardLinks[0].linkPath)).toBe('wp-mealco-internal-monorepo-nx');
+        expect(path.basename(feature.machine.executableCopies[0].linkPath)).toBe(
+            'wp-mealco-internal-monorepo-nx',
+        );
         await w.end();
     });
 
     it('sanitizes the name and holds it to the 32 characters macOS shows', async () => {
         const a = build('a', repo('a', 'my repo (copy) with a very long name'));
         await settle();
-        const name = path.basename(feature.machine.hardLinks[0].linkPath);
+        const name = path.basename(feature.machine.executableCopies[0].linkPath);
         expect(name).toBe('wp-my-repo--copy--with-a-very-lo');
         expect(name.length).toBe(MAX_PROCESS_NAME);
         await a.end();
     });
 
     it('when the link cannot be made, the build runs as plain node and says so once — it never fails', async () => {
-        feature.machine.failHardLinks('EXDEV: cross-device link not permitted');
+        feature.machine.failExecutableCopies('EXDEV: cross-device link not permitted');
         const a = build('a', repo('a', 'monorepo6'));
         await settle();
         expect(a.env()['PATH']).toBe(process.env['PATH']);
@@ -355,11 +400,27 @@ describe('build processes are named wp-<repo> in Activity Monitor', () => {
 
     it('a PR-gate stage build is named the same way', async () => {
         const dir = repo('r', 'monorepo6');
-        feature.processes.respondToShell('build-r', new ScriptedShellRun('ok\n', new ShellTerminationDto(0, null, null)));
-        await feature.container.get(BuildAffected).runBuildGate(dir,
-            new BuildGateOptions('🛠️  Build gate', 'pnpm wp-review-upsert-pr', 'Build failed.', REVIEW_STAGE,
-                QUEUE_PLACE_FIFO, new WorkTicket('none', ''), QueuePriority.NORMAL));
-        expect((feature.processes.shellEnvs[0]['PATH'] ?? '').startsWith(dotWebpieces('bin', 'monorepo6'))).toBe(true);
+        feature.processes.respondToShell(
+            'build-r',
+            new ScriptedShellRun('ok\n', new ShellTerminationDto(0, null, null)),
+        );
+        await feature.container
+            .get(BuildAffected)
+            .runBuildGate(
+                dir,
+                new BuildGateOptions(
+                    '🛠️  Build gate',
+                    'pnpm wp-review-upsert-pr',
+                    'Build failed.',
+                    REVIEW_STAGE,
+                    QUEUE_PLACE_FIFO,
+                    new WorkTicket('none', ''),
+                    QueuePriority.NORMAL,
+                ),
+            );
+        expect(
+            (feature.processes.shellEnvs[0]['PATH'] ?? '').startsWith(namedBin('monorepo6')),
+        ).toBe(true);
     });
 });
 
@@ -369,8 +430,10 @@ describe('build processes are named after the TICKET they build for (#1491)', ()
     it('names the processes wp-<tracker>-<number> under ~/.webpieces/bin/<tracker>-<number>/', async () => {
         const a = new HeldBuild('a', repo('a', 'monorepo6'), new WorkTicket('gh', '1491'));
         await settle();
-        const bin = dotWebpieces('bin', 'gh-1491');
-        expect(feature.machine.hardLinks.map((l): string => l.linkPath)).toEqual([path.join(bin, 'wp-gh-1491')]);
+        const bin = namedBin('gh-1491');
+        expect(feature.machine.executableCopies.map((l): string => l.linkPath)).toEqual([
+            path.join(bin, 'wp-gh-1491'),
+        ]);
         expect((a.env()['PATH'] ?? '').split(path.delimiter)[0]).toBe(bin);
         await a.end();
         expect(a.error).toBeNull();
@@ -383,8 +446,12 @@ describe('build processes are named after the TICKET they build for (#1491)', ()
         // b WAITS for the build daemon (one slot), so it writes a QUEUED row too — both carry the ticket.
         const b = new HeldBuild('b', repo('b', 'monorepo7'), new WorkTicket('gh', '1491'));
         await settle();
-        expect(rowsFor('START').map((row: string): string => field(row, 'ticket'))).toEqual(['linear-one-5705']);
-        expect(rowsFor('QUEUED').map((row: string): string => field(row, 'ticket'))).toEqual(['gh-1491']);
+        expect(rowsFor('START').map((row: string): string => field(row, 'ticket'))).toEqual([
+            'linear-one-5705',
+        ]);
+        expect(rowsFor('QUEUED').map((row: string): string => field(row, 'ticket'))).toEqual([
+            'gh-1491',
+        ]);
         const text = await queueCommand(new BuildQueueOptions(false, '', false, '', ''));
         expect(text).toContain('ticket=linear-one-5705 stage=build — waited');
         expect(text).toContain('ticket=gh-1491 stage=build — waiting');
@@ -394,45 +461,56 @@ describe('build processes are named after the TICKET they build for (#1491)', ()
     });
 
     it('cuts a long ticket name to the 32 characters macOS shows, never ending on a dash', async () => {
-        const a = new HeldBuild('a', repo('a', 'monorepo6'), new WorkTicket('sentry', 'abcdefghijklmnopqrstu-vwxyz'));
+        const a = new HeldBuild(
+            'a',
+            repo('a', 'monorepo6'),
+            new WorkTicket('sentry', 'abcdefghijklmnopqrstu-vwxyz'),
+        );
         await settle();
-        const name = path.basename(feature.machine.hardLinks[0].linkPath);
+        const name = path.basename(feature.machine.executableCopies[0].linkPath);
         expect(name).toBe('wp-sentry-abcdefghijklmnopqrstu');
         expect(name.length).toBeLessThanOrEqual(MAX_PROCESS_NAME);
         await a.end();
     });
 
-    it('touches the dir in use and removes sibling dirs untouched for more than 4 days', async () => {
-        const now = Date.parse('2026-12-03T12:00:00Z');
-        feature.timer.setNow(now);
-        const stale = dotWebpieces('bin', 'gh-1');
-        const recent = dotWebpieces('bin', 'gh-2');
-        const inUse = dotWebpieces('bin', 'gh-1491');
-        const loose = dotWebpieces('bin', 'a-file');
-        for (const dir of [stale, recent, inUse]) fs.mkdirSync(dir, { recursive: true });
-        fs.writeFileSync(path.join(stale, 'wp-gh-1'), 'old link');
-        fs.writeFileSync(loose, 'not a directory');
-        fs.utimesSync(stale, new Date(now - 5 * DAY), new Date(now - 5 * DAY));
-        fs.utimesSync(recent, new Date(now - 3 * DAY), new Date(now - 3 * DAY));
-        fs.utimesSync(inUse, new Date(now - 30 * DAY), new Date(now - 30 * DAY));
-        fs.utimesSync(loose, new Date(now - 30 * DAY), new Date(now - 30 * DAY));
-
-        const a = new HeldBuild('a', repo('a', 'monorepo6'), new WorkTicket('gh', '1491'));
+    it('reclaims aged inactive entries but retains descendants and unknown inspection (#1556)', async () => {
+        const now = Date.now();
+        feature.timer.setNow(now - 6 * DAY);
+        feature.machine.setPid(100).startedAt(100, now - 10 * DAY);
+        const old = new HeldBuild('old', repo('old', 'monorepo6'), new WorkTicket('gh', '1'));
         await settle();
-
-        expect(fs.existsSync(stale)).toBe(false);
-        expect(fs.existsSync(recent)).toBe(true);
-        expect(fs.existsSync(loose)).toBe(true);
-        expect(fs.statSync(inUse).mtimeMs).toBe(now);
-        await a.end();
-        expect(a.error).toBeNull();
+        const oldBin = (old.env()['PATH'] ?? '').split(path.delimiter)[0];
+        await old.end();
+        feature.machine.kill(100).setPid(200).startedAt(200, now);
+        feature.timer.setNow(now);
+        // The provisioner exited, but an orphan descendant still executes the immutable old runtime.
+        feature.machine.referencesNow(oldBin);
+        const live = new HeldBuild('live', repo('live', 'monorepo6'), new WorkTicket('gh', '2'));
+        await settle();
+        expect(fs.existsSync(path.join(oldBin, 'wp-gh-1'))).toBe(true);
+        await live.end();
+        feature.machine.referencesNow(null);
+        const unknown = new HeldBuild(
+            'unknown',
+            repo('unknown', 'monorepo6'),
+            new WorkTicket('gh', '3'),
+        );
+        await settle();
+        expect(fs.existsSync(path.join(oldBin, 'wp-gh-1'))).toBe(true);
+        await unknown.end();
+        feature.machine.referencesNow('');
+        feature.timer.setNow(now + 5 * DAY);
+        const clean = new HeldBuild('clean', repo('clean', 'monorepo6'), new WorkTicket('gh', '4'));
+        await settle();
+        expect(fs.existsSync(oldBin)).toBe(false);
+        await clean.end();
     });
 
     it('a prune that cannot run never fails the build', async () => {
         const bin = dotWebpieces('bin');
         fs.mkdirSync(path.dirname(bin), { recursive: true });
         fs.writeFileSync(bin, 'bin is a file, so nothing under it can be listed or linked');
-        feature.machine.failHardLinks('ENOTDIR: not a directory');
+        feature.machine.failExecutableCopies('ENOTDIR: not a directory');
         const a = new HeldBuild('a', repo('a', 'monorepo6'), new WorkTicket('gh', '1491'));
         await settle();
         await a.end();
@@ -446,7 +524,8 @@ describe('a Homebrew (split) node still runs as wp-<leaf> from ~/.webpieces/bin 
     const OTHER_CELLAR = '/opt/homebrew/Cellar/node@20/20.18.0';
 
     function homebrewNode(): void {
-        feature.machine.nodeAt('/opt/homebrew/bin/node')
+        feature.machine
+            .nodeAt('/opt/homebrew/bin/node')
             .resolves('/opt/homebrew/bin/node', `${CELLAR}/bin/node`)
             .dirHolds(`${CELLAR}/lib`, ['libnode.127.dylib', 'node_modules']);
     }
@@ -460,7 +539,7 @@ describe('a Homebrew (split) node still runs as wp-<leaf> from ~/.webpieces/bin 
         const a = new HeldBuild('a', repo('a', 'monorepo6'), new WorkTicket('gh', '1513'));
         await settle();
         expect([...feature.machine.symlinks.keys()]).toEqual([]);
-        expect((a.env()['PATH'] ?? '').split(path.delimiter)[0]).toBe(dotWebpieces('bin', 'gh-1513'));
+        expect((a.env()['PATH'] ?? '').split(path.delimiter)[0]).toBe(namedBin('gh-1513'));
         await a.end();
         expect(notices()).toBe(0);
     });
@@ -469,10 +548,13 @@ describe('a Homebrew (split) node still runs as wp-<leaf> from ~/.webpieces/bin 
         homebrewNode();
         const a = new HeldBuild('a', repo('a', 'monorepo6'), new WorkTicket('gh', '1513'));
         await settle();
-        const bin = dotWebpieces('bin', 'gh-1513');
-        expect(feature.machine.hardLinks.map((l): string => `${l.existing} -> ${l.linkPath}`))
-            .toEqual([`${CELLAR}/bin/node -> ${path.join(bin, 'wp-gh-1513')}`]);
-        expect(Object.fromEntries(feature.machine.symlinks)).toEqual({ [dotWebpieces('bin', 'lib')]: `${CELLAR}/lib` });
+        const bin = namedBin('gh-1513', `${CELLAR}/lib`);
+        expect(
+            feature.machine.executableCopies.map((l): string => `${l.existing} -> ${l.linkPath}`),
+        ).toEqual([`${CELLAR}/bin/node -> ${path.join(bin, 'wp-gh-1513')}`]);
+        expect(Object.fromEntries(feature.machine.symlinks)).toEqual({
+            [path.join(path.dirname(namedBin('gh-1513', `${CELLAR}/lib`)), 'lib')]: `${CELLAR}/lib`,
+        });
         expect(feature.machine.startChecks).toEqual([path.join(bin, 'wp-gh-1513')]);
         expect((a.env()['PATH'] ?? '').split(path.delimiter)[0]).toBe(bin);
         await a.end();
@@ -482,27 +564,44 @@ describe('a Homebrew (split) node still runs as wp-<leaf> from ~/.webpieces/bin 
 
     it('repoints a lib symlink whose old node is gone (a brew upgrade removed it)', async () => {
         homebrewNode();
-        feature.machine.symlinkAt(dotWebpieces('bin', 'lib'), '/opt/homebrew/Cellar/node@22/22.9.0/lib');
+        feature.machine.symlinkAt(
+            path.join(path.dirname(namedBin('gh-1513', `${CELLAR}/lib`)), 'lib'),
+            '/opt/homebrew/Cellar/node@22/22.9.0/lib',
+        );
         const a = new HeldBuild('a', repo('a', 'monorepo6'), new WorkTicket('gh', '1513'));
         await settle();
-        expect(feature.machine.symlinks.get(dotWebpieces('bin', 'lib'))).toBe(`${CELLAR}/lib`);
-        expect((a.env()['PATH'] ?? '').split(path.delimiter)[0]).toBe(dotWebpieces('bin', 'gh-1513'));
+        expect(
+            feature.machine.symlinks.get(
+                path.join(path.dirname(namedBin('gh-1513', `${CELLAR}/lib`)), 'lib'),
+            ),
+        ).toBe(`${CELLAR}/lib`);
+        expect((a.env()['PATH'] ?? '').split(path.delimiter)[0]).toBe(
+            namedBin('gh-1513', `${CELLAR}/lib`),
+        );
         await a.end();
         expect(notices()).toBe(0);
     });
 
-    it('lib already points at a DIFFERENT live node\'s lib: plain node, one notice, the symlink untouched', async () => {
+    it('a different Homebrew library gets its own immutable namespace', async () => {
         homebrewNode();
-        feature.machine.dirHolds(`${OTHER_CELLAR}/lib`, ['libnode.115.dylib']);
-        feature.machine.symlinkAt(dotWebpieces('bin', 'lib'), `${OTHER_CELLAR}/lib`);
         const a = new HeldBuild('a', repo('a', 'monorepo6'), new WorkTicket('gh', '1513'));
         await settle();
-        expect(a.env()['PATH']).toBe(process.env['PATH']);
-        expect(feature.machine.symlinks.get(dotWebpieces('bin', 'lib'))).toBe(`${OTHER_CELLAR}/lib`);
+        const oldBin = (a.env()['PATH'] ?? '').split(path.delimiter)[0];
+        feature.machine
+            .nodeAt(`${OTHER_CELLAR}/bin/node`)
+            .dirHolds(`${OTHER_CELLAR}/lib`, ['libnode.115.dylib']);
+        const b = new HeldBuild('b', repo('b', 'monorepo6'), new WorkTicket('gh', '1513'));
+        await settle();
+        const newBin = (b.env()['PATH'] ?? '').split(path.delimiter)[0];
+        expect(newBin).not.toBe(oldBin);
+        expect(feature.machine.symlinks.get(path.join(path.dirname(oldBin), 'lib'))).toBe(
+            `${CELLAR}/lib`,
+        );
+        expect(feature.machine.symlinks.get(path.join(path.dirname(newBin), 'lib'))).toBe(
+            `${OTHER_CELLAR}/lib`,
+        );
         await a.end();
-        expect(a.error).toBeNull();
-        expect(notices()).toBe(1);
-        expect(output.stdout).toContain(`already points at ${OTHER_CELLAR}/lib`);
+        await b.end();
     });
 
     it('the lib symlink cannot be made: plain node, one notice, the build still runs', async () => {

@@ -100,6 +100,7 @@ graph TD
     MergeStart["MergeStart"]
     MergeState["MergeState"]
     MergedBranchesService["MergedBranchesService"]
+    NamedNodeCache["NamedNodeCache"]
     NativeProcessApi["NativeProcessApi"]
     NodeProcessName["NodeProcessName"]
     OpenPrCheck["OpenPrCheck"]
@@ -208,7 +209,6 @@ graph TD
     BuildGateLog --> NativeProcessApi
     BuildGateLog --> StageOutputLog
     BuildProcessName --> NodeProcessName
-    BuildProcessName --> TimerApi
     BuildPushDevCommand --> AiBranchName
     BuildPushDevCommand --> BuildAffected
     BuildPushDevCommand --> DevBuild
@@ -426,9 +426,12 @@ graph TD
     MergedBranchesService --> DotWebpieces
     MergedBranchesService --> WorktreeLockVerdicts
     MergedBranchesService --> WorktreeService
+    NamedNodeCache --> MachineApi
+    NamedNodeCache --> TimerApi
     NodeProcessName --> AtomicFile
     NodeProcessName --> DotWebpieces
     NodeProcessName --> MachineApi
+    NodeProcessName --> NamedNodeCache
     OpenPrCheck --> BranchNaming
     OpenPrCheck --> NativeProcessApi
     OrphanDirScanner --> GitProcessApi

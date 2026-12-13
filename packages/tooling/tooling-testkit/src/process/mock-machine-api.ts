@@ -2,8 +2,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { MachineApi } from '@webpieces/tooling-common';
 
-/** One `ensureHardLink` call the program made. Data only. */
-export class HardLinkCallDto {
+/** One `ensureExecutableCopy` call the program made. Data only. */
+export class ExecutableCopyCallDto {
     constructor(
         readonly existing: string,
         readonly linkPath: string,
@@ -17,8 +17,8 @@ export class HardLinkCallDto {
  * `startedAt(pid, ms)` says when the process holding a pid NOW was started, which is how a spec stands in
  * for a pid the kernel recycled (#1483). A pid with no start time scripted reads as "unknown".
  *
- * The node binary is a fake path, and `ensureHardLink` never links anything real: it records the call and
- * writes a placeholder file at the link path — or, after `failHardLinks(reason)`, returns that reason.
+ * The node binary is a fake path, and `ensureExecutableCopy` never links anything real: it records the call and
+ * writes a placeholder file at the link path — or, after `failExecutableCopies(reason)`, returns that reason.
  *
  * The rest of the file system the linking reads outside HOME is SCRIPTED (#1513): `nodeAt(path)` says where
  * the node binary is, `resolves(path, real)` stands in for a symlink chain, and `dirHolds(dir, names)` for a
@@ -37,10 +37,13 @@ export class MockMachineApi extends MachineApi {
     private linkFailure = '';
     private symlinkFailure = '';
     private startFailure = '';
+    private identity = 'mock-runtime-v1';
+    private references: string | null = '';
+    private sessionPid: number | null = 4242;
     private execPath = '/opt/mock-node/bin/node';
     private readonly realPaths = new Map<string, string>();
     private readonly listings = new Map<string, string[]>();
-    readonly hardLinks: HardLinkCallDto[] = [];
+    readonly executableCopies: ExecutableCopyCallDto[] = [];
     /** Every symlink in the mocked file system: link path → target. */
     readonly symlinks = new Map<string, string>();
     /** Every binary `nodeStarts` was asked about, in order. */
@@ -71,8 +74,8 @@ export class MockMachineApi extends MachineApi {
         return this;
     }
 
-    /** Every `ensureHardLink` from now on fails with `reason` (e.g. EXDEV). */
-    failHardLinks(reason: string): this {
+    /** Every `ensureExecutableCopy` from now on fails with `reason` (e.g. EXDEV). */
+    failExecutableCopies(reason: string): this {
         this.linkFailure = reason;
         return this;
     }
@@ -107,7 +110,7 @@ export class MockMachineApi extends MachineApi {
         return this;
     }
 
-    /** Every linked node from now on fails to start, saying `reason` (e.g. a dyld "Library not loaded"). */
+    /** Every copied node from now on fails to start, saying `reason` (e.g. a dyld "Library not loaded"). */
     failNodeStarts(reason: string): this {
         this.startFailure = reason;
         return this;
@@ -139,11 +142,47 @@ export class MockMachineApi extends MachineApi {
         return this.execPath;
     }
 
-    override ensureHardLink(existing: string, linkPath: string): string {
-        this.hardLinks.push(new HardLinkCallDto(existing, linkPath));
+    runtimeIdentity(identity: string): this {
+        this.identity = identity;
+        return this;
+    }
+
+    referencesNow(references: string | null): this {
+        this.references = references;
+        return this;
+    }
+
+    sessionOwner(pid: number | null): this {
+        this.sessionPid = pid;
+        return this;
+    }
+
+    override executableIdentity(_existing: string): string {
+        return this.identity;
+    }
+
+    override agentSessionPid(): number | null {
+        return this.sessionPid;
+    }
+
+    override referencedPaths(candidates: readonly string[]): string[] | null {
+        const references = this.references;
+        return references === null
+            ? null
+            : candidates.filter((candidate: string): boolean => references.includes(candidate));
+    }
+
+    override ensureExecutableCopy(
+        existing: string,
+        linkPath: string,
+        expectedIdentity: string,
+    ): string {
+        this.executableCopies.push(new ExecutableCopyCallDto(existing, linkPath));
+        if (expectedIdentity !== this.identity) return 'runtime changed before copying';
         if (this.linkFailure !== '') return this.linkFailure;
         fs.mkdirSync(path.dirname(linkPath), { recursive: true });
-        fs.writeFileSync(linkPath, `hard link of ${existing}\n`);
+        if (!fs.existsSync(linkPath))
+            fs.writeFileSync(linkPath, `independent copy of ${existing}\n`);
         return '';
     }
 

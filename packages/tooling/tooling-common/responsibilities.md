@@ -27,3 +27,8 @@ Two more edges sit beside them, for the same reason: the CLOCK — `TimerApi` (`
 → `ScheduledTaskDto`, `now()`), production `TimerClient`, also bound by `ProcessBindings`, so a deadline or a
 poll is a task a test fires itself — and the EXIT — `ProcessExitApi` / `ProcessExitClient`, through which
 `runMain` ends a bin, so a feature test runs a bin's top level in process.
+
+`MachineApi` also owns executable content identity, atomic independent COW/copy provisioning, actual
+Claude-session ancestor identification and conservative process dependency inspection. macOS uses
+native `cp -c -p` (clonefile with normal-copy fallback); other platforms use Node's FICLONE request.
+Executable staging is private and never executed. Replacements never mutate a source/shared inode.

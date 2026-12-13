@@ -5,8 +5,8 @@ import type { ClaudeSettings, HookCommand, HookEntry } from './settings-shape';
  * manages beside its two PreToolUse guard hooks, and the ONE place its spelling is defined.
  *
  * ─── What it is for ───────────────────────────────────────────────────────────────────────────────────
- * #1483 names a `wp-*` BUILD's node processes `wp-<repo>` by putting `~/.webpieces/bin/<repo>/` (a hard
- * link of node named `wp-<repo>` plus a `node` shim) first on the build's PATH. Everything an agent starts
+ * #1483 names a `wp-*` BUILD's node processes `wp-<repo>` by putting `~/.webpieces/process-names-v2/<runtime>/<name>/<generation>/bin`
+ * (an independent Node copy named `wp-<repo>` plus a `node` shim) first on the build's PATH. Everything an agent starts
  * DIRECTLY — `pnpm exec vitest`, `pnpm install`, a `pnpm nx serve` dev server holding 3 GB for a day —
  * still showed as `node`. This hook puts the same directory first on PATH for EVERY Bash command of the
  * session, so all of them show as `wp-<repo>` in Activity Monitor. A `wp-*` build inside the session still
@@ -63,7 +63,11 @@ export class SessionEnvRegistration {
     /** True unless the settings carry exactly one session-env entry, spelled exactly as this release spells it. */
     stale(settings: ClaudeSettings): boolean {
         const found = this.entries(settings);
-        return found.length !== 1 || found[0].matcher !== SESSION_ENV_MATCHER || found[0].command !== SESSION_ENV_COMMAND;
+        return (
+            found.length !== 1 ||
+            found[0].matcher !== SESSION_ENV_MATCHER ||
+            found[0].command !== SESSION_ENV_COMMAND
+        );
     }
 
     /**
@@ -78,7 +82,10 @@ export class SessionEnvRegistration {
             const rest = entry.hooks.filter((h: HookCommand): boolean => !this.ours(h));
             if (rest.length > 0) kept.push({ ...entry, hooks: rest });
         }
-        kept.push({ matcher: SESSION_ENV_MATCHER, hooks: [{ type: 'command', command: SESSION_ENV_COMMAND }] });
+        kept.push({
+            matcher: SESSION_ENV_MATCHER,
+            hooks: [{ type: 'command', command: SESSION_ENV_COMMAND }],
+        });
         hooks[SESSION_START_EVENT] = kept;
         settings.hooks = hooks;
         return true;
@@ -104,5 +111,8 @@ export class SessionEnvRegistration {
 
 /** One SessionStart command that runs the session-env bin. Data-only. */
 class SessionEntry {
-    constructor(readonly matcher: string, readonly command: string) {}
+    constructor(
+        readonly matcher: string,
+        readonly command: string,
+    ) {}
 }

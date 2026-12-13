@@ -12,14 +12,9 @@ import { toError } from '@webpieces/tooling-common/to-error';
  * session `wp-<repo>` in Activity Monitor (#1493). Registered by session-env-registration.ts, which carries
  * the documentation the mechanism rests on.
  *
- * It makes (or confirms) `~/.webpieces/bin/<repo>/` through the SAME `NodeProcessName` a `wp-*` build uses,
- * then appends a PATH line to `$CLAUDE_ENV_FILE`, which Claude Code runs before every Bash command of the
- * session. Calling it on every session start also refreshes that directory's mtime, so an age-based prune of
- * `~/.webpieces/bin` sees the directory a live session points at as in use.
- *
- * FAILS OPEN, always: no env file, no link, an unwritable HOME — the session simply keeps plain `node`. The
- * line it writes is itself guarded (`[ -x <dir>/node ]`), so a directory removed mid-session drops out of
- * PATH instead of breaking `node`.
+ * It acquires an independent immutable runtime through NodeProcessName, shared with builds, then
+ * appends a guarded PATH line to CLAUDE_ENV_FILE. The actual Claude agent owns this env-file dependency;
+ * ordinary shell ancestors do not retain it. Failed provisioning leaves the session environment alone.
  */
 @injectable()
 export class SessionEnvHook {
@@ -30,7 +25,10 @@ export class SessionEnvHook {
         const envFile = env['CLAUDE_ENV_FILE'] ?? '';
         if (envFile === '') return '';
         const projectDir = env['CLAUDE_PROJECT_DIR'] ?? '';
-        const named = this.nodeName.ensure(this.nodeName.repoName(projectDir === '' ? cwd : projectDir));
+        const named = this.nodeName.ensure(
+            this.nodeName.repoName(projectDir === '' ? cwd : projectDir),
+            'session',
+        );
         const text = new SessionEnvLine(named).render();
         fs.appendFileSync(envFile, text);
         return text;
@@ -43,13 +41,16 @@ export class SessionEnvLine {
 
     render(): string {
         const head = `# webpieces (#1493): node processes this session starts show as ${this.named.name} in Activity Monitor`;
-        if (this.named.failure !== '') return `${head} — NOT this session, they stay node: ${this.oneLine(this.named.failure)}\n`;
+        if (this.named.failure !== '')
+            return `${head} — NOT this session, they stay node: ${this.oneLine(this.named.failure)}\n`;
         const dir = `'${this.named.dir.replace(/'/g, `'\\''`)}'`;
         // Idempotent (the env file may be evaluated by a shell that already ran it) and guarded (a pruned
         // directory falls out of PATH rather than leaving a dangling `node`). A `wp-*` build prepends its own
         // directory in front of this one, so the build's more specific name wins.
-        return `${head}; a wp-* build still prepends its own name.\n` +
-            `if [ -x ${dir}/node ]; then case ":$PATH:" in *:${dir}:*) ;; *) PATH=${dir}:"$PATH"; export PATH ;; esac; fi\n`;
+        return (
+            `${head}; a wp-* build still prepends its own name.\n` +
+            `if [ -x ${dir}/node ]; then case ":$PATH:" in *:${dir}:*) ;; *) PATH=${dir}:"$PATH"; export PATH ;; esac; fi\n`
+        );
     }
 
     private oneLine(text: string): string {
