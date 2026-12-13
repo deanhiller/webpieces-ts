@@ -10,7 +10,11 @@ export class TargetExperimentPolicy {
         if (root === null || root === path.dirname(loaded.configPath ?? '')) return;
         const file = path.join(root, 'webpieces.config.json');
         if (!fs.existsSync(file)) {
-            if (loaded.commands.startWork.experiment !== undefined)
+            if (
+                loaded.commands.startWork.experiment !== undefined ||
+                loaded.commands.startWork.uxReview !== undefined ||
+                loaded.prGate.uxReview !== undefined
+            )
                 throw new InformAiError(
                     `Target-worktree experiment needs its own ${file}; main policy cannot select another tree.`,
                 );
@@ -23,7 +27,8 @@ export class TargetExperimentPolicy {
         if (
             start?.experiment !== undefined ||
             start?.uxReview !== undefined ||
-            loaded.commands.startWork.experiment !== undefined
+            loaded.commands.startWork.experiment !== undefined ||
+            loaded.commands.startWork.uxReview !== undefined
         )
         {
             const targetConfig = loadAndValidate(root);

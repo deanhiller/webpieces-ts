@@ -158,6 +158,42 @@ describe('target worktree experiment policy through real hook application DAG', 
             expect((await hook(primary, worktree, harness, true)).code).toBe(0);
         },
     );
+    it.each(['claude/start-work', 'codex/start-work', 'claude/pr-gate', 'codex/pr-gate'])(
+        'resolves %s target policy when only primary UX is experimental',
+        async (selection: string) => {
+            const [harness, stage] = selection.split('/');
+            const primary = specTempDirs.makeReal('wp-ux-only-target-');
+            const worktree = path.join(primary, '.claude/worktrees/selected');
+            checkoutLayout.primaryWithWorktree(primary, worktree, 'dean/selected');
+            checkoutLayout.checkoutBranch(primary, 'dean/other');
+            config(primary, 'dean/selected');
+            config(worktree, 'dean/selected');
+            for (const root of [primary, worktree]) {
+                const file = path.join(root, 'webpieces.config.json');
+                const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+                const start = raw.commands['start-work'];
+                delete start.experiment;
+                if (root === primary)
+                    raw.commands[stage].uxReview = {
+                        mode: 'ON', onWhileOnBranch: null,
+                        reviewerAgents: 1, maxReviewerRounds: 2,
+                    };
+                else start.maxDesignRounds = 0;
+                fs.writeFileSync(file, JSON.stringify(raw));
+            }
+            fs.writeFileSync(
+                path.join(primary, '.git/config'),
+                `[wpwork "gh-1555"]\n phase = DESIGN_REVIEW\n kind = feature\n designDir = ${worktree}/.webpieces/design-review/task\n originalBranch = dean/selected\n[branch "dean/selected"]\n wpTicket = gh-1555\n`,
+            );
+            const ordinary = await hook(primary, worktree, harness, false);
+            if (stage === 'start-work') expect(ordinary.code).toBe(0);
+            else expect(ordinary.bytes).toContain('Design review of gh-1555 is open');
+            fs.rmSync(path.join(worktree, 'webpieces.config.json'));
+            expect((await hook(primary, worktree, harness, false)).bytes).toContain(
+                'Target-worktree experiment needs its own',
+            );
+        },
+    );
     it.each(['claude', 'codex'])(
         'keeps optional telemetry inert for inactive %s UX and strict for active/legacy selection',
         async (harness: string) => {
