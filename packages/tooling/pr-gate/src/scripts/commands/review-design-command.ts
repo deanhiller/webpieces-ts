@@ -1,5 +1,5 @@
 import * as fs from 'fs';
-import { ReviewPoolContract } from '@webpieces/rules-config';
+import { ReviewPools, ReviewPoolContract } from '@webpieces/rules-config';
 import { ReviewPoolPlanner } from '../workflow/review-pool-planner';
 import * as path from 'path';
 import { injectable, bindingScopeValues } from 'inversify';
@@ -257,25 +257,7 @@ export class ReviewDesignCommand {
         const briefings = this.briefingBuilder.buildDesign(loc.tree, checklists, anchor, prGate);
         fs.rmSync(loc.instructionsDir, { recursive: true, force: true }); // stale instructions read as current are worse than none
         fs.mkdirSync(loc.instructionsDir, { recursive: true });
-        for (const b of briefings) {
-            b.round = round;
-            b.maxRounds = startWork.maxDesignRounds;
-            if (pools) {
-                const name = pools.assignments[b.checklistId];
-                b.reviewPool = name;
-                b.poolRound = pools[name].round;
-                b.poolLimit = pools[name].limit;
-                b.poolAgents = pools[name].agents;
-            }
-            b.verdictPath = this.reviewJson.checklistResultPath(anchor, b.checklistId, round);
-            fs.writeFileSync(
-                path.join(
-                    loc.instructionsDir,
-                    this.reviewerInstructions.fileNameFor(b.checklistId),
-                ),
-                this.reviewerInstructions.render(b),
-            );
-        }
+        this.writeInstructions(loc, briefings, round, startWork, pools);
         const ids = briefings.map((b: ReviewerBriefing): string => b.checklistId);
         const receipt = new ReviewStageReceipt(hash, true, '', '', ids);
         for (const id of ids) receipt.scopeHashes[id] = hash;
@@ -313,4 +295,26 @@ export class ReviewDesignCommand {
             ),
         );
     }
+    private writeInstructions(
+        loc: DesignLocation,
+        briefings: ReviewerBriefing[],
+        round: number,
+        startWork: StartWorkConfig,
+        pools: ReviewPools | undefined,
+    ): void {
+        for (const b of briefings) {
+            b.round = round;
+            b.maxRounds = startWork.maxDesignRounds;
+            new ReviewPoolPlanner().bindBriefing(b, pools);
+            b.verdictPath = this.reviewJson.checklistResultPath(loc.designPath, b.checklistId, round);
+            fs.writeFileSync(
+                path.join(
+                    loc.instructionsDir,
+                    this.reviewerInstructions.fileNameFor(b.checklistId),
+                ),
+                this.reviewerInstructions.render(b),
+            );
+        }
+    }
+
 }

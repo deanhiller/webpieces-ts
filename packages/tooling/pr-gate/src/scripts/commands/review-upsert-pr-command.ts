@@ -126,9 +126,7 @@ export class ReviewUpsertPrCommand {
         writeTemplate(repoRoot, 'webpieces.git-workflow.md');
         writeTemplate(repoRoot, 'webpieces.review-checklists.md');
         const featureName = await this.aiBranchName.getFeatureName();
-        const loaded = loadAndValidate(repoRoot);
-        new DesignPhaseGate().assert(repoRoot, loaded.commands.startWork);
-        const config = loaded.prGate;
+        const config = new DesignPhaseGate().load(repoRoot);
 
         const capturedAuthors = await this.preflightPolicy(repoRoot, featureName, config);
 
@@ -450,13 +448,7 @@ export class ReviewUpsertPrCommand {
         for (const b of briefings) {
             b.round = plan.round;
             b.maxRounds = plan.maxRounds;
-            if (plan.pools) {
-                const pool = plan.pools.assignments[b.checklistId];
-                b.reviewPool = pool;
-                b.poolRound = plan.pools[pool].round;
-                b.poolLimit = plan.pools[pool].limit;
-                b.poolAgents = plan.pools[pool].agents;
-            }
+            new ReviewPoolPlanner().bindBriefing(b, plan.pools);
             b.verdictPath = this.reviewJsonService.checklistResultPath(
                 scan.summaryPath,
                 b.checklistId,

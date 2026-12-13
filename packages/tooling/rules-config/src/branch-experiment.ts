@@ -60,6 +60,15 @@ export class BranchExperimentConfig {
               );
     }
 
+    // webpieces-disable no-any-unknown -- one external command section; values are narrowed by the same UX owner
+    uxSection(section: Record<string, unknown>, label: string): string[] {
+        const errors = this.errors(section['uxReview'], `${label}.uxReview`, true);
+        const checklists = section['checklists'];
+        if (Array.isArray(checklists) && checklists.some((entry): boolean => entry?.reviewerPool === 'ux') && section['uxReview'] === undefined)
+            errors.push('Selected reviewerPool:ux requires explicit uxReview mode, exact branch, reviewerAgents and maxReviewerRounds.');
+        return errors;
+    }
+
     // webpieces-disable no-any-unknown -- opaque consumer configuration narrowed field by field
     errors(value: unknown, label: string, ux = false): string[] {
         if (value === undefined) return [];

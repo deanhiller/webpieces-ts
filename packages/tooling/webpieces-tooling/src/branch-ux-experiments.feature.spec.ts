@@ -1,3 +1,4 @@
+import { specTempDirs } from '@webpieces/tooling-testkit';
 import { ReviewPoolContract } from '@webpieces/rules-config';
 import 'reflect-metadata';
 import * as fs from 'fs';
@@ -102,6 +103,7 @@ describe('exact original branch experiments and independent pools through shippe
         config((commands): void => {
             commands['pr-gate'].uxReview.mode = 'OFF';
         });
+        fs.rmSync(path.join(dir, 'visual-application.json'));
         f.publishing();
         expect((await f.finish()).error).toBe('');
         const audit = JSON.parse(
@@ -115,10 +117,30 @@ describe('exact original branch experiments and independent pools through shippe
         config((commands): void => {
             commands['pr-gate'].uxReview.mode = 'ON';
         });
+        f.manifest();
         const result = await f.cli('wp-review-upsert-pr', ['gh', '1544']);
         expect(result.error).toBe('');
         expect(receipt().pools.ux.round).toBe(1);
         expect((await f.finish()).code).toBe(1);
+    });
+    it('retains selected pool budgets and original verdicts through sanctioned update', async () => {
+        await f.implementation();
+        await f.verdict('engineering');
+        await f.verdict('visual', 'green', 'mock-ux', f.evidence());
+        const dir = path.dirname(f.prAnchor);
+        const policy = fs.readFileSync(path.join(dir, 'review-selection-round1.json'), 'utf8');
+        const engineering = fs.readFileSync(path.join(dir, 'review-round1-engineering.provenance.json'), 'utf8');
+        vi.stubEnv('TMPDIR', specTempDirs.makeReal('wp-pool-update-'));
+        f.repo.commitAll('sanctioned selected pool update');
+        expect((await f.sanctionedUpdate()).code).toBeNull();
+        expect((await f.cli('wp-review-upsert-pr', ['gh', '1544'])).error).toBe('');
+        expect(receipt().pools.originalBranch).toBe(branch);
+        expect(receipt().pools.engineering.round).toBe(1);
+        expect(receipt().pools.ux.round).toBe(1);
+        expect(fs.readFileSync(path.join(dir, 'review-selection-round1.json'), 'utf8')).toBe(policy);
+        expect(fs.readFileSync(path.join(dir, 'review-round1-engineering.provenance.json'), 'utf8')).toBe(engineering);
+        f.publishing();
+        expect((await f.finish()).error).toBe('');
     });
     it('preserves final UX ORANGE as incomplete despite author fixes', async () => {
         await f.implementation();
@@ -222,6 +244,26 @@ describe('exact original branch experiments and independent pools through shippe
             f.publishing();
             expect((await f.finish()).error).toBe('');
             expect(receipt().pools.ux.round).toBe(1);
+        },
+    );
+    it.each(['OFF', 'nonmatching'])(
+        'finishes ordinary engineering without fresh GUI inputs when UX is %s',
+        async (selection: string) => {
+            config((commands): void => {
+                commands['start-work'].experiment.mode = 'OFF';
+                commands['pr-gate'].uxReview.mode = selection === 'OFF' ? 'OFF' : 'ON';
+                if (selection === 'nonmatching')
+                    commands['pr-gate'].uxReview.onWhileOnBranch = 'another/task';
+            });
+            for (const name of ['visual-scope.json', 'visual-expectations.json'])
+                fs.rmSync(path.join(f.dir, name));
+            f.beginImplementation();
+            f.currentActor = 'mock-author';
+            expect((await f.cli('wp-review-upsert-pr', ['gh', '1544'])).error).toBe('');
+            expect(receipt().reviewersBriefed).toEqual(['engineering']);
+            expect((await f.verdict('engineering')).error).toBe('');
+            f.publishing();
+            expect((await f.finish()).error).toBe('');
         },
     );
     it('keeps engineering gating active during explicit UX OFF', async () => {

@@ -168,11 +168,7 @@ export class ReviewPolicyGate {
                     ),
                 ),
             );
-        const disabled = new Set(new ExperimentDeactivation().disabled(anchor, new ReviewStageReceiptService(new ReviewJsonService()).readIn(path.dirname(anchor))));
-        const dedicated = records.filter(
-            (record): boolean =>
-                !disabled.has(record.id) && reader.policy(anchor, record.id, record.round).reviewerAssignment === 'dedicated',
-        );
+        const dedicated = this.dedicated(anchor, records);
         const observed =
             dedicated.length > 0 ? new ReviewIdentityStampService().observedAuthors(cwd) : [];
         for (const record of dedicated) {
@@ -197,6 +193,15 @@ export class ReviewPolicyGate {
                     );
         }
         this.assertCapacity(anchor, records);
+    }
+
+    private dedicated(anchor: string, records: ActorVerdict[]): ActorVerdict[] {
+        const reader = new ReviewContractSelection();
+        const disabled = new Set(new ExperimentDeactivation().disabled(anchor, new ReviewStageReceiptService(new ReviewJsonService()).readIn(path.dirname(anchor))));
+        return records.filter(
+            (record): boolean =>
+                !disabled.has(record.id) && reader.policy(anchor, record.id, record.round).reviewerAssignment === 'dedicated',
+        );
     }
 
     private assertCapacity(anchor: string, records: ActorVerdict[]): void {

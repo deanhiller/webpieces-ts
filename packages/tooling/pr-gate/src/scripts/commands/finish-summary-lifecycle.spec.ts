@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { MockGitProcessApi, MockNativeProcessApi, specTempDirs } from '@webpieces/tooling-testkit';
 import { AtomicFile, GitResultDto } from '@webpieces/tooling-common';
 import {
+    START_WORK_NOT_CONFIGURED,
     PrGateConfig,
     RequiredChecklist,
     ReviewerAgentPolicy,
@@ -50,7 +51,7 @@ function scriptedGh(): MockNativeProcessApi {
 }
 vi.mock('@webpieces/rules-config', async (original) => ({
     ...(await original<typeof import('@webpieces/rules-config')>()),
-    loadAndValidate: () => ({ prGate: state.config }),
+    loadAndValidate: () => ({ prGate: state.config, commands: { startWork: START_WORK_NOT_CONFIGURED } }),
     writeTemplate: vi.fn(),
 }));
 
@@ -70,6 +71,7 @@ class Fixture {
     rounds = new ReviewRoundStateService(this.reviewJson, this.provenance, new AtomicFile(), this.git);
     required = new RequiredChecklist('ticket', new ReviewerAgentPolicy('reviewer', 1), '', []);
     scan = seam<ChecklistScan>({
+        experimentDisabledIds: [],
         applicable: [this.required],
         reviewed: [this.required],
         defined: [],

@@ -25,7 +25,10 @@ export class TargetExperimentPolicy {
             start?.uxReview !== undefined ||
             loaded.commands.startWork.experiment !== undefined
         )
-            loaded.commands.startWork = loadAndValidate(root).commands.startWork;
+        {
+            const targetConfig = loadAndValidate(root);
+            loaded.commands.startWork = targetConfig.commands.startWork;
+        }
     }
 }
 

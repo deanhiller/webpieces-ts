@@ -179,7 +179,7 @@ export class WriteReviewCommand {
             ? ` This is the FINAL round: there is no re-review, so you may NOT mark ${VERDICT_RED} — mark every must-fix finding ${VERDICT_ORANGE}.`
             : '';
         process.stdout.write(
-            `✅ "${id}" may be reviewed: this is ${this.roundLabel(receipt, id)}.${final} ` +
+            `✅ "${id}" may be reviewed: this is ${receipt.pools ? this.roundLabel(receipt, id) : `review round ${receipt.round} of at most ${receipt.maxReviewerRounds}`}.${final} ` +
                 `Review it, then submit with pnpm ${WRITE_REVIEW_BIN} --checklist ${id}${place.stageFlag}.\n`,
         );
     }

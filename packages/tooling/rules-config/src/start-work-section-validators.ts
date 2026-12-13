@@ -72,15 +72,7 @@ export function validateStartWorkSection(section: unknown, repoRoot?: string): s
     const s = section as Record<string, unknown>;
     const errors: string[] = unknownKeyErrors(s, START_WORK_FIELDS, TAG);
     errors.push(...new BranchExperimentConfig().errors(s['experiment'], `${TAG}.experiment`));
-    errors.push(...new BranchExperimentConfig().errors(s['uxReview'], `${TAG}.uxReview`, true));
-    if (
-        Array.isArray(s['checklists']) &&
-        s['checklists'].some((entry): boolean => entry?.reviewerPool === 'ux') &&
-        s['uxReview'] === undefined
-    )
-        errors.push(
-            'Selected reviewerPool:ux requires explicit uxReview mode, exact branch, reviewerAgents and maxReviewerRounds.',
-        );
+    errors.push(...new BranchExperimentConfig().uxSection(s, TAG));
     const rounds = s[MAX_DESIGN_ROUNDS];
     if (
         s['experiment'] &&

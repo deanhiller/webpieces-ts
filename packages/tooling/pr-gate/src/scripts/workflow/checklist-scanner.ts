@@ -23,7 +23,7 @@ import {
     VerdictProvenanceService,
     VerdictStanding,
 } from './verdict-provenance';
-import { ReviewStageReceiptService } from './review-stage-receipt';
+import { ReviewStageReceipt, ReviewStageReceiptService } from './review-stage-receipt';
 import { ReviewRoundStateService } from './review-round-state';
 import { ExperimentDeactivation } from './experiment-deactivation';
 import { ReviewPolicyGate } from './review-policy-gate';
@@ -336,16 +336,20 @@ export class ChecklistScanner {
         scan.applicable = judged.applicable;
         if (historical !== null)
             new ReviewPolicyGate().applyHistorical(summaryPath, scan.applicable);
-        const disabled = new Set(new ExperimentDeactivation().disabled(summaryPath, historical));
+        this.applyDeactivation(scan, historical);
+        scan.scopeHashes = await this.scopeHasher.hashes(repoRoot, basis, scan.applicable);
+        scan.notBriefed = judged.notBriefed;
+        return this.assessScan(repoRoot, scan, opts);
+    }
+
+    private applyDeactivation(scan: ChecklistScan, receipt: ReviewStageReceipt | null): void {
+        const disabled = new Set(new ExperimentDeactivation().disabled(scan.summaryPath, receipt));
         scan.experimentDisabledIds = [...disabled];
         scan.applicable = scan.applicable.filter((entry): boolean => !disabled.has(entry.id));
         if (disabled.size > 0)
             process.stdout.write(
                 `Experiment disabled/incomplete (deactivation makes no independent acceptance claim): ${[...disabled].join(', ')}. Original evidence retained.\n`,
             );
-        scan.scopeHashes = await this.scopeHasher.hashes(repoRoot, basis, scan.applicable);
-        scan.notBriefed = judged.notBriefed;
-        return this.assessScan(repoRoot, scan, opts);
     }
 
     private async assessScan(

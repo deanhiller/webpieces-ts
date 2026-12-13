@@ -7,6 +7,7 @@ import {
     ReviewPoolContract,
     ReviewPools,
     ReviewerPoolName,
+    ReviewerBriefing,
     BranchExperiment,
 } from '@webpieces/rules-config';
 import { InformAiError } from '@webpieces/tooling-common';
@@ -75,6 +76,15 @@ export class ReviewPoolPlanner {
         const result: Record<string, ReviewerPoolName> = {};
         for (const entry of checklists) result[entry.id] = entry.reviewerPool ?? 'engineering';
         return result;
+    }
+
+    bindBriefing(briefing: ReviewerBriefing, pools: ReviewPools | undefined): void {
+        if (pools === undefined) return;
+        const budget = new ReviewPoolContract().budget(pools, briefing.checklistId);
+        briefing.reviewPool = pools.assignments[briefing.checklistId];
+        briefing.poolRound = budget.round;
+        briefing.poolLimit = budget.limit;
+        briefing.poolAgents = budget.agents;
     }
 
 }

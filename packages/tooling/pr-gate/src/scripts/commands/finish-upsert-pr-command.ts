@@ -183,9 +183,7 @@ export class FinishUpsertPrCommand {
         // 1. REQUIRE stage ② — see assertStageTwoRan. Returns true when its receipt covers THIS commit,
         //    which is what lets the build gate below be skipped rather than re-run for a foregone answer.
         const featureName = await this.aiBranchName.getFeatureName();
-        const loaded = loadAndValidate(repoRoot);
-        new DesignPhaseGate().assert(repoRoot, loaded.commands.startWork);
-        const config = loaded.prGate;
+        const config = new DesignPhaseGate().load(repoRoot);
         const buildAlreadyGreen = await this.assertStageTwoRan(repoRoot);
 
         // 2. REQUIRE the AI-authored summary.json (throws InformAiError with the schema if missing/invalid).
@@ -438,9 +436,7 @@ export class FinishUpsertPrCommand {
         required: readonly RequiredChecklist[],
         scan: ChecklistScan,
     ): Promise<DashboardInput> {
-        const loaded = loadAndValidate(repoRoot);
-        new DesignPhaseGate().assert(repoRoot, loaded.commands.startWork);
-        const config = loaded.prGate;
+        const config = new DesignPhaseGate().load(repoRoot);
         const forkPoint = await this.gitOut(['merge-base', 'origin/main', 'HEAD']);
         const featureHead = await this.gitOut(['rev-parse', 'HEAD']);
         const mainHead = await this.gitOut(['rev-parse', 'origin/main']);

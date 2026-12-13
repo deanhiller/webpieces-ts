@@ -5,7 +5,7 @@ import { ReviewStageReceiptService } from './review-stage-receipt';
 import * as fs from 'fs';
 import * as path from 'path';
 import { injectable, bindingScopeValues } from 'inversify';
-import { StartWorkConfig, VisualReviewContract, loadAndValidate } from '@webpieces/rules-config';
+import { PrGateConfig, StartWorkConfig, VisualReviewContract, loadAndValidate } from '@webpieces/rules-config';
 import { PHASE_IMPLEMENT, PHASE_DESIGN_UX_DISABLED, WorkRecordService } from '@webpieces/repo-workflow-core';
 import { DesignDoc } from './design-doc';
 import { DesignLocation } from './design-locator';
@@ -53,6 +53,12 @@ export class DesignPhase {
 
 /** New experiments agree at CLI publication and hook edit boundaries; legacy governance is unchanged. */
 export class DesignPhaseGate {
+    load(root: string): PrGateConfig {
+        const loaded = loadAndValidate(root);
+        this.assert(root, loaded.commands.startWork);
+        return loaded.prGate;
+    }
+
     root(cwd: string, configuredRoot: string): void {
         const actual = gitCheckout.facts(cwd).toplevel;
         if (actual === null || path.resolve(actual) === path.resolve(configuredRoot)) return;
@@ -67,6 +73,15 @@ export class DesignPhaseGate {
         const record = branch === null ? null : new WorkRecordReader().forBranch(root, branch);
         const uxOff = record?.phase === PHASE_DESIGN_UX_DISABLED && config.uxReview?.mode === 'OFF';
         if (record?.phase === PHASE_IMPLEMENT || uxOff) return;
-        throw new InformAiError(`Experimental design is ${record?.phase ?? 'unregistered'} for ${branch ?? 'unknown branch'}. Resume its original design with wp-review-design/wp-finish-design, or explicitly set the design experiment mode OFF and run wp-finish-design. Original counters and findings remain; ordinary engineering/build gates are not waived.`);
+        const ticket = record?.ticketArgs() ?? '<tracker> <number>';
+        throw new InformAiError([
+            `Experimental design is ${record?.phase ?? 'unregistered'} for ${branch ?? 'unknown branch'}.`,
+            'Resume its original design; original counters and findings remain:',
+            `  pnpm wp-review-design ${ticket}`,
+            `  pnpm wp-finish-design ${ticket}`,
+            'Or explicitly set the design experiment mode OFF, then run:',
+            `  pnpm wp-finish-design ${ticket}`,
+            'Ordinary engineering/build gates remain active.',
+        ].join('\n'));
     }
 }

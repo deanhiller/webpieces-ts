@@ -417,9 +417,9 @@ export class ReviewReport {
      */
     private nextSteps(input: ReviewReportInput): string {
         if (input.pools && input.roundAction === ROUND_ACTION_FIX)
-            return `Fix findings from event ${input.round}: ${input.redChecklistIds.join(', ')}. Commit and run wp-write-review-fixes, then wp-review-upsert-pr. Only participating pools may advance within their frozen limits.\n`;
+            return `Fix findings from event ${input.round}: ${input.redChecklistIds.join(', ')}. Commit and run pnpm wp-write-review-fixes, then pnpm wp-review-upsert-pr ${input.ticketArgs}. Only participating pools may advance within their frozen limits.\n`;
         if (input.pools && input.roundAction === ROUND_ACTION_RECORD)
-            return `Record committed findings for event ${input.round} with wp-write-review-fixes, then wp-review-upsert-pr; pool counters above are authoritative.\n`;
+            return `Record committed findings for event ${input.round} with pnpm wp-write-review-fixes, then pnpm wp-review-upsert-pr ${input.ticketArgs}; pool counters above are authoritative.\n`;
         if (input.roundAction === ROUND_ACTION_FIX)
             return this.roundText.fixStep(
                 input.round,
