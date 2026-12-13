@@ -1,3 +1,5 @@
+import { VisualReviewScope } from './visual-review-data';
+
 /** Generated instructions for the existing optional visual contract. */
 export class VisualReviewInstructions {
     // webpieces-disable no-any-unknown -- owner validated frozen record before rendering
@@ -11,7 +13,12 @@ export class VisualReviewInstructions {
             ...(frozen['independentAcceptance'] === true
                 ? [
                       `Client-authoritative independent expected inventory: ${JSON.stringify(frozen['expectations'])}. Compare every expected reference/page/decision; do not derive completeness from your submitted manifest.`,
-                      `Expected application shell/style/asset/source inventory: ${JSON.stringify(frozen['applicationManifest'])}. Each PR comparison.application must equal scope.expectedApplication, and actualRender.inputSha256 must match the frozen application manifest. Include observations.actions.`,
+                      `Expected application shell/style/asset/source inventory: ${JSON.stringify((frozen['scope'] as VisualReviewScope).expectedApplication)}. This client-authoritative expected inventory is not actual runtime evidence. Each PR comparison.application must equal scope.expectedApplication. Include observations.actions.`,
+                      ...(stage === 'pr'
+                          ? [
+                                `Actual implementation runtime capture manifest artifact: ${JSON.stringify(frozen['applicationManifest'])}. actualRender.inputSha256 must match this frozen application manifest.`,
+                            ]
+                          : []),
                       'Reference authority and availability are explicit: composition and theme-controls are separate. An inaccessible required approved reference is incomplete; never downgrade it to context. Final ORANGE cannot close by author self-certification under this selected independent policy.',
                   ]
                 : []),

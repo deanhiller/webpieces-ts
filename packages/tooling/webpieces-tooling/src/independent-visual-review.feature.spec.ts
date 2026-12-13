@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import * as fs from 'fs';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { VisualComparison, VisualDecision } from '@webpieces/rules-config';
+import { VisualComparison, VisualDecision, VisualReviewContract } from '@webpieces/rules-config';
 import { specTempDirs } from '@webpieces/tooling-testkit';
 import { CapturedOutput, PrGateFeature } from '../../pr-gate/src/__tests__/feature-harness';
 import {
@@ -555,6 +555,39 @@ describe('client-selected independent visual acceptance through hook and CLI', (
             'browser and mobile',
         ])
             expect(text).toContain(phrase);
+    });
+    it('briefs expected application inventory in design and PR separately from runtime capture', async () => {
+        await f.implementation();
+        const expected = f.scope.expectedApplication!;
+        expect(expected.shell.path).not.toBe('');
+        expect(expected.shell.sha256).toMatch(/^[a-f0-9]{64}$/);
+        expect(expected.globalStyles).not.toHaveLength(0);
+        expect(expected.assets).not.toHaveLength(0);
+        expect(expected.sourcePaths).not.toHaveLength(0);
+        const design = fs.readFileSync(
+            path.join(f.dir, 'instructions/visual.instructions.md'),
+            'utf8',
+        );
+        const pr = fs.readFileSync(
+            path.join(path.dirname(f.prAnchor), 'instructions/visual.instructions.md'),
+            'utf8',
+        );
+        for (const text of [design, pr]) {
+            expect(text).toContain(
+                `Expected application shell/style/asset/source inventory: ${JSON.stringify(expected)}.`,
+            );
+            expect(text).toContain('expected inventory is not actual runtime evidence');
+        }
+        const frozen = JSON.parse(
+            fs.readFileSync(new VisualReviewContract().frozenPath(f.prAnchor, 'visual', 1), 'utf8'),
+        );
+        expect(frozen.applicationManifest.path).toContain('visual-application');
+        expect(frozen.applicationManifest.sha256).toMatch(/^[a-f0-9]{64}$/);
+        expect(pr).toContain(
+            `Actual implementation runtime capture manifest artifact: ${JSON.stringify(frozen.applicationManifest)}.`,
+        );
+        expect(design).not.toContain('Actual implementation runtime capture manifest artifact:');
+        expect(design).not.toContain('actualRender.inputSha256 must match');
     });
     it.each(['mobile', 'browser'])('refuses missing actual %s pair', async (platform: string) => {
         await f.implementation();
