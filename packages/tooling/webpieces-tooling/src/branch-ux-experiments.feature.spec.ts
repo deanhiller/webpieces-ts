@@ -98,6 +98,85 @@ describe('exact original branch experiments and independent pools through shippe
         f.publishing();
         expect((await f.finish()).error).toBe('');
     });
+    it.each([false, true])('enforces UX-only design/PR with engineering0 and unmatched ordinary=%s', async (unmatched: boolean) => {
+        config((commands): void => {
+            for (const stage of ['start-work', 'pr-gate']) {
+                commands[stage].reviewerAgents = 0;
+                const engineering = commands[stage].checklists.find((entry): boolean => entry.id === 'engineering')!;
+                Reflect.set(engineering, 'patterns', ['unrelated/**']);
+                if (!unmatched)
+                    commands[stage].checklists = commands[stage].checklists.filter((entry): boolean => entry.id === 'visual');
+            }
+        });
+        expect((await f.brief()).error).toBe('');
+        expect(receipt().reviewersBriefed).toEqual(['visual']);
+        expect(receipt().pools.engineering).toEqual({ agents: 0, limit: 1, round: 0 });
+        expect(receipt().pools.ux).toEqual({ agents: 1, limit: 2, round: 1 });
+        expect((await f.finishDesign()).error).toContain('visual');
+        expect((await f.verdict('visual', 'green', 'mock-ux', f.evidence())).error).toBe('');
+        expect((await f.finishDesign()).error).toBe('');
+        f.beginImplementation();
+        f.manifest();
+        f.currentActor = 'mock-author';
+        expect((await f.cli('wp-review-upsert-pr', ['gh', '1544'])).error).toBe('');
+        expect(receipt().reviewersBriefed).toEqual(['visual']);
+        expect(receipt().pools.engineering.round).toBe(0);
+        f.publishing();
+        expect((await f.finish()).error).toContain('visual');
+        expect((await f.verdict('visual', 'red')).error).toBe('');
+        config((commands): void => { commands['pr-gate'].reviewerAgents = 1; });
+        expect((await f.repair()).error).toBe('');
+        expect((await f.cli('wp-review-upsert-pr', ['gh', '1544'])).error).toBe('');
+        expect(receipt().pools.engineering).toEqual({ agents: 0, limit: 1, round: 0 });
+        expect(receipt().reviewerAgentCap).toBe(0);
+        expect(receipt().pools.ux.round).toBe(2);
+        expect((await f.verdict('visual', 'green', 'mock-ux', f.evidence())).error).toBe('');
+        config((commands): void => { commands['pr-gate'].reviewerAgents = 0; });
+        expect((await f.finish()).error).toBe('');
+        const audit = JSON.parse(fs.readFileSync(path.join(path.dirname(f.prAnchor), 'provenance.json'), 'utf8'));
+        expect(audit.reviewers.some((entry): boolean => entry.id === 'visual')).toBe(true);
+        expect(capture.stdout).toContain('engineering 0 / cap 0; UX 1 / cap 1; total 1');
+    });
+    it.each(['design', 'pr'])('diagnoses required engineering0 capacity before selected %s UX work', async (stage: string) => {
+        if (stage === 'pr') {
+            await f.brief();
+            await f.verdict('engineering');
+            await f.verdict('visual', 'green', 'mock-ux', f.evidence());
+            await f.finishDesign();
+            f.beginImplementation();
+            f.manifest();
+        }
+        config((commands): void => {
+            commands[stage === 'pr' ? 'pr-gate' : 'start-work'].reviewerAgents = 0;
+        });
+        f.currentActor = 'mock-author';
+        const result = await f.cli(stage === 'pr' ? 'wp-review-upsert-pr' : 'wp-review-design', ['gh', '1544']);
+        expect(result.code).toBe(1);
+        expect(result.error).toContain('Selected engineering checklists require positive reviewerAgents');
+        expect(result.error).toContain(path.join(f.root, 'webpieces.config.json'));
+        expect(result.error).toContain(`original branch ${branch}`);
+        expect(result.error).toContain('engineering rounds 1; UX rounds 2');
+        expect(result.error).toContain('engineering');
+        expect(f.feature.processes.shellCalls).toHaveLength(0);
+    });
+    it('preserves legacy engineering0 suppression without any UX pool', async () => {
+        config((commands): void => {
+            for (const stage of ['start-work', 'pr-gate']) {
+                commands[stage].reviewerAgents = 0;
+                commands[stage].checklists = commands[stage].checklists.filter((entry): boolean => entry.id === 'engineering');
+                Reflect.deleteProperty(commands[stage], 'uxReview');
+            }
+            Reflect.deleteProperty(commands['start-work'], 'experiment');
+        });
+        expect((await f.cli('wp-review-design', ['gh', '1544'])).error).toBe('');
+        f.beginImplementation();
+        f.currentActor = 'mock-author';
+        expect((await f.cli('wp-review-upsert-pr', ['gh', '1544'])).error).toBe('');
+        expect(receipt().round).toBe(0);
+        expect(capture.stdout).toContain('ALL REVIEWERS SUPPRESSED');
+        f.publishing();
+        expect((await f.finish()).error).toBe('');
+    });
     it('carries engineering original identity/SHA while only UX advances to2', async () => {
         await f.implementation();
         expect((await f.verdict('engineering')).error).toBe('');
@@ -683,6 +762,7 @@ class ClientSwitch {
     maxReviewerRounds!: number;
 }
 class ClientStage {
+    reviewerAgents!: number;
     uxReview!: ClientSwitch;
     experiment!: ClientSwitch;
     checklists!: ClientChecklist[];
@@ -697,5 +777,5 @@ class PoolReceipt {
     maxReviewerRounds!: number;
     reviewerAgentCap!: number;
     reviewersBriefed!: string[];
-    pools!: { engineering: PoolCounter; ux: PoolCounter };
+    pools!: { engineering: PoolCounter; ux: PoolCounter; originalBranch: string };
 }

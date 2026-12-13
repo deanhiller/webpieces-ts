@@ -140,7 +140,11 @@ export class ReviewDesignCommand {
         write: (text: string) => void,
     ): Promise<void> {
         const required = this.requiredFor(startWork, declared);
-        new ReviewPolicyGate().capacity(required, startWork.reviewer.maxAgents);
+        new ReviewPolicyGate().capacity(
+            required,
+            startWork.reviewer.maxAgents,
+            `commands.start-work in ${path.join(loc.tree, 'webpieces.config.json')}; original branch ${startWork.uxReview?.originalBranch(loc.tree) ?? loc.branch}; engineering rounds ${startWork.maxDesignRounds}; UX rounds ${startWork.uxReview?.maxReviewerRounds ?? 'absent'}`,
+        );
         const skip = this.skipReason(startWork, doc, required);
         if (skip !== '') {
             this.phase.log(
@@ -229,7 +233,8 @@ export class ReviewDesignCommand {
         if (doc.declaredCount() < startWork.designReviewMinFiles) {
             return `the design declares ${doc.declaredCount()} path(s), below commands.start-work.designReviewMinFiles (${startWork.designReviewMinFiles})`;
         }
-        if (startWork.reviewer.maxAgents === 0) return 'commands.start-work.reviewerAgents is 0';
+        if (startWork.reviewer.maxAgents === 0 && !required.some((entry): boolean => entry.reviewerPool === 'ux'))
+            return 'commands.start-work.reviewerAgents is 0';
         if (required.length === 0)
             return 'no required design checklist in commands.start-work.checklists matches the declared paths';
         return '';

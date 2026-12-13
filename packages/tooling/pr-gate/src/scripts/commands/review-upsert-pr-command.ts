@@ -1,11 +1,13 @@
 import { DesignPhaseGate } from '../workflow/design-phase';
 import * as fs from 'fs';
+import * as path from 'path';
 import {
     loadAndValidate,
     writeTemplate,
     PrGateConfig,
     RepoRootFinder,
     RequiredChecklist,
+    ReviewPoolContract,
     ReviewerBriefing,
     ReviewerInstructionsService,
     ReviewJsonService,
@@ -229,9 +231,11 @@ export class ReviewUpsertPrCommand {
                 new ChecklistScanOptions(config.maxReviewerRounds, false, ''),
             );
             new ReviewPolicyGate().applyHistorical(early.summaryPath, early.applicable);
+            const originalPools = new ReviewPoolContract().read(historical?.pools);
             new ReviewPolicyGate().capacity(
                 early.applicable,
-                historical?.reviewerAgentCap || config.reviewer.maxAgents,
+                originalPools ? originalPools.engineering.agents : historical?.reviewerAgentCap || config.reviewer.maxAgents,
+                `commands.pr-gate in ${path.join(repoRoot, 'webpieces.config.json')}; original branch ${originalPools?.originalBranch ?? config.uxReview?.originalBranch(repoRoot) ?? 'ordinary'}; engineering rounds ${originalPools?.engineering.limit ?? config.maxReviewerRounds}; UX rounds ${originalPools?.ux.limit ?? config.uxReview?.maxReviewerRounds ?? 'absent'}`,
             );
             if (early.applicable.some((entry): boolean => entry.reviewerAssignment !== undefined))
                 return new ReviewPolicyGate().author(repoRoot);

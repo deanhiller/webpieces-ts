@@ -71,13 +71,16 @@ export function validateStartWorkSection(section: unknown, repoRoot?: string): s
     // webpieces-disable no-any-unknown -- narrowing the opaque start-work object from consumer JSON
     const s = section as Record<string, unknown>;
     const errors: string[] = unknownKeyErrors(s, START_WORK_FIELDS, TAG);
-    errors.push(...new BranchExperimentConfig().errors(s['experiment'], `${TAG}.experiment`));
+    const experiment = s['experiment'];
+    errors.push(...new BranchExperimentConfig().errors(experiment, `${TAG}.experiment`));
     errors.push(...new BranchExperimentConfig().uxSection(s, TAG));
     const rounds = s[MAX_DESIGN_ROUNDS];
     if (
-        s['experiment'] &&
-        Reflect.get(s['experiment'] as object, 'mode') === 'ON' &&
-        Number(rounds) < 1
+        experiment !== null &&
+        typeof experiment === 'object' &&
+        !Array.isArray(experiment) &&
+        Reflect.get(experiment, 'mode') === 'ON' &&
+        rounds === 0
     )
         errors.push(`${TAG}.experiment ON requires positive maxDesignRounds.`);
     if (!(MAX_DESIGN_ROUNDS in s)) {

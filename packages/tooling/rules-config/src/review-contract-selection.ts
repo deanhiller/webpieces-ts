@@ -65,7 +65,7 @@ export class ReviewContractSelection {
     policiesFrom(raw: Record<string, unknown>): Record<string, ReviewPolicy> {
         if (raw['reviewPolicyVersion'] === undefined && raw['reviewPolicies'] === undefined)
             return {};
-        new ReviewPoolContract().read(raw['pools']);
+        const pools = new ReviewPoolContract().read(raw['pools']);
         const value = raw['reviewPolicies'];
         if (
             raw['reviewPolicyVersion'] !== 1 ||
@@ -107,7 +107,7 @@ export class ReviewContractSelection {
         if (
             Object.keys(result).length > 0 &&
             (!Number.isInteger(raw['reviewerAgentCap']) ||
-                Number(raw['reviewerAgentCap']) < 1 ||
+                (pools ? raw['reviewerAgentCap'] !== pools.engineering.agents : Number(raw['reviewerAgentCap']) < 1) ||
                 !Array.isArray(raw['authorIdentities']) ||
                 raw['authorIdentities'].length === 0)
         )

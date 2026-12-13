@@ -21,17 +21,24 @@ import { ReviewerIdentity } from './reviewer-identity';
 
 /** Shared enforcement at briefing, submission, design finish and PR finish. */
 export class ReviewPolicyGate {
-    capacity(checklists: readonly RequiredChecklist[], cap: number): void {
+    capacity(checklists: readonly RequiredChecklist[], cap: number, policyLocation: string): void {
         const ux = checklists.filter((entry): boolean => entry.reviewerPool === 'ux');
         const engineering = checklists.filter((entry): boolean => entry.reviewerPool !== 'ux');
-        this.poolCapacity(engineering, cap, 'engineering');
-        if (ux.length > 0) this.poolCapacity(ux, ux[0].reviewer.maxAgents, 'ux');
+        const requiredEngineering = engineering.filter((entry): boolean => entry.required);
+        if (ux.length > 0 && cap === 0 && requiredEngineering.length > 0)
+            throw new InformAiError(
+                `Selected engineering checklists require positive reviewerAgents while the UX pool is active: ${requiredEngineering.map((entry): string => entry.id).join(', ')}. ` +
+                `${policyLocation}. Engineering cap ${cap}; UX cap ${ux[0].reviewer.maxAgents}. Set the named stage's reviewerAgents positive for those required engineering checks, or select only the intended UX checks. UX capacity cannot be borrowed for engineering.`,
+            );
+        this.poolCapacity(engineering, cap, 'engineering', policyLocation);
+        if (ux.length > 0) this.poolCapacity(ux, ux[0].reviewer.maxAgents, 'ux', policyLocation);
     }
 
     private poolCapacity(
         checklists: readonly RequiredChecklist[],
         cap: number,
         pool: string,
+        policyLocation: string,
     ): void {
         const selected = checklists.filter((entry): boolean => entry.required);
         const dedicated = selected.filter(
@@ -46,7 +53,7 @@ export class ReviewPolicyGate {
             throw new InformAiError(
                 `Selected ${pool} reviewer groups require ${minimum} distinct contexts, but reviewerAgents is ${cap}.` +
                     `Dedicated: ${dedicated.map((entry): string => entry.id).join(', ')}; shared: ${shared.map((entry): string => entry.id).join(', ') || '(none)'}. ` +
-                    'Choose sufficient capacity before starting this work; do not group dedicated checklists.',
+                    `${policyLocation}. Choose sufficient capacity before starting this work; do not group dedicated checklists.`,
             );
     }
 

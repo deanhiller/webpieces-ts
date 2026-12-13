@@ -110,6 +110,12 @@ with UX capacity one refuse before the build. Optional checklists remain optiona
 additional capacity. Follow the generated required roster exactly; never add optional reviewers in
 an unattended required-only run.
 
+Engineering `reviewerAgents: 0` can leave a selected UX-only review active: UX still briefs, enforces
+its own required identity/evidence, and advances only its own counter. An unmatched ordinary
+checklist cannot suppress that UX review. A matched required engineering checklist with zero
+engineering capacity is a configuration conflict; its error names the target config, original branch,
+stage and pool limits. Without a selected UX pool, legacy zero-capacity suppression is unchanged.
+
 The author, engineering reviewer and UX reviewer must be different actual harness contexts.
 Names, model labels, verdict counts and terminal labels do not establish this. The existing hook
 stamps and provenance enforce actual identity. One reviewer can submit several engineering verdicts;

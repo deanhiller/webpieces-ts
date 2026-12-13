@@ -312,6 +312,7 @@ export class ChecklistScanner {
         const selectedHistory = Object.keys(historical?.reviewPolicies ?? {}).length > 0;
         const projectDisabled =
             !selectedHistory &&
+            !matched.some((entry): boolean => entry.reviewerPool === 'ux') &&
             defined.some((d: ChecklistDefinition): boolean => d.reviewer.maxAgents === 0);
         const scan = new ChecklistScan(
             defined,
