@@ -31,6 +31,9 @@ automatically. No migration, archive, published PR or reviewer replay is require
 legacy receipt without `evidenceContracts` means that protocol selected no structured visual contract;
 today's configuration cannot retroactively add one. Existing verdicts, independent provenance,
 original reviewed SHA/scope, round limits and final ORANGE fix records keep their original meaning.
+Legacy workflows already on later rounds also carry earlier authenticated reviews without requiring
+selection snapshots that the original release never wrote. Continuing a permitted later round keeps
+that workflow on the legacy protocol; it does not opt it into current configuration requirements.
 
 New briefings carry `reviewContractVersion: 1` and explicit `evidenceContracts` selection. Existing
 explicit contract selections also remain authoritative. A versioned/policy-bearing receipt missing
