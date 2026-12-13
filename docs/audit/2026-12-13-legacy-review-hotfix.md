@@ -26,7 +26,9 @@ Regression coverage includes a completed legacy round 2 with carried round-1
 GREEN, unchanged verdict/provenance/fix bytes, rejection of edited verdicts,
 refusal of missing modern history, and the actual normal review-stage command
 advancing an old workflow to its originally permitted final round. The corrective
-PR must carry `Fixes #1559` into its actual squash body.
+PR must carry `Fixes #1559` into its actual squash body. The normal gate also
+caught incidental formatting in the emergency diff that pushed an existing
+recovery test over the method-length limit; its original formatting is restored.
 
 Independent verification of the correction is recorded separately by the same
 reviewer after the corrective build and briefing. The emergency incident's formal

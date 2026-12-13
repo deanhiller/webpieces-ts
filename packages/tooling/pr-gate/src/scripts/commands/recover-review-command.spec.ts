@@ -384,9 +384,7 @@ describe('recover an existing published review through the shipped program', () 
             expect(f.feature.processes.shellCalls).toHaveLength(1);
             expect(output.stdout).toContain('carried');
             expect(output.stdout).not.toContain('SPAWN');
-            expect(fs.existsSync(path.join(f.destination, 'review-round2-security.json'))).toBe(
-                false,
-            );
+            expect(fs.existsSync(path.join(f.destination, 'review-round2-security.json'))).toBe(false);
             expect(
                 fs.readFileSync(path.join(f.destination, 'review-round1-security.provenance.json')),
             ).toEqual(
