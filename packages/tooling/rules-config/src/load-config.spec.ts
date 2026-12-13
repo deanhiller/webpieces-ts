@@ -804,3 +804,54 @@ describe('target-scoped configuration diagnostics', () => {
         expect(() => loadAndValidate(client)).toThrow(`Config file: ${clientFile}`);
     });
 });
+
+
+describe('malformed experiment policy diagnostics through the public loader', () => {
+    function assertRepair(root: string, diagnosis: string): void {
+        let refusal: Error | undefined;
+        try {
+            loadAndValidate(root);
+        } catch (err: unknown) {
+            const error = toError(err);
+            refusal = error;
+        }
+        expect(refusal).toBeInstanceOf(ConfigRepairError);
+        expect(refusal!.message).toContain(diagnosis);
+        expect(refusal!.message).toContain(path.join(root, CONFIG_FILENAME));
+        expect((refusal as ConfigRepairError).cures[0].editFile).toBe(path.join(root, CONFIG_FILENAME));
+    }
+
+    it.each([true, 1, 'ON', false, 0, '', null, []])(
+        'keeps malformed experiment %j on the structured repair path',
+        (experiment) => {
+            const root = writeConfig(allRulesOff());
+            const file = path.join(root, CONFIG_FILENAME);
+            const document = JSON.parse(fs.readFileSync(file, 'utf8'));
+            document.commands['start-work'].experiment = experiment;
+            fs.writeFileSync(file, JSON.stringify(document));
+            assertRepair(root, '[start-work].experiment must be an object.');
+        },
+    );
+    it.each(['0', false, null, [], { valueOf: null, toString: null }])(
+        'does not coerce malformed ON design budget %j before validation',
+        (rounds) => {
+            const root = writeConfig(allRulesOff());
+            const file = path.join(root, CONFIG_FILENAME);
+            const document = JSON.parse(fs.readFileSync(file, 'utf8'));
+            document.commands['start-work'] = {
+                maxDesignRounds: rounds,
+                experiment: { mode: 'ON', onWhileOnBranch: null },
+            };
+            fs.writeFileSync(file, JSON.stringify(document));
+            assertRepair(root, 'must be a nonnegative integer');
+        },
+    );
+    it('still requires a positive budget for a well-shaped ON experiment', () => {
+        const root = writeConfig(allRulesOff());
+        const file = path.join(root, CONFIG_FILENAME);
+        const document = JSON.parse(fs.readFileSync(file, 'utf8'));
+        document.commands['start-work'].experiment = { mode: 'ON', onWhileOnBranch: null };
+        fs.writeFileSync(file, JSON.stringify(document));
+        assertRepair(root, 'experiment ON requires positive maxDesignRounds.');
+    });
+});

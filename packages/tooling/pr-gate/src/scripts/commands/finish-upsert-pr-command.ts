@@ -1,3 +1,6 @@
+import { DesignPhaseGate } from '../workflow/design-phase';
+import { WorkRecordReader, PHASE_DESIGN_DISABLED, PHASE_DESIGN_UX_DISABLED } from '@webpieces/repo-workflow-core';
+import { gitCheckout } from '@webpieces/tooling-common';
 import * as fs from 'fs';
 import * as path from 'path';
 import { loadAndValidate, prDirFor, summaryJsonPath, PrSummary, AddressedIssue, RequiredChecklist, ChecklistVerdict, writeTemplate, RepoRootFinder, ReviewJsonService, GateTokenService, VisualReviewContract, TICKET_ARGS } from '@webpieces/rules-config';
@@ -166,6 +169,7 @@ export class FinishUpsertPrCommand {
         // A /hotfix/ branch is published by wp-upsert-hotfix-pr, never by this stage (issue #1057).
         this.hotfixRedirect.assertNotHotfix('wp-finish-upsert-pr');
         const repoRoot = this.repoRootFinder.resolveRepoRoot(process.cwd());
+        new DesignPhaseGate().root(process.cwd(), repoRoot);
         const posted = await this.stageConsole.withCapture(repoRoot, FINISH_CONSOLE_LOG, (): Promise<PostedBranch> => this.runStage(repoRoot, ticket, priority));
         // The LAST step, after the capture has closed so the stage's console log is complete before it
         // moves: carry a linked worktree's state into the primary clone (issue #1530). Only when a PR
@@ -179,7 +183,7 @@ export class FinishUpsertPrCommand {
         // 1. REQUIRE stage ② — see assertStageTwoRan. Returns true when its receipt covers THIS commit,
         //    which is what lets the build gate below be skipped rather than re-run for a foregone answer.
         const featureName = await this.aiBranchName.getFeatureName();
-        const config = loadAndValidate(repoRoot).prGate;
+        const config = new DesignPhaseGate().load(repoRoot);
         const buildAlreadyGreen = await this.assertStageTwoRan(repoRoot);
 
         // 2. REQUIRE the AI-authored summary.json (throws InformAiError with the schema if missing/invalid).
@@ -424,8 +428,15 @@ export class FinishUpsertPrCommand {
     }
 
     // eslint-disable-next-line @typescript-eslint/max-params
-    private async computeDashboardInput(repoRoot: string, buildPassed: boolean, review: PrSummary, title: string, required: readonly RequiredChecklist[], scan: ChecklistScan): Promise<DashboardInput> {
-        const config = loadAndValidate(repoRoot).prGate;
+    private async computeDashboardInput(
+        repoRoot: string,
+        buildPassed: boolean,
+        review: PrSummary,
+        title: string,
+        required: readonly RequiredChecklist[],
+        scan: ChecklistScan,
+    ): Promise<DashboardInput> {
+        const config = new DesignPhaseGate().load(repoRoot);
         const forkPoint = await this.gitOut(['merge-base', 'origin/main', 'HEAD']);
         const featureHead = await this.gitOut(['rev-parse', 'HEAD']);
         const mainHead = await this.gitOut(['rev-parse', 'origin/main']);
@@ -445,6 +456,15 @@ export class FinishUpsertPrCommand {
         // body have to state HOW MANY reviewers were killed, because a suppressed 4 and an applicable 0
         // are different facts that both render as an empty `rows`. See DashboardInput.
         const input = new DashboardInput(title, gateResults, disables, buildPassed, forkPoint, featureHead, mainHead, review, rows, this.buildAffected.resolveBuildCommand(repoRoot), scan.suppressed.length, this.authorIdentity.resolve(review.model), false);
+        input.experimentDisabledIds = [...scan.experimentDisabledIds];
+        const workBranch = gitCheckout.branch(repoRoot);
+        const work = workBranch === null ? null : new WorkRecordReader().forBranch(repoRoot, workBranch);
+        if (work && [PHASE_DESIGN_DISABLED, PHASE_DESIGN_UX_DISABLED].includes(work.phase))
+            input.experimentDisabledIds.push(work.phase === PHASE_DESIGN_DISABLED ? 'design experiment' : 'design UX experiment');
+        input.reviewPools = this.receipts.read(
+            repoRoot,
+            await this.aiBranchName.getFeatureName(),
+        )?.pools;
         input.notBriefed = scan.notBriefed.map((r: RequiredChecklist): string => r.id);
         return input;
     }

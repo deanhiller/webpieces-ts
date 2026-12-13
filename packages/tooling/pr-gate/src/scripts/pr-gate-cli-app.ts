@@ -1,3 +1,4 @@
+import { GitProcessApi, InformAiError } from '@webpieces/tooling-common';
 import { RecoverReviewOptions } from './commands/recover-review-command';
 import {
     EmergencyHotfixCommand,
@@ -6,6 +7,8 @@ import {
 import * as path from 'path';
 
 import {
+    VisualEvidencePreflight,
+    VisualReviewContract,
     CliArgs,
     CliArgSet,
     CliExitError,
@@ -80,6 +83,7 @@ export class PrGateCliApp {
         private readonly workTicketArgs: WorkTicketArgs,
         private readonly escalation: PriorityEscalation,
         private readonly emergencyHotfix: EmergencyHotfixCommand,
+        private readonly gitProcess: GitProcessApi,
     ) {}
 
     async run(invocation: PrGateCliInvocation): Promise<void> {
@@ -105,11 +109,73 @@ export class PrGateCliApp {
     }
 
     private async dispatch(binName: string, invocation: PrGateCliInvocation): Promise<void> {
+        if (binName === 'wp-visual-evidence') {
+            await this.visualEvidence(invocation);
+            return;
+        }
         if (await this.dispatchUpdateCommand(binName, invocation)) return;
         if (await this.dispatchPrCommand(binName, invocation)) return;
         if (await this.dispatchRepoCommand(binName, invocation)) return;
         if (await this.dispatchReviewCommand(binName, invocation)) return;
         throw new CliExitError(2, `Unknown PR-gate command: ${binName}`);
+    }
+
+    private async visualEvidence(invocation: PrGateCliInvocation): Promise<void> {
+        const binName = 'wp-visual-evidence';
+        const args = this.parse(
+            invocation,
+            new CliUsage(
+                binName,
+                'Validate client-owned visual-v1 input structure without claiming reviewer inspection.',
+                [
+                    new CliFlag('--scope', 'Captured scope JSON path.', true),
+                    new CliFlag(
+                        '--expectations',
+                        'Independent client-authoritative expected inventory JSON path.',
+                        true,
+                    ),
+                    new CliFlag('--design', 'Original registered design.json path.', true),
+                    new CliFlag(
+                        '--captures',
+                        'Optional capture-index JSON to preflight real reference/actual pairs without inspection claims.',
+                        true,
+                    ),
+                    new CliFlag(
+                        '--manifest',
+                        'Optional current application source manifest JSON path.',
+                        true,
+                    ),
+                    new CliFlag('--head', 'Exact source HEAD for the manifest.', true),
+                    new CliFlag('--dirty', 'Source is dirty.'),
+                ],
+            ),
+        );
+        let head = args.has('--head') ? args.value('--head') : '';
+        let dirty = args.has('--dirty');
+        if (args.has('--manifest')) {
+            const actual = await this.gitProcess.run(['rev-parse', 'HEAD'], invocation.cwd);
+            const status = await this.gitProcess.run(['status', '--porcelain', '--untracked-files=all'], invocation.cwd);
+            if (!actual.ok || !status.ok) throw new InformAiError('Cannot establish current source HEAD/dirty for visual preflight.');
+            if (head !== '' && head !== actual.stdout.trim()) throw new InformAiError('Provided source HEAD differs from the actual target checkout.');
+            head = actual.stdout.trim();
+            if (dirty && status.stdout.trim() === '') throw new InformAiError('Provided dirty flag differs from the actual target checkout.');
+            dirty = status.stdout.trim() !== '';
+        }
+        const identity = new VisualReviewContract().workIdentity(
+            invocation.cwd,
+            args.value('--design'),
+        );
+        invocation.stdout.write(
+            new VisualEvidencePreflight().validate(
+                args.value('--scope'),
+                args.value('--expectations'),
+                identity,
+                args.has('--manifest') ? args.value('--manifest') : '',
+                head,
+                dirty,
+                args.has('--captures') ? args.value('--captures') : '',
+            ) + '\n',
+        );
     }
 
     private async dispatchUpdateCommand(

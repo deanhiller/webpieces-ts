@@ -162,3 +162,31 @@ This setting does not require extra merge authorization and does not override us
 When the user has requested landing, including through `$full-cycle` or `/full-cycle`, continue with
 `pnpm wp-land-pr` after the required checks. That command works with either value. GitHub permissions
 and merge requirements still apply.
+
+
+## Explicit branch/global design and UX experiments
+
+No new experiment activates on upgrade. `commands.start-work.experiment` is optional:
+`{"mode":"ON","onWhileOnBranch":"exact/original-task-branch"}`. The selector is REQUIRED
+when the block is present; `null` explicitly selects all attached Git branches. OFF wins over
+both selectors. `maxDesignRounds` remains an explicit positive design budget while ON; the
+existing seed of0 remains OFF. No glob or caller branch environment authorizes activation.
+
+Both `commands.start-work.uxReview` and `commands.pr-gate.uxReview` accept that same
+mode/selector plus explicit positive `reviewerAgents` and `maxReviewerRounds`. Assign only chosen
+checklists with `reviewerPool:"ux"` and `reviewerAssignment:"dedicated"`. Independent visual repair
+also selects the existing `repairAcceptance:"independent"` and `evidenceContract:"visual-v1"`.
+Ordinary engineering reviewerAgents/maxReviewerRounds remain separate. Engineering1/UX1 contexts
+with engineering1/UX2 rounds are supported without setting engineering capacity2. Follow the
+generated required counts/caps and do not add optional reviewers in a required-only workflow.
+
+Frozen pool counters count participating reviews, while event numbers only address immutable
+files. GREEN engineering carries its original SHA/identity through UX-only repairs. OFF releases
+only new experiment-specific gating and audits disabled/incomplete; it never asserts independent
+acceptance, rewrites past failures or resets consumed counters on ON. Legacy frozen selections,
+explicit-none, completed work and ordinary engineering/build gates retain their semantics.
+
+Client scripts collect evidence; `pnpm wp-visual-evidence --help` exposes structure-only preflight.
+It never writes inspected flags or reviewer verdicts. Public adoption examples and full hook/tree
+boundaries: https://github.com/deanhiller/webpieces-ts/blob/main/docs/branch-ux-experiments.md and
+https://github.com/deanhiller/webpieces-ts/blob/main/docs/client-visual-evidence.md .

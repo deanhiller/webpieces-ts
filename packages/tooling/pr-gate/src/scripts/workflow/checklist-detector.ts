@@ -139,6 +139,7 @@ export class ChecklistDetector {
                 t.def.required,
             );
             result.evidenceContract = t.def.evidenceContract;
+            result.reviewerPool = t.def.reviewerPool;
             result.reviewerAssignment = t.def.reviewerAssignment;
             result.repairAcceptance = t.def.repairAcceptance;
             return result;

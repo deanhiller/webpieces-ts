@@ -9,6 +9,10 @@ import { WorkRecordReader } from './work-record';
  * No work/design/review record is synthesized or changed. Every lookup is filesystem-only.
  */
 export class MergeWorkAssociation {
+    originalBranch(root: string, branch: string): string | null {
+        return this.ticket(root, branch) === null ? null : branch.slice(0, -'Squash'.length);
+    }
+
     ticket(root: string, branch: string): string | null {
         if (!branch.endsWith('Squash')) return null;
         const original = branch.slice(0, -'Squash'.length);

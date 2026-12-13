@@ -105,6 +105,8 @@ export class DisableCounts {
 }
 
 export class DashboardInput {
+    experimentDisabledIds: string[] = [];
+    reviewPools?: import('@webpieces/rules-config').ReviewPools;
     title: string;
     gateResults: GateResult[];
     disables: DisableCounts;
@@ -235,6 +237,16 @@ export class Dashboard {
         if (input.hotfix) {
             lines.push(HOTFIX_AUDIT_BANNER, '');
         }
+        if (input.experimentDisabledIds.length > 0)
+            lines.push(
+                `Experiment disabled/incomplete: ${input.experimentDisabledIds.join(', ')}. Original findings/evidence retained; deactivation makes no independent acceptance claim.`,
+                '',
+            );
+        if (input.reviewPools)
+            lines.push(
+                `Engineering ${input.reviewPools.engineering.round}/${input.reviewPools.engineering.limit}, capacity ${input.reviewPools.engineering.agents}; UX ${input.reviewPools.ux.round}/${input.reviewPools.ux.limit}, capacity ${input.reviewPools.ux.agents}. Counters count participating pool reviews; verdict count is not context count.`,
+                '',
+            );
         lines.push('## 🚦 PR Gate Dashboard');
         lines.push('');
         for (const line of this.riskLines(input.review)) lines.push(line);
@@ -316,6 +328,10 @@ export class Dashboard {
         lines.push(new ReviewIdentityRenderer().renderAuthor(input.author.harness, input.author.model, false));
         lines.push('');
         const flags = this.nonGreenFlags(input);
+        if (input.experimentDisabledIds.length > 0)
+            flags.push(
+                `Experiment disabled/incomplete: ${input.experimentDisabledIds.join(', ')}; original findings/evidence retained; deactivation makes no independent acceptance claim.`,
+            );
         const issues = new IssueReferences();
         if (flags.length > 0) lines.push('Non-green Flags (full list in first comment to avoid large git logs)');
         // Review prose is evidence, not an instruction to close a ticket. The verbatim audit remains

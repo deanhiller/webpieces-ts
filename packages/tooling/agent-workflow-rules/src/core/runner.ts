@@ -1,3 +1,4 @@
+import { TargetExperimentPolicy } from './target-experiment-policy';
 import { runRuleCheck, runEditRules, runFileRules, runBashRules } from '@webpieces/hook-runtime';
 import * as path from 'path';
 
@@ -143,6 +144,13 @@ function runInternal(
 
     // Built-in/custom rules PLUS the client-authored match-rules (content guards). Match-rules run only
     // in the file-edit path (they are code-style, so filterByMode keeps them out of the bash/guards path).
+    const target = new TargetTreeResolver().resolve(input.filePath, workspaceRoot);
+    if (
+        input.sourcePath === input.filePath &&
+        path.resolve(input.filePath) === path.join(target.root, 'webpieces.config.json')
+    )
+        return null;
+    if (target.kind !== 'foreign') new TargetExperimentPolicy().apply(loaded, target.root);
     const allRules = [...new WorkflowHookRules().load(loaded).rules];
     const modeRules = filterByMode(allRules, mode, loaded.ruleRegistry);
     if (modeRules.length === 0) return null;
@@ -489,6 +497,7 @@ function runBashInternal(
     // runInternal/runRead treat file paths. The relative path is '' when there is no `cd` (root), which
     // matches no exclusion glob, so a plain command at the repo root is unaffected.
     const governedCwd = bashGovernedPath(tree, workspaceRoot);
+    new TargetExperimentPolicy().apply(loaded, tree.root);
     const rules = filterByExcludedPaths(
         filterByMode(new WorkflowHookRules().load(loaded).rules, mode, loaded.ruleRegistry),
         governedCwd,

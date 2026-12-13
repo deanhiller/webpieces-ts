@@ -1,4 +1,6 @@
 import * as fs from 'fs';
+import { ReviewPools, ReviewPoolContract } from '@webpieces/rules-config';
+import { ReviewPoolPlanner } from '../workflow/review-pool-planner';
 import * as path from 'path';
 import { injectable, bindingScopeValues } from 'inversify';
 import {
@@ -80,6 +82,9 @@ export class ReviewDesignCommand {
             );
         }
         const loc = this.locator.forTicket(options.cwd, options.ticket, REVIEW_DESIGN_COMMAND);
+        if ((startWork.experiment !== undefined || startWork.uxReview !== undefined) &&
+            this.locator.forBranch(options.cwd, REVIEW_DESIGN_COMMAND).record.ticket !== loc.record.ticket)
+            throw new InformAiError('Experimental design command must run on the branch associated with its original work ticket.');
         if (loc.record.phase === PHASE_IMPLEMENT) {
             write(
                 `${REVIEW_DESIGN_COMMAND}: ${loc.record.ticket} is already in IMPLEMENT — its design is done, and code edits are allowed.\n`,
@@ -92,7 +97,7 @@ export class ReviewDesignCommand {
             ...this.projectPaths.globs(loc.tree, doc.projects),
         ];
         const receipt = this.receipts.readIn(loc.designDir);
-        if (receipt === null) {
+        if (receipt === null || receipt.round === 0) {
             await this.firstRound(
                 loc,
                 options.ticket,
@@ -111,6 +116,8 @@ export class ReviewDesignCommand {
             startWork.checklists,
             startWork.prompts,
         );
+        originalStartWork.experiment = startWork.experiment;
+        originalStartWork.uxReview = startWork.uxReview;
         await this.nextRound(
             loc,
             options.ticket,
@@ -133,7 +140,11 @@ export class ReviewDesignCommand {
         write: (text: string) => void,
     ): Promise<void> {
         const required = this.requiredFor(startWork, declared);
-        new ReviewPolicyGate().capacity(required, startWork.reviewer.maxAgents);
+        new ReviewPolicyGate().capacity(
+            required,
+            startWork.reviewer.maxAgents,
+            `commands.start-work in ${path.join(loc.tree, 'webpieces.config.json')}; original branch ${startWork.uxReview?.originalBranch(loc.tree) ?? loc.branch}; engineering rounds ${startWork.maxDesignRounds}; UX rounds ${startWork.uxReview?.maxReviewerRounds ?? 'absent'}`,
+        );
         const skip = this.skipReason(startWork, doc, required);
         if (skip !== '') {
             this.phase.log(
@@ -171,7 +182,18 @@ export class ReviewDesignCommand {
             return;
         }
         const reds = this.rounds.checklistIdsWithStatus(anchor, snap, VERDICT_RED);
-        if (reds.length === 0 || snap.round >= startWork.maxDesignRounds) {
+        if (
+            reds.length === 0 ||
+            (receipt.pools
+                ? reds.some((id): boolean => {
+                      const budget = new ReviewPoolContract().budget(
+                          new ReviewPoolContract().read(receipt.pools)!,
+                          id,
+                      );
+                      return budget.round >= budget.limit;
+                  })
+                : snap.round >= startWork.maxDesignRounds)
+        ) {
             write(this.report.readyToFinish(ticket.args, snap.round));
             return;
         }
@@ -211,7 +233,8 @@ export class ReviewDesignCommand {
         if (doc.declaredCount() < startWork.designReviewMinFiles) {
             return `the design declares ${doc.declaredCount()} path(s), below commands.start-work.designReviewMinFiles (${startWork.designReviewMinFiles})`;
         }
-        if (startWork.reviewer.maxAgents === 0) return 'commands.start-work.reviewerAgents is 0';
+        if (startWork.reviewer.maxAgents === 0 && !required.some((entry): boolean => entry.reviewerPool === 'ux'))
+            return 'commands.start-work.reviewerAgents is 0';
         if (required.length === 0)
             return 'no required design checklist in commands.start-work.checklists matches the declared paths';
         return '';
@@ -229,21 +252,17 @@ export class ReviewDesignCommand {
     ): Promise<void> {
         const anchor = loc.designPath;
         const hash = this.docs.hash(anchor);
+        const pools = new ReviewPoolPlanner().next(
+            loc.tree,
+            anchor,
+            round,
+            checklists,
+            checklists.map((entry): string => entry.id),
+        );
         const briefings = this.briefingBuilder.buildDesign(loc.tree, checklists, anchor, prGate);
         fs.rmSync(loc.instructionsDir, { recursive: true, force: true }); // stale instructions read as current are worse than none
         fs.mkdirSync(loc.instructionsDir, { recursive: true });
-        for (const b of briefings) {
-            b.round = round;
-            b.maxRounds = startWork.maxDesignRounds;
-            b.verdictPath = this.reviewJson.checklistResultPath(anchor, b.checklistId, round);
-            fs.writeFileSync(
-                path.join(
-                    loc.instructionsDir,
-                    this.reviewerInstructions.fileNameFor(b.checklistId),
-                ),
-                this.reviewerInstructions.render(b),
-            );
-        }
+        this.writeInstructions(loc, briefings, round, startWork, pools);
         const ids = briefings.map((b: ReviewerBriefing): string => b.checklistId);
         const receipt = new ReviewStageReceipt(hash, true, '', '', ids);
         for (const id of ids) receipt.scopeHashes[id] = hash;
@@ -251,6 +270,8 @@ export class ReviewDesignCommand {
         for (const b of briefings)
             if (b.evidenceContract !== undefined)
                 receipt.evidenceContracts[b.checklistId] = b.evidenceContract;
+        receipt.pools = pools;
+        receipt.designExperiment = startWork.experiment;
         receipt.round = round;
         receipt.maxReviewerRounds = startWork.maxDesignRounds;
         new ReviewPolicyGate().prepare(
@@ -279,4 +300,26 @@ export class ReviewDesignCommand {
             ),
         );
     }
+    private writeInstructions(
+        loc: DesignLocation,
+        briefings: ReviewerBriefing[],
+        round: number,
+        startWork: StartWorkConfig,
+        pools: ReviewPools | undefined,
+    ): void {
+        for (const b of briefings) {
+            b.round = round;
+            b.maxRounds = startWork.maxDesignRounds;
+            new ReviewPoolPlanner().bindBriefing(b, pools);
+            b.verdictPath = this.reviewJson.checklistResultPath(loc.designPath, b.checklistId, round);
+            fs.writeFileSync(
+                path.join(
+                    loc.instructionsDir,
+                    this.reviewerInstructions.fileNameFor(b.checklistId),
+                ),
+                this.reviewerInstructions.render(b),
+            );
+        }
+    }
+
 }

@@ -1,3 +1,5 @@
+import { ReviewPoolContract } from '@webpieces/rules-config';
+import { ExperimentDeactivation } from '../workflow/experiment-deactivation';
 import * as fs from 'fs';
 import {
     ReviewContractSelection,
@@ -152,7 +154,7 @@ export class WriteReviewCommand {
         process.stdout.write(
             `✅ ${verdict.status.toUpperCase()} verdict for "${id}" submitted → ${written}\n` +
                 `   provenance: ${who.harness}${who.agentId === '' ? '' : ` agent ${who.agentId}`}, ` +
-                `briefed at ${receipt.headSha.slice(0, 8)}, global round ${receipt.round} of ${receipt.maxReviewerRounds}\n`,
+                `briefed at ${receipt.headSha.slice(0, 8)}, ${this.roundLabel(receipt, id)}\n`,
         );
     }
 
@@ -166,17 +168,18 @@ export class WriteReviewCommand {
         const receipt = this.briefedReceipt(place, id);
         this.assertWithinBudget(place.anchorPath, receipt, id);
         if (
+            receipt.pools !== undefined ||
             new ReviewContractSelection().policy(place.anchorPath, id, receipt.round)
                 .reviewerAssignment === 'dedicated'
         ) {
             const who = this.identity.resolve(opts.cwd, id);
             new ReviewPolicyGate().assert(place.anchorPath, opts.cwd, who, id, receipt.round);
         }
-        const final = this.isFinalRound(receipt)
+        const final = this.isFinalRound(receipt, id)
             ? ` This is the FINAL round: there is no re-review, so you may NOT mark ${VERDICT_RED} — mark every must-fix finding ${VERDICT_ORANGE}.`
             : '';
         process.stdout.write(
-            `✅ "${id}" may be reviewed: this is review round ${receipt.round} of at most ${receipt.maxReviewerRounds}.${final} ` +
+            `✅ "${id}" may be reviewed: this is ${receipt.pools ? this.roundLabel(receipt, id) : `review round ${receipt.round} of at most ${receipt.maxReviewerRounds}`}.${final} ` +
                 `Review it, then submit with pnpm ${WRITE_REVIEW_BIN} --checklist ${id}${place.stageFlag}.\n`,
         );
     }
@@ -205,8 +208,22 @@ export class WriteReviewCommand {
         );
     }
 
+    private roundLabel(receipt: ReviewStageReceipt, id: string): string {
+        const pools = new ReviewPoolContract().read(receipt.pools);
+        if (!pools) return `review round ${receipt.round} of ${receipt.maxReviewerRounds}`;
+        const budget = new ReviewPoolContract().budget(pools, id);
+        return `${pools.assignments[id]} pool round ${budget.round} of ${budget.limit}; event ${receipt.round}`;
+    }
+
     /** The last round `maxReviewerRounds` allows — the one with no red (issue #1053). */
-    private isFinalRound(receipt: ReviewStageReceipt): boolean {
+    private isFinalRound(receipt: ReviewStageReceipt, id: string): boolean {
+        if (receipt.pools) {
+            const budget = new ReviewPoolContract().budget(
+                new ReviewPoolContract().read(receipt.pools)!,
+                id,
+            );
+            return budget.round >= budget.limit;
+        }
         return receipt.round >= receipt.maxReviewerRounds;
     }
 
@@ -218,11 +235,18 @@ export class WriteReviewCommand {
      * later one) gets no second one — a round's verdict is never overwritten.
      */
     private assertWithinBudget(summaryPath: string, receipt: ReviewStageReceipt, id: string): void {
-        const max = receipt.maxReviewerRounds;
+        if (new ExperimentDeactivation().disabled(summaryPath, receipt).includes(id))
+            throw new InformAiError(
+                `${id} experiment is disabled/incomplete; no independent acceptance is claimed.`,
+            );
+        const pools = new ReviewPoolContract().read(receipt.pools);
+        const budget = pools ? new ReviewPoolContract().budget(pools, id) : undefined;
+        const max = budget?.limit ?? receipt.maxReviewerRounds;
+        const counter = budget?.round ?? receipt.round;
         const latest = this.reviewJsonService.latestVerdictRound(summaryPath, id);
-        if (receipt.round <= max && latest < receipt.round) return;
+        if (counter <= max && latest < receipt.round) return;
         const why =
-            receipt.round > max
+            counter > max
                 ? `this briefing is for review round ${receipt.round}, above maxReviewerRounds (${max})`
                 : `it already has a verdict for review round ${latest} (maxReviewerRounds is ${max}), and a round's verdict is never overwritten`;
         throw new InformAiError(
@@ -285,7 +309,7 @@ export class WriteReviewCommand {
         // webpieces-disable no-any-unknown -- comparing against the readonly literal tuple of valid colors
         if (!(VERDICT_STATUSES as readonly string[]).includes(status))
             problems.push(`"status" must be one of ${VERDICT_STATUSES.join(', ')}`);
-        problems.push(...this.colorForRound(status, receipt));
+        problems.push(...this.colorForRound(status, receipt, id));
         for (const key of ['agent', 'model', 'output']) {
             if (this.text(raw, key) === '')
                 problems.push(
@@ -314,16 +338,16 @@ export class WriteReviewCommand {
      * reviewed again", and there is no again — so it is refused and orange named. Orange before the final
      * round would waive a re-review that the budget still pays for — so it is refused and red named.
      */
-    private colorForRound(status: string, receipt: ReviewStageReceipt): string[] {
-        const round = `review round ${receipt.round} of ${receipt.maxReviewerRounds}`;
-        if (status === VERDICT_RED && this.isFinalRound(receipt)) {
+    private colorForRound(status: string, receipt: ReviewStageReceipt, id: string): string[] {
+        const round = this.roundLabel(receipt, id);
+        if (status === VERDICT_RED && this.isFinalRound(receipt, id)) {
             return [
                 `"status": "${VERDICT_RED}" is not allowed: ${round} is the FINAL round, and there is no re-review. ` +
                     `Mark anything that must be fixed "${VERDICT_ORANGE}", with a concrete, actionable fix in "output" — the author applies it ` +
                     'best effort; a selected independent repairAcceptance remains incomplete and cannot ship on author self-certification.',
             ];
         }
-        if (status === VERDICT_ORANGE && !this.isFinalRound(receipt)) {
+        if (status === VERDICT_ORANGE && !this.isFinalRound(receipt, id)) {
             return [
                 `"status": "${VERDICT_ORANGE}" is only for the FINAL review round, and ${round} is not it. ` +
                     `Use "${VERDICT_RED}" for a must-fix finding: the author's fix will be reviewed again next round.`,

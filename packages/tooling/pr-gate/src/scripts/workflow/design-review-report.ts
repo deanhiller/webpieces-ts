@@ -5,6 +5,7 @@ import {
     DESIGN_STAGE_FLAG,
     ReviewerAgentPolicy,
     ReviewerBriefing,
+    RequiredChecklist,
     ReviewerInstructionsService,
     VERDICT_ORANGE,
     VERDICT_RED,
@@ -72,17 +73,32 @@ export class DesignReviewReport {
         round: number,
         maxRounds: number,
     ): string {
+        const pools = briefings.some((entry): boolean => entry.reviewPool !== undefined);
+        const pooled = briefings.map((entry): RequiredChecklist => {
+            const result = new RequiredChecklist(
+                entry.checklistId,
+                new ReviewerAgentPolicy(entry.agentName, entry.poolAgents ?? reviewer.maxAgents),
+                '',
+                [],
+            );
+            result.reviewerPool = entry.reviewPool === 'ux' ? 'ux' : undefined;
+            result.reviewerAssignment = entry.reviewerAssignment;
+            return result;
+        });
         const cap = Math.min(reviewer.maxAgents, briefings.length);
         const final =
-            round >= maxRounds
+            !pools && round >= maxRounds
                 ? ` This is the FINAL design round: reviewers mark must-fix findings ${VERDICT_ORANGE}, never ${VERDICT_RED}, and there is no re-review.`
                 : '';
         return [
-            `wp-review-design: design review round ${round} of ${maxRounds} for ${loc.record.ticket}.${final}`,
+            `wp-review-design: design review ${pools ? `event ${round}` : `round ${round} of ${maxRounds}`} for ${loc.record.ticket}.${final}`,
             `Design: ${loc.designPath}`,
             'Code edits stay refused until this review is finished.',
             '',
-            `STEP 1 — review these ${briefings.length} design checklist(s) with AT MOST ${cap} subagent(s) of type \`${reviewer.agentName}\``,
+            ...(pools
+                ? this.checklistInstructions.spawnRule(pooled)
+                : [
+                      `STEP 1 — review these ${briefings.length} design checklist(s) with AT MOST ${cap} subagent(s) of type \`${reviewer.agentName}\``,
             `         (commands.start-work.reviewerAgents = ${reviewer.maxAgents}). ${this.checklistInstructions.groupingHint(
                 briefings.length,
                 cap,
@@ -90,6 +106,13 @@ export class DesignReviewReport {
                     .filter((b): boolean => b.reviewerAssignment === 'dedicated')
                     .map((b): string => b.checklistId),
             )}`,
+                  ]),
+            ...briefings
+                    .filter((entry): boolean => entry.reviewPool !== undefined)
+                .map(
+                    (entry): string =>
+                        `${entry.checklistId}: ${entry.reviewPool} round ${entry.poolRound}/${entry.poolLimit}; capacity ${entry.poolAgents}; event ${entry.round}.`,
+                ),
             '         Spawn each one as:',
             `             subagent_type: ${reviewer.agentName}`,
             '             prompt:        Read EACH instructions file below FIRST and follow it exactly. Submit ONE verdict',

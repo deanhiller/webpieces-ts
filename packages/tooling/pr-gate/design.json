@@ -2082,6 +2082,15 @@
                 },
                 {
                     "from": "DesignPhase",
+                    "to": "ReviewStageReceiptService",
+                    "injection": "type",
+                    "token": "ReviewStageReceiptService",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/review-stage-receipt.ts#ReviewStageReceiptService",
+                    "paramName": "receipts",
+                    "paramType": "ReviewStageReceiptService"
+                },
+                {
+                    "from": "DesignPhase",
                     "to": "WorkPhaseLog",
                     "injection": "type",
                     "token": "WorkPhaseLog",
@@ -2367,6 +2376,15 @@
                     "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/verdict-provenance.ts#VerdictProvenanceService",
                     "paramName": "provenance",
                     "paramType": "VerdictProvenanceService"
+                },
+                {
+                    "from": "FinishDesignCommand",
+                    "to": "WorkRecordService",
+                    "injection": "type",
+                    "token": "WorkRecordService",
+                    "tokenKey": "class:packages/tooling/repo-workflow-core/src/work-record.ts#WorkRecordService",
+                    "paramName": "workRecords",
+                    "paramType": "WorkRecordService"
                 },
                 {
                     "from": "FinishPushDevCommand",
@@ -4896,6 +4914,15 @@
                     "tokenKey": "class:packages/tooling/tooling-common/src/process/git-process-api.ts#GitProcessApi",
                     "paramName": "git",
                     "paramType": "GitProcessApi"
+                },
+                {
+                    "from": "StartWorkCommand",
+                    "to": "ReviewStageReceiptService",
+                    "injection": "type",
+                    "token": "ReviewStageReceiptService",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/review-stage-receipt.ts#ReviewStageReceiptService",
+                    "paramName": "receipts",
+                    "paramType": "ReviewStageReceiptService"
                 },
                 {
                     "from": "StartWorkCommand",

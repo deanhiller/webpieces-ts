@@ -76,9 +76,10 @@ export class ProvenanceEnforcer {
     // eslint-disable-next-line @typescript-eslint/max-params
     async enforce(required: readonly RequiredChecklist[], branch: string, repoRoot: string, config: PrGateConfig): Promise<ProvenanceReport> {
         const report = new ProvenanceReport(true, []); // no reviewers to verify ⇒ vacuously verified
-        // Defense in depth: the scanner normally hands finish an empty set under this project policy, but
-        // provenance must never resurrect a reviewer requirement if a caller still passes matched checklists.
-        const enforced = config.reviewer.maxAgents === 0 ? [] : required;
+        // The engineering opt-out preserves legacy suppression, while explicitly selected UX owns its own cap.
+        const enforced = config.reviewer.maxAgents === 0
+            ? required.filter((entry): boolean => entry.reviewerPool === 'ux')
+            : required;
         const expected = enforced
             .filter((r: RequiredChecklist): boolean => r.reviewer.agentName.trim() !== '')
             .map((r: RequiredChecklist): ExpectedReviewer => new ExpectedReviewer(r.id, r.reviewer.agentName.trim()));

@@ -259,6 +259,7 @@ graph TD
     DesignLocator --> GitCheckout
     DesignLocator --> WorkRecordReader
     DesignPhase --> DesignMarkdown
+    DesignPhase --> ReviewStageReceiptService
     DesignPhase --> WorkPhaseLog
     DesignPhase --> WorkRecordService
     DesignReviewReport --> ChecklistInstructionsService
@@ -291,6 +292,7 @@ graph TD
     FinishDesignCommand --> ReviewRoundStateService
     FinishDesignCommand --> ReviewStageReceiptService
     FinishDesignCommand --> VerdictProvenanceService
+    FinishDesignCommand --> WorkRecordService
     FinishPushDevCommand --> DevCopyOnMain
     FinishPushDevCommand --> DevDeployRefs
     FinishPushDevCommand --> DevDeployWatchHints
@@ -572,6 +574,7 @@ graph TD
     StartWorkCommand --> DotWebpieces
     StartWorkCommand --> GitCheckout
     StartWorkCommand --> GitProcessApi
+    StartWorkCommand --> ReviewStageReceiptService
     StartWorkCommand --> TimerApi
     StartWorkCommand --> WorkPhaseLog
     StartWorkCommand --> WorkRecordReader

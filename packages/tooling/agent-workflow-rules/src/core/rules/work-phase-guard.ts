@@ -3,7 +3,7 @@ import { WorkPhaseGuardConfig } from '../../configs/rule-configs';
 import { gitCheckout, DETACHED_HEAD } from '@webpieces/tooling-common';
 import { L0_FAULT_NONE, Option, StartWorkConfig, WP_FINISH_DESIGN, WP_REVIEW_DESIGN, WP_START_WORK } from '@webpieces/rules-config';
 import {
-    MergeWorkAssociation, BranchIdentity, PHASE_DESIGN, PHASE_DESIGN_REVIEW, PHASE_IMPLEMENT, WorkRecord, WorkRecordReader,
+    MergeWorkAssociation, BranchIdentity, PHASE_DESIGN, PHASE_DESIGN_REVIEW, PHASE_DESIGN_DISABLED, PHASE_DESIGN_UX_DISABLED, PHASE_IMPLEMENT, WorkRecord, WorkRecordReader,
 } from '@webpieces/repo-workflow-core';
 
 import type { FileContext, Violation } from '@webpieces/hook-runtime';
@@ -65,6 +65,18 @@ export class WorkPhaseGuardRule extends FileRuleBase<WorkPhaseGuardConfig> {
         const cache = `phase=${record.phase} ticket=${record.ticket} judged=${root}`;
         if (record.phase === PHASE_IMPLEMENT) return this.decide(ctx, branch, 'ALLOW', 'phase-implement', cache);
         if (record.phase === PHASE_DESIGN) return this.block(ctx, branch, 'phase-design', this.designMessage(record), cache);
+        if (record.phase === PHASE_DESIGN_UX_DISABLED && this.startWork.uxReview?.mode === 'OFF')
+            return this.decide(ctx, branch, 'ALLOW', 'design-ux-disabled-incomplete', cache);
+        if (record.phase === PHASE_DESIGN_UX_DISABLED)
+            return this.block(ctx, branch, 'design-ux-resumed-incomplete', this.reviewMessage(record), cache);
+        if (record.phase === PHASE_DESIGN_DISABLED)
+            return this.block(
+                ctx,
+                branch,
+                'experiment-resumed-incomplete',
+                this.reviewMessage(record),
+                cache,
+            );
         if (record.phase === PHASE_DESIGN_REVIEW) return this.block(ctx, branch, 'phase-design-review', this.reviewMessage(record), cache);
         return this.decide(ctx, branch, 'ALLOW_FAIL_OPEN', `unknown-phase ${record.phase}`, cache);
     }
@@ -110,6 +122,11 @@ export class WorkPhaseGuardRule extends FileRuleBase<WorkPhaseGuardConfig> {
 
     private block(ctx: FileContext, branch: string, reason: string, message: string, cache: string): readonly Violation[] {
         this.log(ctx, branch, 'BLOCK_AI_CURE', reason, cache);
+        if (this.startWork.experiment !== undefined || this.startWork.uxReview !== undefined) {
+            const root = new TargetTreeResolver().resolve(ctx.filePath, ctx.workspaceRoot).root;
+            const original = (this.startWork.experiment ?? this.startWork.uxReview)?.originalBranch(root) ?? branch;
+            message += `\nConfig: ${path.join(root, 'webpieces.config.json')}\nOriginal branch: ${original}\nConfigured engineering/UX limits: ${this.startWork.stamp()}`;
+        }
         return [new V(1, ctx.relativePath, message)];
     }
 

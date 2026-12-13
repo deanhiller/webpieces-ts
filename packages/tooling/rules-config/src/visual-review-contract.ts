@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { ArtifactJsonReader } from './artifact-json-reader';
 import * as path from 'path';
 import { InformAiError, gitCheckout } from '@webpieces/tooling-common';
 import { WorkRecordReader } from '@webpieces/repo-workflow-core';
@@ -628,8 +629,7 @@ export class VisualReviewContract {
     /** Reader boundary used by recovery consumers too; returns no alternative schema. */
     // webpieces-disable no-any-unknown -- external JSON/canonical data is opaque until the boundary validates its fields
     read(file: string): unknown {
-        // webpieces-disable no-any-unknown -- external JSON/canonical data is opaque until the boundary validates its fields
-        return JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
+        return new ArtifactJsonReader().value(file);
     }
 
     // webpieces-disable no-any-unknown -- external JSON/canonical data is opaque until the boundary validates its fields

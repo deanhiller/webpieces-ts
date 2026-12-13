@@ -1,3 +1,4 @@
+import { InformAiError } from '@webpieces/tooling-common';
 import {
     ChangedFilesOptions,
     ChecklistDefinition,
@@ -22,8 +23,9 @@ import {
     VerdictProvenanceService,
     VerdictStanding,
 } from './verdict-provenance';
-import { ReviewStageReceiptService } from './review-stage-receipt';
+import { ReviewStageReceipt, ReviewStageReceiptService } from './review-stage-receipt';
 import { ReviewRoundStateService } from './review-round-state';
+import { ExperimentDeactivation } from './experiment-deactivation';
 import { ReviewPolicyGate } from './review-policy-gate';
 
 /** How a caller wants the scan filtered. Data-only (per CLAUDE.md). */
@@ -74,6 +76,7 @@ export class ChecklistScanOptions {
  * Data-only.
  */
 export class ChecklistScan {
+    experimentDisabledIds: string[] = [];
     defined: ChecklistDefinition[]; // X
     applicable: RequiredChecklist[]; // N
     reviewed: RequiredChecklist[]; // N − Z: already have a passing/warned/overridden verdict
@@ -309,6 +312,7 @@ export class ChecklistScanner {
         const selectedHistory = Object.keys(historical?.reviewPolicies ?? {}).length > 0;
         const projectDisabled =
             !selectedHistory &&
+            !matched.some((entry): boolean => entry.reviewerPool === 'ux') &&
             defined.some((d: ChecklistDefinition): boolean => d.reviewer.maxAgents === 0);
         const scan = new ChecklistScan(
             defined,
@@ -333,9 +337,20 @@ export class ChecklistScanner {
         scan.applicable = judged.applicable;
         if (historical !== null)
             new ReviewPolicyGate().applyHistorical(summaryPath, scan.applicable);
+        this.applyDeactivation(scan, historical);
         scan.scopeHashes = await this.scopeHasher.hashes(repoRoot, basis, scan.applicable);
         scan.notBriefed = judged.notBriefed;
         return this.assessScan(repoRoot, scan, opts);
+    }
+
+    private applyDeactivation(scan: ChecklistScan, receipt: ReviewStageReceipt | null): void {
+        const disabled = new Set(new ExperimentDeactivation().disabled(scan.summaryPath, receipt));
+        scan.experimentDisabledIds = [...disabled];
+        scan.applicable = scan.applicable.filter((entry): boolean => !disabled.has(entry.id));
+        if (disabled.size > 0)
+            process.stdout.write(
+                `Experiment disabled/incomplete (deactivation makes no independent acceptance claim): ${[...disabled].join(', ')}. Original evidence retained.\n`,
+            );
     }
 
     private async assessScan(
@@ -392,6 +407,18 @@ export class ChecklistScanner {
         const receipt = this.receipts.read(repoRoot, featureName);
         if (!this.rounds.roundStarted(summaryPath, receipt)) return new JudgedScope(matched, []);
         const briefedIds = new Set(this.rounds.briefedChecklistIds(summaryPath, receipt));
+        if (receipt?.pools) {
+            const disabled = new Set(new ExperimentDeactivation().disabled(summaryPath, receipt));
+            const missing = [...briefedIds].filter(
+                (id): boolean =>
+                    !disabled.has(id) &&
+                    !roster.entries.some((entry): boolean => entry.def.id === id),
+            );
+            if (missing.length > 0)
+                throw new InformAiError(
+                    `Frozen experiment checklist missing: ${missing.join(', ')}. Restore original selection or explicitly set its original experiment mode OFF; no historical proof was discarded.`,
+                );
+        }
         const briefed = roster.entries.filter((t: TriggeredChecklist): boolean =>
             briefedIds.has(t.def.id),
         );

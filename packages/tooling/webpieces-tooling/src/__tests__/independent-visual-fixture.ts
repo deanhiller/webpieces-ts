@@ -281,8 +281,8 @@ export class IndependentVisualFixture extends VisualFixture {
         );
     }
 
-    async sanctionedUpdate(): Promise<CliResult> {
-        // Script a clean, no-delta squash update: the externally visible final tree/branch stays the same.
+    async sanctionedUpdate(mainSha = this.repo.headSha()): Promise<CliResult> {
+        // Script a clean update with no upstream delta; the feature tree/branch stays the same.
         const git = this.feature.git;
         git.respondToPrefix(['fetch'], git.ok());
         git.respondToPrefix(['show-ref'], git.fail(1));
@@ -295,8 +295,8 @@ export class IndependentVisualFixture extends VisualFixture {
         git.respondToPrefix(['rev-list'], git.ok('0\n'));
         git.respondToPrefix(['rev-parse', '--short'], git.ok(this.repo.headSha().slice(0, 8)));
         git.respond(['rev-parse', 'dean/1544-fixture'], git.ok(this.repo.headSha()));
-        git.respond(['rev-parse', 'origin/main'], git.ok(this.repo.headSha()));
-        git.respond(['merge-base', 'origin/main', 'HEAD'], git.ok(this.repo.headSha()));
+        git.respond(['rev-parse', 'origin/main'], git.ok(mainSha));
+        git.respond(['merge-base', 'origin/main', 'HEAD'], git.ok(mainSha));
         this.feature.processes.respondToPrefix('gh', ['pr', 'list'], this.feature.processes.ok(''));
         this.currentActor = 'mock-author';
         return this.cli('wp-start-upsert-pr', []);

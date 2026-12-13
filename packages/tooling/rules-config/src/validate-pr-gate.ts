@@ -1,3 +1,4 @@
+import { BranchExperimentConfig } from './branch-experiment';
 import { PR_GATE_BLOCK } from './config-block';
 import { ConfigDocumentation } from './config-documentation';
 import { validateChecklistsSection, validateDevDeploySection, validateLandPrSection, validateNoGateSaltRationale, validateReviewerAgentKeys } from './pr-gate-section-validators';
@@ -131,6 +132,7 @@ export function validatePrGateSection(section: unknown, repoRoot?: string): stri
         );
     }
 
+    errors.push(...new BranchExperimentConfig().uxSection(s, '[pr-gate]'));
     errors.push(...validateActiveGatePolicy(s, repoRoot));
 
     if ('gates' in s) errors.push(...validateGatesSection(s['gates']));

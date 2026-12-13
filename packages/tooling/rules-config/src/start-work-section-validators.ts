@@ -1,3 +1,4 @@
+import { BranchExperimentConfig } from './branch-experiment';
 import { unknownKeyErrors } from './config-key-rules';
 import { CONFIG_DOCUMENTATION_PATH } from './config-documentation';
 import { START_WORK_BLOCK } from './config-block';
@@ -12,7 +13,11 @@ const DESIGN_REVIEW_MIN_FILES = 'designReviewMinFiles';
 const REVIEWER_AGENTS = 'reviewerAgents';
 const PROMPTS = 'prompts';
 const CHECKLISTS = 'checklists';
-const START_WORK_FIELDS: readonly string[] = [MAX_DESIGN_ROUNDS, DESIGN_REVIEW_MIN_FILES, REVIEWER_AGENTS, PROMPTS, CHECKLISTS];
+const START_WORK_FIELDS: readonly string[] = [
+    'experiment',
+    'uxReview',
+    MAX_DESIGN_ROUNDS, DESIGN_REVIEW_MIN_FILES, REVIEWER_AGENTS, PROMPTS, CHECKLISTS,
+];
 const PROMPT_FIELDS: readonly string[] = ['common', 'bug', 'feature'];
 
 // The copy-paste entry a consumer without the block is handed. SEEDED OFF: "nobody has answered yet" must
@@ -66,7 +71,18 @@ export function validateStartWorkSection(section: unknown, repoRoot?: string): s
     // webpieces-disable no-any-unknown -- narrowing the opaque start-work object from consumer JSON
     const s = section as Record<string, unknown>;
     const errors: string[] = unknownKeyErrors(s, START_WORK_FIELDS, TAG);
+    const experiment = s['experiment'];
+    errors.push(...new BranchExperimentConfig().errors(experiment, `${TAG}.experiment`));
+    errors.push(...new BranchExperimentConfig().uxSection(s, TAG));
     const rounds = s[MAX_DESIGN_ROUNDS];
+    if (
+        experiment !== null &&
+        typeof experiment === 'object' &&
+        !Array.isArray(experiment) &&
+        Reflect.get(experiment, 'mode') === 'ON' &&
+        rounds === 0
+    )
+        errors.push(`${TAG}.experiment ON requires positive maxDesignRounds.`);
     if (!(MAX_DESIGN_ROUNDS in s)) {
         errors.push(`${TAG} Missing required field "${MAX_DESIGN_ROUNDS}". There is no default: write "${MAX_DESIGN_ROUNDS}": 0 to keep ` +
             `today's behaviour, or ≥ 1 to turn the start-work flow ON. Config instructions: ${CONFIG_DOCUMENTATION_PATH}.`);

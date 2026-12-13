@@ -1,3 +1,8 @@
+import { ReviewPoolContract } from '@webpieces/rules-config';
+import * as fs from 'fs';
+import * as path from 'path';
+import { ExperimentDeactivation } from '../workflow/experiment-deactivation';
+import { WorkRecordService, PHASE_DESIGN_DISABLED } from '@webpieces/repo-workflow-core';
 import { injectable, bindingScopeValues } from 'inversify';
 import {
     ChecklistResult,
@@ -52,16 +57,21 @@ export class FinishDesignCommand {
         private readonly provenance: VerdictProvenanceService,
         private readonly phase: DesignPhase,
         private readonly report: DesignReviewReport,
+        private readonly workRecords: WorkRecordService,
     ) {}
 
     async run(options: DesignCommandOptions, write: (text: string) => void): Promise<void> {
         const startWork = loadAndValidate(options.cwd).commands.startWork;
+        if (await this.deactivate(options, startWork, write)) return;
         if (!startWork.enabled) {
             throw new InformAiError(
                 `${FINISH_DESIGN_COMMAND}: commands.start-work is OFF (maxDesignRounds 0), so work has no design phase to finish.`,
             );
         }
         const loc = this.locator.forTicket(options.cwd, options.ticket, FINISH_DESIGN_COMMAND);
+        if ((startWork.experiment !== undefined || startWork.uxReview !== undefined) &&
+            this.locator.forBranch(options.cwd, FINISH_DESIGN_COMMAND).record.ticket !== loc.record.ticket)
+            throw new InformAiError('Experimental design command must run on the branch associated with its original work ticket.');
         if (loc.record.phase === PHASE_IMPLEMENT) {
             write(
                 `${FINISH_DESIGN_COMMAND}: ${loc.record.ticket} is already in IMPLEMENT — code edits are allowed.\n`,
@@ -115,6 +125,43 @@ export class FinishDesignCommand {
         await this.implement(loc, startWork, options.ticket.args, snap, write);
     }
 
+    private async deactivate(options: DesignCommandOptions, startWork: StartWorkConfig, write: (text: string) => void): Promise<boolean> {
+        if (startWork.enabled || startWork.experiment?.mode !== 'OFF') return false;
+        const loc = this.locator.forTicket(options.cwd, options.ticket, FINISH_DESIGN_COMMAND);
+    if ((startWork.experiment !== undefined || startWork.uxReview !== undefined) &&
+        this.locator.forBranch(options.cwd, FINISH_DESIGN_COMMAND).record.ticket !== loc.record.ticket)
+        throw new InformAiError('Experimental design command must run on the branch associated with its original work ticket.');
+        if (loc.record.phase === PHASE_IMPLEMENT) {
+            write('Design already completed in IMPLEMENT; its original acceptance and evidence remain unchanged.\n');
+            return true;
+        }
+        const original = this.receipts.readIn(loc.designDir);
+        if (original?.designExperiment !== undefined) {
+            new ExperimentDeactivation().audit(
+                loc.designPath,
+                original,
+                original.reviewersBriefed,
+                path.join(loc.tree, 'webpieces.config.json'),
+            );
+            if (!fs.existsSync(path.join(loc.designDir, 'design-disabled-incomplete.md'))) fs.writeFileSync(
+                path.join(loc.designDir, 'design-disabled-incomplete.md'),
+                'Design experiment disabled/incomplete. Prior findings and evidence are retained. This design is not independently accepted.\n',
+            );
+            await this.workRecords.setPhase(loc.tree, loc.record.ticket, PHASE_DESIGN_DISABLED);
+            this.phase.log(
+                loc,
+                startWork,
+                'EXPERIMENT_DISABLED_INCOMPLETE',
+                'explicit_OFF original_policy_retained',
+            );
+            write(
+                'Design phase DESIGN_DISABLED/incomplete; implementation edits allowed while OFF. Deactivation makes no independent acceptance claim.\n',
+            );
+            return true;
+        }
+        return false;
+    }
+
     private assertIndependentAcceptance(anchor: string, roundResults: ChecklistResult[]): void {
         for (const result of roundResults)
             if (
@@ -122,14 +169,14 @@ export class FinishDesignCommand {
                 new ReviewContractSelection().policy(anchor, result.id, result.round)
                     .repairAcceptance === 'independent'
             ) {
-                const cap = Number(
-                    new ReviewContractSelection().receipt(anchor, result.round)[
-                        'maxReviewerRounds'
-                    ],
-                );
+                const original = new ReviewContractSelection().receipt(anchor, result.round);
+                const pools = new ReviewPoolContract().read(original['pools']);
+                const budget = pools ? new ReviewPoolContract().budget(pools, result.id) : undefined;
+                const cap = budget?.limit ?? Number(original['maxReviewerRounds']);
+                const counter = budget?.round ?? result.round;
                 throw new InformAiError(
-                    `Incomplete independent visual acceptance: ${result.id}, round ${result.round} of ${cap}. ` +
-                        (result.round >= cap
+                    `Incomplete independent visual acceptance: ${result.id}, ${pools ? `${pools.assignments[result.id]} pool ` : ''}round ${counter} of ${cap}. ` +
+                        (counter >= cap
                             ? 'The frozen round budget is exhausted; no extra round is authorized. '
                             : 'A focused RED follow-up remains within the original budget. ') +
                         'Author fixes cannot close the required comparison; preserve original evidence.',
@@ -148,7 +195,14 @@ export class FinishDesignCommand {
         const anchor = loc.designPath;
         const doc = this.docs.read(anchor);
         // Each checklist's LATEST verdict, across every round — what design.md records as the review.
-        const latest = this.results(startWork, anchor, this.rounds.verdictChecklistIds(anchor));
+        const disabled = new Set(
+            new ExperimentDeactivation().disabled(anchor, this.receipts.readIn(loc.designDir)),
+        );
+        const latest = this.results(
+            startWork,
+            anchor,
+            this.rounds.verdictChecklistIds(anchor).filter((id): boolean => !disabled.has(id)),
+        );
         this.assertSubmitted(anchor, latest);
         const verdicts = latest.map(
             (r: ChecklistResult): DesignVerdict =>
@@ -168,7 +222,7 @@ export class FinishDesignCommand {
             verdicts,
             `review rounds=${snap.round}`,
         );
-        write(this.report.implement(ticketArgs, designMd, mustApply));
+        write(disabled.size > 0 ? `Design UX experiment disabled/incomplete; implementation edits allowed while OFF. Original counters/findings remain in ${designMd}; deactivation makes no independent acceptance claim.\n` : this.report.implement(ticketArgs, designMd, mustApply));
     }
 
     private results(
@@ -183,7 +237,7 @@ export class FinishDesignCommand {
             )?.evidenceContract;
             return result;
         });
-        return this.reviewJson.loadChecklistResults(anchor, required);
+        return this.reviewJson.loadChecklistResults(anchor, required).filter((result): boolean => ids.includes(result.id));
     }
 
     /** Every verdict must have come through `wp-write-review --stage design`, unedited. */

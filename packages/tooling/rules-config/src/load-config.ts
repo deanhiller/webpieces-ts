@@ -7,6 +7,7 @@ import { ConfigFile } from './config-file';
 import { RulePackRegistry } from './rule-pack-registry';
 import { PackPolicyFiles, PackPolicyFilesResult } from './pack-policy-files';
 import { ExcludePaths } from './exclude-hook-paths';
+import { ReviewerAgentPolicy } from './checklist-config';
 import { PrGateConfig } from './pr-gate-config';
 import { ResolvedConfig, ResolvedRuleConfig } from './types';
 import { validateCommandsSection } from './commands-section-validators';
@@ -105,6 +106,18 @@ export class ConfigLoader {
     ): LoadedConfig {
         const commands = buildCommandsConfig(commandsRaw),
             values = new WebpiecesRulesConfig();
+        commands.startWork.selectBranch(path.dirname(configPath));
+        const ux = commands.prGate.uxReview;
+        commands.prGate.checklists = commands.prGate.checklists.filter(
+            (entry): boolean =>
+                entry.reviewerPool !== 'ux' || ux?.active(path.dirname(configPath)) === true,
+        );
+        for (const entry of commands.prGate.checklists)
+            if (entry.reviewerPool === 'ux' && ux)
+                entry.reviewer = new ReviewerAgentPolicy(
+                    entry.reviewer.agentName,
+                    ux.reviewerAgents,
+                );
         const resolved = new Map<string, ResolvedRuleConfig>();
         for (const id of policy.registry.ruleIds()) {
             const explicit = policy.values[id];

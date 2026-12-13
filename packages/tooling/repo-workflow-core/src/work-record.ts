@@ -12,6 +12,8 @@ export const BRANCH_TICKET_KEY = 'wpTicket';
 export const PHASE_DESIGN = 'DESIGN';
 export const PHASE_DESIGN_REVIEW = 'DESIGN_REVIEW';
 export const PHASE_IMPLEMENT = 'IMPLEMENT';
+export const PHASE_DESIGN_DISABLED = 'DESIGN_DISABLED';
+export const PHASE_DESIGN_UX_DISABLED = 'DESIGN_UX_DISABLED';
 
 /** The design file every design phase is about, inside the work's design dir. */
 export const DESIGN_FILE = 'design.json';
@@ -32,7 +34,7 @@ const LOCK_BASE_DELAY_MS = 100;
 export class WorkRecord {
     /** `gh-1529` — the sanitized `<tracker>-<number>` label. */
     readonly ticket: string;
-    /** DESIGN | DESIGN_REVIEW | IMPLEMENT. */
+    /** DESIGN | DESIGN_REVIEW | IMPLEMENT | DESIGN_DISABLED | DESIGN_UX_DISABLED. */
     readonly phase: string;
     /** `bug` | `feature`. */
     readonly kind: string;
@@ -45,14 +47,18 @@ export class WorkRecord {
      * the same directory without re-deriving a slug from whichever branch it happens to stand on.
      */
     readonly designDir: string;
+    readonly originalBranch: string;
 
     // eslint-disable-next-line @typescript-eslint/max-params
-    constructor(ticket: string, phase: string, kind: string, startedAt: string, designDir: string) {
+    constructor(ticket: string, phase: string, kind: string, startedAt: string, designDir: string,
+        originalBranch = '',
+    ) {
         this.ticket = ticket;
         this.phase = phase;
         this.kind = kind;
         this.startedAt = startedAt;
         this.designDir = designDir;
+        this.originalBranch = originalBranch;
     }
 
     /** `<designDir>/design.json`. */
@@ -99,7 +105,14 @@ export class WorkRecordReader {
         if (section === undefined) return null;
         const value = (key: string): string => section.values.get(key.toLowerCase()) ?? '';
         if (value('phase') === '') return null;
-        return new WorkRecord(ticket, value('phase'), value('kind'), value('startedAt'), value('designDir'));
+        return new WorkRecord(
+            ticket,
+            value('phase'),
+            value('kind'),
+            value('startedAt'),
+            value('designDir'),
+            value('originalBranch'),
+        );
     }
 
     /** The ticket `branch` works on, or null when the branch has no record. Zero processes. */
@@ -168,6 +181,12 @@ export class WorkRecordService {
         await this.set(treeRoot, this.key(record.ticket, 'kind'), record.kind);
         await this.set(treeRoot, this.key(record.ticket, 'startedAt'), record.startedAt);
         await this.set(treeRoot, this.key(record.ticket, 'designDir'), record.designDir);
+        if (record.originalBranch !== '')
+            await this.set(
+                treeRoot,
+                this.key(record.ticket, 'originalBranch'),
+                record.originalBranch,
+            );
     }
 
     /** Move the work for `ticket` to `phase` (wp-review-design / wp-finish-design). */
@@ -178,6 +197,12 @@ export class WorkRecordService {
     /** Record that `branch` works on `ticket`. */
     async tagBranch(treeRoot: string, branch: string, ticket: string): Promise<void> {
         await this.set(treeRoot, `branch.${branch}.${BRANCH_TICKET_KEY}`, ticket);
+    }
+
+    async rememberOriginalBranch(treeRoot: string, branch: string, ticket: string): Promise<void> {
+        const record = new WorkRecordReader().read(treeRoot, ticket);
+        if (record !== null && record.originalBranch === '')
+            await this.set(treeRoot, this.key(ticket, 'originalBranch'), branch);
     }
 
     private key(ticket: string, field: string): string {

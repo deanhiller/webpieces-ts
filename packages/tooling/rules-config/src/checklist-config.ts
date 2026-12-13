@@ -55,6 +55,7 @@ export class ReviewerAgentPolicy {
 // config, so they live where every tool that reads webpieces.config.json can see, grep and schema them.
 // Data-only.
 export class ChecklistDefinition {
+    reviewerPool?: 'ux';
     reviewerAssignment?: 'dedicated';
     repairAcceptance?: 'independent';
     evidenceContract?: 'visual-v1';
@@ -101,6 +102,7 @@ export class ChecklistDefinition {
 
 // One config entry straight from JSON, before it is validated + narrowed into a class.
 export interface RawChecklistItem {
+    reviewerPool?: 'ux';
     reviewerAssignment?: 'dedicated';
     repairAcceptance?: 'independent';
     evidenceContract?: 'visual-v1';
@@ -131,6 +133,7 @@ export function toChecklist(
         raw.required === true,
     );
     result.evidenceContract = raw.evidenceContract;
+    result.reviewerPool = raw.reviewerPool;
     result.reviewerAssignment = raw.reviewerAssignment;
     result.repairAcceptance = raw.repairAcceptance;
     return result;

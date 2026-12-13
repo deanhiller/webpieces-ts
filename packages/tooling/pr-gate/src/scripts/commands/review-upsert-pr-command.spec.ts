@@ -28,7 +28,7 @@ vi.mock('@webpieces/rules-config', async (importOriginal) => {
     return {
         ...actual,
         writeTemplate: vi.fn(),
-        loadAndValidate: vi.fn(() => ({ prGate: { checklists: [], maxReviewerRounds: 2 } })),
+        loadAndValidate: vi.fn(() => ({ commands: { startWork: actual.START_WORK_NOT_CONFIGURED }, prGate: { checklists: [], maxReviewerRounds: 2 } })),
     };
 });
 

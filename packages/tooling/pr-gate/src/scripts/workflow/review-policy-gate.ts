@@ -1,8 +1,11 @@
+import { ExperimentDeactivation } from './experiment-deactivation';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
     ArtifactJsonReader,
     RequiredChecklist,
+    ReviewPoolContract,
+    ReviewJsonService,
     ReviewContractSelection,
     ReviewPolicy,
     ReviewerAgentPolicy,
@@ -13,12 +16,30 @@ import {
     ReviewContextIdentity,
 } from '@webpieces/repo-workflow-core';
 import { InformAiError } from '@webpieces/tooling-common';
-import { ReviewStageReceipt } from './review-stage-receipt';
+import { ReviewStageReceipt, ReviewStageReceiptService } from './review-stage-receipt';
 import { ReviewerIdentity } from './reviewer-identity';
 
 /** Shared enforcement at briefing, submission, design finish and PR finish. */
 export class ReviewPolicyGate {
-    capacity(checklists: readonly RequiredChecklist[], cap: number): void {
+    capacity(checklists: readonly RequiredChecklist[], cap: number, policyLocation: string): void {
+        const ux = checklists.filter((entry): boolean => entry.reviewerPool === 'ux');
+        const engineering = checklists.filter((entry): boolean => entry.reviewerPool !== 'ux');
+        const requiredEngineering = engineering.filter((entry): boolean => entry.required);
+        if (ux.length > 0 && cap === 0 && requiredEngineering.length > 0)
+            throw new InformAiError(
+                `Selected engineering checklists require positive reviewerAgents while the UX pool is active: ${requiredEngineering.map((entry): string => entry.id).join(', ')}. ` +
+                `${policyLocation}. Engineering cap ${cap}; UX cap ${ux[0].reviewer.maxAgents}. Set the named stage's reviewerAgents positive for those required engineering checks, or select only the intended UX checks. UX capacity cannot be borrowed for engineering.`,
+            );
+        this.poolCapacity(engineering, cap, 'engineering', policyLocation);
+        if (ux.length > 0) this.poolCapacity(ux, ux[0].reviewer.maxAgents, 'ux', policyLocation);
+    }
+
+    private poolCapacity(
+        checklists: readonly RequiredChecklist[],
+        cap: number,
+        pool: string,
+        policyLocation: string,
+    ): void {
         const selected = checklists.filter((entry): boolean => entry.required);
         const dedicated = selected.filter(
             (entry): boolean => entry.reviewerAssignment === 'dedicated',
@@ -30,9 +51,9 @@ export class ReviewPolicyGate {
         const minimum = dedicated.length + (shared.length > 0 ? 1 : 0);
         if (minimum > cap)
             throw new InformAiError(
-                `Selected reviewer groups require ${minimum} distinct contexts, but reviewerAgents is ${cap}. ` +
+                `Selected ${pool} reviewer groups require ${minimum} distinct contexts, but reviewerAgents is ${cap}.` +
                     `Dedicated: ${dedicated.map((entry): string => entry.id).join(', ')}; shared: ${shared.map((entry): string => entry.id).join(', ') || '(none)'}. ` +
-                    'Choose sufficient capacity before starting this work; do not group dedicated checklists.',
+                    `${policyLocation}. Choose sufficient capacity before starting this work; do not group dedicated checklists.`,
             );
     }
 
@@ -65,6 +86,7 @@ export class ReviewPolicyGate {
                     continue;
                 const policy = new ReviewPolicy();
                 policy.reviewerAssignment = entry.reviewerAssignment;
+                if (entry.reviewerPool !== undefined) policy.reviewerPool = entry.reviewerPool;
                 policy.repairAcceptance = entry.repairAcceptance;
                 receipt.reviewPolicies[entry.id] = policy;
             }
@@ -99,11 +121,15 @@ export class ReviewPolicyGate {
         const policies = reader.policies(anchor, 1);
         const contracts = reader.contracts(reader.receipt(anchor, 1)['evidenceContracts'], 1);
         const cap = Number(reader.receipt(anchor, 1)['reviewerAgentCap']);
+        const pools = new ReviewPoolContract().read(reader.receipt(anchor, 1)['pools']);
         for (const entry of checklists) {
             entry.reviewerAssignment = policies[entry.id]?.reviewerAssignment;
+            entry.reviewerPool = policies[entry.id]?.reviewerPool;
             entry.repairAcceptance = policies[entry.id]?.repairAcceptance;
             entry.evidenceContract = contracts[entry.id] as 'visual-v1' | undefined;
-            if (Object.keys(policies).length > 0 && cap > 0)
+            if (entry.reviewerPool === 'ux' && pools)
+                entry.reviewer = new ReviewerAgentPolicy(entry.reviewer.agentName, pools.ux.agents);
+            if (entry.reviewerPool !== 'ux' && Object.keys(policies).length > 0 && cap > 0)
                 entry.reviewer = new ReviewerAgentPolicy(entry.reviewer.agentName, cap);
         }
     }
@@ -149,10 +175,7 @@ export class ReviewPolicyGate {
                     ),
                 ),
             );
-        const dedicated = records.filter(
-            (record): boolean =>
-                reader.policy(anchor, record.id, record.round).reviewerAssignment === 'dedicated',
-        );
+        const dedicated = this.dedicated(anchor, records);
         const observed =
             dedicated.length > 0 ? new ReviewIdentityStampService().observedAuthors(cwd) : [];
         for (const record of dedicated) {
@@ -179,11 +202,30 @@ export class ReviewPolicyGate {
         this.assertCapacity(anchor, records);
     }
 
+    private dedicated(anchor: string, records: ActorVerdict[]): ActorVerdict[] {
+        const reader = new ReviewContractSelection();
+        const disabled = new Set(new ExperimentDeactivation().disabled(anchor, new ReviewStageReceiptService(new ReviewJsonService()).readIn(path.dirname(anchor))));
+        return records.filter(
+            (record): boolean =>
+                !disabled.has(record.id) && reader.policy(anchor, record.id, record.round).reviewerAssignment === 'dedicated',
+        );
+    }
+
     private assertCapacity(anchor: string, records: ActorVerdict[]): void {
         const reader = new ReviewContractSelection();
         for (const activeRound of new Set(records.map((entry): number => entry.round))) {
             const snapshot = reader.receipt(anchor, activeRound);
             if (snapshot['reviewPolicyVersion'] !== 1) continue;
+            const pools = new ReviewPoolContract().read(snapshot['pools']);
+            if (pools) {
+                this.assertPoolCapacity(
+                    snapshot,
+                    records
+                    .filter((entry): boolean => entry.round === activeRound),
+                    pools,
+                );
+                continue;
+            }
             const cap = Number(snapshot['reviewerAgentCap']);
             const actors = new Set(
                 records
@@ -193,6 +235,31 @@ export class ReviewPolicyGate {
             if (cap > 0 && actors.size > cap)
                 throw new InformAiError(
                     `Review round ${activeRound} uses ${actors.size} actual reviewer contexts above frozen reviewerAgents ${cap}.`,
+                );
+        }
+    }
+
+    private assertPoolCapacity(
+        // webpieces-disable no-any-unknown -- authenticated persisted fields are narrowed by the shared pool contract before enforcement
+        snapshot: Record<string, unknown>,
+        records: ActorVerdict[],
+        pools: import('@webpieces/rules-config').ReviewPools,
+    ): void {
+        const authors = this.authors(snapshot);
+        for (const record of records)
+            if (authors.includes(record.actor.key()))
+                throw new InformAiError(
+                    `Reviewer ${record.id} is an implementation author; separate actual author/engineering/UX contexts are required.`,
+                );
+        for (const name of ['engineering', 'ux'] as const) {
+            const actors = new Set(
+                records
+                    .filter((entry): boolean => pools.assignments[entry.id] === name)
+                    .map((entry): string => entry.actor.key()),
+            );
+            if (actors.size > pools[name].agents)
+                throw new InformAiError(
+                    `${name} pool uses ${actors.size} actual reviewer contexts above frozen capacity ${pools[name].agents}.`,
                 );
         }
     }
