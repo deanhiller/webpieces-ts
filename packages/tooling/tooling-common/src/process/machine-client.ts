@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { createHash, randomUUID } from 'crypto';
 import * as readline from 'readline';
 import { bindingScopeValues, injectable } from 'inversify';
 
@@ -20,7 +21,10 @@ const NODE_START_TIMEOUT_MS = 10_000;
 
 /** One cached `ps` answer. Data-only. */
 class CachedStart {
-    constructor(readonly startMs: number | null, readonly askedMs: number) {}
+    constructor(
+        readonly startMs: number | null,
+        readonly askedMs: number,
+    ) {}
 }
 
 /** The production {@link MachineApi}: node's own home directory, pid, and the kernel's process table. */
@@ -64,7 +68,12 @@ export class MachineClient extends MachineApi {
         const cached = this.starts.get(pid);
         if (cached !== undefined && now - cached.askedMs < START_CACHE_MS) return cached.startMs;
         const result = this.calls.capturedSync(
-            'ps', ['-o', 'lstart=', '-p', String(pid)], os.tmpdir(), { ...process.env, LC_ALL: 'C' }, PS_TIMEOUT_MS);
+            'ps',
+            ['-o', 'lstart=', '-p', String(pid)],
+            os.tmpdir(),
+            { ...process.env, LC_ALL: 'C' },
+            PS_TIMEOUT_MS,
+        );
         const text = result.code === 0 ? result.stdout.trim() : '';
         const parsed = text === '' ? Number.NaN : Date.parse(text);
         const startMs = Number.isFinite(parsed) ? parsed : null;
@@ -76,23 +85,146 @@ export class MachineClient extends MachineApi {
         return process.execPath;
     }
 
-    override ensureHardLink(existing: string, linkPath: string): string {
+    override executableIdentity(existing: string): string {
+        const stat = fs.statSync(existing);
+        return createHash('sha256')
+            .update(fs.readFileSync(existing))
+            .update(String(stat.mode & 0o777))
+            .digest('hex');
+    }
+
+    override ensureExecutableCopy(
+        existing: string,
+        copyPath: string,
+        expectedIdentity: string,
+    ): string {
+        const stage = path.join(path.dirname(copyPath), `.copy-${randomUUID()}`);
+        const temp = path.join(stage, path.basename(copyPath));
         // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
         try {
-            const target = fs.statSync(existing);
-            if (fs.existsSync(linkPath)) {
-                const current = fs.statSync(linkPath);
-                if (current.ino === target.ino && current.dev === target.dev) return '';
-                fs.unlinkSync(linkPath);
+            const identity = this.executableIdentity(existing);
+            if (identity !== expectedIdentity) return 'runtime changed before copying';
+            if (this.currentCopy(copyPath, identity)) return '';
+            fs.mkdirSync(path.dirname(copyPath), { recursive: true });
+            fs.mkdirSync(stage, { mode: 0o700 });
+            this.cloneOrCopy(existing, temp);
+            fs.chmodSync(temp, fs.statSync(existing).mode & 0o777);
+            const fd = fs.openSync(temp, 'r');
+            // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
+            try {
+                fs.fsyncSync(fd);
+            } finally {
+                fs.closeSync(fd);
             }
-            fs.mkdirSync(path.dirname(linkPath), { recursive: true });
-            fs.linkSync(existing, linkPath);
+            if (
+                !this.currentCopy(temp, identity) ||
+                this.executableIdentity(existing) !== identity
+            ) {
+                return 'runtime changed while copying';
+            }
+            // A concurrent publisher's valid inode must remain reusable (no unnecessary replacement).
+            if (!this.currentCopy(copyPath, identity)) fs.renameSync(temp, copyPath);
             return '';
-            // webpieces-disable catch-must-propagate -- a second build linking the same name at the same moment is success, not failure
+            // webpieces-disable catch-must-propagate -- optional naming returns its failure to the caller
         } catch (err: unknown) {
             const error = toError(err);
-            return this.sameFile(existing, linkPath) ? '' : error.message;
+            return error.message;
+        } finally {
+            this.removeCopyStage(stage);
         }
+    }
+
+    private cloneOrCopy(existing: string, temp: string): void {
+        if (process.platform === 'darwin') {
+            // libuv's FICLONE flag is unsupported on macOS. Native cp -c uses clonefile(2), with a real
+            // copy fallback across volumes/unsupported filesystems; -p preserves executable attributes.
+            const cloned = this.calls.capturedSync(
+                '/bin/cp',
+                ['-c', '-p', existing, temp],
+                os.tmpdir(),
+                process.env,
+                NODE_START_TIMEOUT_MS,
+            );
+            if (cloned.code === 0) return;
+            this.removeQuietly(temp);
+        }
+        fs.copyFileSync(existing, temp, fs.constants.COPYFILE_FICLONE | fs.constants.COPYFILE_EXCL);
+    }
+
+    private removeCopyStage(stage: string): void {
+        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
+        try {
+            fs.rmSync(stage, { recursive: true, force: true });
+            // webpieces-disable catch-must-propagate -- failed optional cleanup is reconciled by cache retirement
+        } catch (err: unknown) {
+            const error = toError(err);
+            void error;
+        }
+    }
+
+    private currentCopy(file: string, identity: string): boolean {
+        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
+        try {
+            const stat = fs.lstatSync(file);
+            return stat.isFile() && stat.nlink === 1 && this.executableIdentity(file) === identity;
+            // webpieces-disable catch-must-propagate -- missing or unreadable is not a reusable executable
+        } catch (err: unknown) {
+            const error = toError(err);
+            void error;
+            return false;
+        }
+    }
+
+    override agentSessionPid(): number | null {
+        const result = this.calls.capturedSync(
+            'ps',
+            ['-axo', 'pid=,ppid=,comm='],
+            os.tmpdir(),
+            process.env,
+            PS_TIMEOUT_MS,
+        );
+        if (result.code !== 0) return null;
+        const rows = new Map<number, string[]>();
+        for (const line of result.stdout.trim().split('\n')) {
+            const fields = line.trim().split(/\s+/);
+            if (fields.length < 3) return null;
+            rows.set(Number(fields[0]), fields);
+        }
+        const seen = new Set<number>();
+        let pid = process.ppid;
+        while (pid > 1 && !seen.has(pid)) {
+            seen.add(pid);
+            const fields = rows.get(pid);
+            if (fields === undefined) return null;
+            // Only the actual agent session may retain its env-file dependency. Shells never own it.
+            if (path.basename(fields.slice(2).join(' ')) === 'claude') return pid;
+            pid = Number(fields[1]);
+        }
+        return null;
+    }
+
+    override referencedPaths(candidates: readonly string[]): string[] | null {
+        const uid = process.getuid?.();
+        if (uid === undefined) return null;
+        const ps = this.calls.capturedSync(
+            'ps',
+            ['eww', '-U', String(uid), '-o', 'command='],
+            os.tmpdir(),
+            process.env,
+            PS_TIMEOUT_MS,
+        );
+        if (ps.code !== 0) return null;
+        // lsof's txt mappings still identify a node that changed process.title (hiding its argv).
+        const files = this.calls.capturedSync(
+            'lsof',
+            ['-nP', '-a', '-u', String(uid), '-d', 'txt', '-Fn'],
+            os.tmpdir(),
+            process.env,
+            PS_TIMEOUT_MS,
+        );
+        if (files.code !== 0 || files.stderr.trim() !== '') return null;
+        const inspected = `${ps.stdout}\n${files.stdout}`;
+        return candidates.filter((candidate: string): boolean => inspected.includes(candidate));
     }
 
     override realPath(file: string): string {
@@ -175,9 +307,18 @@ export class MachineClient extends MachineApi {
     }
 
     override nodeStarts(binary: string): string {
-        const result = this.calls.capturedSync(binary, ['-e', '0'], os.tmpdir(), process.env, NODE_START_TIMEOUT_MS);
+        const result = this.calls.capturedSync(
+            binary,
+            ['-e', '0'],
+            os.tmpdir(),
+            process.env,
+            NODE_START_TIMEOUT_MS,
+        );
         if (result.code === 0) return '';
-        const line = result.stderr.split('\n').map((l: string): string => l.trim()).find((l: string): boolean => l !== '');
+        const line = result.stderr
+            .split('\n')
+            .map((l: string): string => l.trim())
+            .find((l: string): boolean => l !== '');
         return line ?? `exit ${String(result.code)}`;
     }
 
@@ -196,20 +337,5 @@ export class MachineClient extends MachineApi {
                 if (!answered) resolve('');
             });
         });
-    }
-
-    // True when both paths exist and are one inode — what a concurrent `ensureHardLink` leaves behind.
-    private sameFile(a: string, b: string): boolean {
-        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
-        try {
-            const first = fs.statSync(a);
-            const second = fs.statSync(b);
-            return first.ino === second.ino && first.dev === second.dev;
-            // webpieces-disable catch-must-propagate -- a missing path is the answer "not the same file"
-        } catch (err: unknown) {
-            const error = toError(err);
-            void error;
-            return false;
-        }
     }
 }

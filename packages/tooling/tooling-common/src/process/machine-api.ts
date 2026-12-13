@@ -32,16 +32,32 @@ export abstract class MachineApi {
      */
     abstract processStartMs(pid: number): number | null;
 
-    /** The node binary running this process (`process.execPath`) — what a build's `wp-<repo>` name links to. */
+    /** The executable running this process, including an already named runtime. */
     abstract nodeExecPath(): string;
 
+    /** SHA-256 of executable bytes and permission bits; throws if the source cannot be read. */
+    abstract executableIdentity(existing: string): string;
+
     /**
-     * Make `linkPath` a HARD LINK of `existing` (#1483): left alone when it already is one (same inode),
-     * replaced when it points at an older binary. Returns '' on success, else why it could not (EXDEV when
-     * HOME and node are on different volumes, a read-only directory …). Never throws: a build whose process
-     * could not be renamed still runs, as plain `node`.
+     * Publish expectedIdentity as an independent copy/COW clone, never a hard/symlink. Reuse only matching bytes/mode on a
+     * single-link regular inode. Stage privately, fsync and rename atomically; never execute staging or
+     * modify an existing inode. Returns '' or a truthful failure; never throws.
      */
-    abstract ensureHardLink(existing: string, linkPath: string): string;
+    abstract ensureExecutableCopy(
+        existing: string,
+        copyPath: string,
+        expectedIdentity: string,
+    ): string;
+
+    /** Nearest Claude agent ancestor for the session hook, or null when it cannot be established. */
+    abstract agentSessionPid(): number | null;
+
+    /**
+     * Which candidate cache paths current-user processes reference in arguments/environments or executable
+     * mappings. Returns only matching paths, never raw environments. Null means incomplete/unreadable
+     * inspection, never proof of inactivity.
+     */
+    abstract referencedPaths(candidates: readonly string[]): string[] | null;
 
     /**
      * `file` with every symlink resolved (#1513) — Homebrew's `/opt/homebrew/bin/node` is a symlink into

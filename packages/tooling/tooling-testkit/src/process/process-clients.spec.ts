@@ -2,7 +2,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-    GitProcessClient, MachineClient, NativeProcessClient, PROCESS_KILLED, PROCESS_NOT_STARTED,
+    GitProcessClient,
+    MachineClient,
+    NativeProcessClient,
+    PROCESS_KILLED,
+    PROCESS_NOT_STARTED,
 } from '@webpieces/tooling-common';
 
 import { specTempDirs } from '../spec-temp-dirs';
@@ -30,7 +34,7 @@ afterEach((): void => {
 });
 
 describe('GitProcessClient', () => {
-    it('reports git\'s exit code and output, and a refusal as a non-zero result rather than a throw', async () => {
+    it("reports git's exit code and output, and a refusal as a non-zero result rather than a throw", async () => {
         const dir = scratch();
         const git = new GitProcessClient();
 
@@ -51,13 +55,17 @@ describe('GitProcessClient', () => {
     });
 
     // The guard's blocking path: same contract, synchronously.
-    it('runSync reports git\'s exit code and output without a promise, and a missing cwd as not started', () => {
+    it("runSync reports git's exit code and output without a promise, and a missing cwd as not started", () => {
         const dir = scratch();
         const git = new GitProcessClient();
         expect(git.runSync(['init', '-q', '-b', 'main'], dir, 30_000).code).toBe(0);
-        expect(git.runSync(['rev-parse', '--is-inside-work-tree'], dir, 30_000).stdout.trim()).toBe('true');
+        expect(git.runSync(['rev-parse', '--is-inside-work-tree'], dir, 30_000).stdout.trim()).toBe(
+            'true',
+        );
         expect(git.runSync(['rev-parse', '--verify', 'no-such-ref'], dir, 30_000).code).toBe(128);
-        expect(git.runSync(['status'], path.join(dir, 'gone'), 30_000).code).toBe(PROCESS_NOT_STARTED);
+        expect(git.runSync(['status'], path.join(dir, 'gone'), 30_000).code).toBe(
+            PROCESS_NOT_STARTED,
+        );
     });
 });
 
@@ -65,8 +73,12 @@ describe('a deadline kills the run', () => {
     // What CommandTimeouts relies on: aborting the signal kills the child and the run resolves KILLED.
     it('reports a run whose signal aborted as PROCESS_KILLED, never as a hang or a throw', async () => {
         const abort = new AbortController();
-        const running = new NativeProcessClient().run(process.execPath, ['-e', 'setInterval(() => undefined, 1000)'],
-            undefined, abort.signal);
+        const running = new NativeProcessClient().run(
+            process.execPath,
+            ['-e', 'setInterval(() => undefined, 1000)'],
+            undefined,
+            abort.signal,
+        );
         abort.abort();
         const result = await running;
         expect(result.code).toBe(PROCESS_KILLED);
@@ -76,8 +88,10 @@ describe('a deadline kills the run', () => {
 
 describe('NativeProcessClient', () => {
     it('captures stdout and stderr separately and returns the exit code', async () => {
-        const result = await new NativeProcessClient().run(process.execPath,
-            ['-e', 'process.stdout.write("out"); process.stderr.write("err"); process.exit(3)']);
+        const result = await new NativeProcessClient().run(process.execPath, [
+            '-e',
+            'process.stdout.write("out"); process.stderr.write("err"); process.exit(3)',
+        ]);
         expect(result.code).toBe(3);
         expect(result.stdout).toBe('out');
         expect(result.stderr).toBe('err');
@@ -90,7 +104,10 @@ describe('NativeProcessClient', () => {
     });
 
     it('a pass-through run returns the exit code and captures nothing', async () => {
-        const result = await new NativeProcessClient().passThrough(process.execPath, ['-e', 'process.exit(5)']);
+        const result = await new NativeProcessClient().passThrough(process.execPath, [
+            '-e',
+            'process.exit(5)',
+        ]);
         expect(result.code).toBe(5);
         expect(result.stdout).toBe('');
     });
@@ -101,7 +118,11 @@ describe('NativeProcessClient', () => {
         const fd = fs.openSync(file, 'w');
         const ended = await new NativeProcessClient().runShellToFile(
             'echo out-line $WP_SPEC_MARK; echo err-line 1>&2; awk \'BEGIN{for(i=0;i<5000;i++) print "line-" i}\'; exit 7 # a trailing comment',
-            dir, fd, { ...process.env, WP_SPEC_MARK: 'from-env' }, null);
+            dir,
+            fd,
+            { ...process.env, WP_SPEC_MARK: 'from-env' },
+            null,
+        );
         fs.closeSync(fd);
 
         expect(ended.code).toBe(7);
@@ -116,7 +137,13 @@ describe('NativeProcessClient', () => {
     it('runShellToFile reports a command killed by a signal', async () => {
         const dir = scratch();
         const fd = fs.openSync(path.join(dir, 'build.log'), 'w');
-        const ended = await new NativeProcessClient().runShellToFile('kill -TERM $$', dir, fd, process.env, null);
+        const ended = await new NativeProcessClient().runShellToFile(
+            'kill -TERM $$',
+            dir,
+            fd,
+            process.env,
+            null,
+        );
         fs.closeSync(fd);
         expect(ended.code).toBeNull();
         expect(ended.signal).toBe('SIGTERM');
@@ -125,14 +152,20 @@ describe('NativeProcessClient', () => {
     it('runShellToFile reports a command that could not be started instead of throwing', async () => {
         const dir = scratch();
         const fd = fs.openSync(path.join(dir, 'build.log'), 'w');
-        const ended = await new NativeProcessClient().runShellToFile('echo never', path.join(dir, 'gone'), fd, process.env, null);
+        const ended = await new NativeProcessClient().runShellToFile(
+            'echo never',
+            path.join(dir, 'gone'),
+            fd,
+            process.env,
+            null,
+        );
         fs.closeSync(fd);
         expect(ended.startError).toContain('ENOENT');
     });
 });
 
-describe('MachineClient — the machine edge speaks ps and link(2) correctly (#1483)', () => {
-    it('reads this process\'s own start time: at or before now, and no earlier than its uptime says', () => {
+describe('MachineClient — the machine edge speaks ps and atomic executable copies correctly (#1483)', () => {
+    it("reads this process's own start time: at or before now, and no earlier than its uptime says", () => {
         const before = Date.now();
         const started = new MachineClient().processStartMs(process.pid);
         expect(started).not.toBeNull();
@@ -145,26 +178,94 @@ describe('MachineClient — the machine edge speaks ps and link(2) correctly (#1
         expect(new MachineClient().processStartMs(2 ** 31 - 2)).toBeNull();
     });
 
-    it('hard-links a binary, leaves a current link alone, and replaces a stale one', () => {
+    it('copies to distinct inodes, reuses current content, and atomically migrates old hardlinks', () => {
         const dir = scratch();
         const binary = path.join(dir, 'node');
         fs.writeFileSync(binary, 'v1');
+        const firstIdentity = new MachineClient().executableIdentity(binary);
         const link = path.join(dir, 'bin', 'repo', 'wp-repo');
         const machine = new MachineClient();
-        expect(machine.ensureHardLink(binary, link)).toBe('');
-        expect(fs.statSync(link).ino).toBe(fs.statSync(binary).ino);
-        expect(machine.ensureHardLink(binary, link)).toBe('');
+        expect(machine.ensureExecutableCopy(binary, link, machine.executableIdentity(binary))).toBe(
+            '',
+        );
+        expect(fs.statSync(link).ino).not.toBe(fs.statSync(binary).ino);
+        const inode = fs.statSync(link).ino;
+        expect(machine.ensureExecutableCopy(binary, link, machine.executableIdentity(binary))).toBe(
+            '',
+        );
+
+        expect(fs.statSync(link).ino).toBe(inode);
 
         // The node binary was replaced by a new file (an upgrade): the link must follow it.
         fs.rmSync(binary);
         fs.writeFileSync(binary, 'v2');
-        expect(machine.ensureHardLink(binary, link)).toBe('');
+        expect(machine.ensureExecutableCopy(binary, link, machine.executableIdentity(binary))).toBe(
+            '',
+        );
         expect(fs.readFileSync(link, 'utf8')).toBe('v2');
+        expect(machine.ensureExecutableCopy(binary, link, firstIdentity)).toContain(
+            'runtime changed',
+        );
+        expect(fs.readFileSync(link, 'utf8')).toBe('v2');
+        const shared = path.join(dir, 'shared');
+        fs.linkSync(binary, shared);
+        fs.rmSync(link);
+        fs.linkSync(binary, link);
+        const sourceInode = fs.statSync(binary).ino;
+        const sourceMode = fs.statSync(binary).mode;
+        expect(machine.ensureExecutableCopy(binary, link, machine.executableIdentity(binary))).toBe(
+            '',
+        );
+        expect(fs.statSync(link).ino).not.toBe(sourceInode);
+        expect(fs.statSync(shared).ino).toBe(sourceInode);
+        expect(fs.statSync(binary).mode).toBe(sourceMode);
+        expect(fs.readFileSync(binary, 'utf8')).toBe('v2');
+        expect(fs.readdirSync(path.dirname(link))).toEqual(['wp-repo']);
+    });
+
+    it('migrates a symlink without changing its source and never accepts a differently named inode', () => {
+        const dir = scratch();
+        const binary = path.join(dir, 'node');
+        const alias = path.join(dir, 'wp-a');
+        const other = path.join(dir, 'wp-b');
+        fs.writeFileSync(binary, 'runtime', { mode: 0o751 });
+        fs.symlinkSync(binary, alias);
+        const machine = new MachineClient();
+        expect(
+            machine.ensureExecutableCopy(binary, alias, machine.executableIdentity(binary)),
+        ).toBe('');
+        expect(machine.ensureExecutableCopy(alias, other, machine.executableIdentity(alias))).toBe(
+            '',
+        );
+        expect(fs.lstatSync(alias).isSymbolicLink()).toBe(false);
+        expect(
+            new Set([binary, alias, other].map((file: string): number => fs.statSync(file).ino))
+                .size,
+        ).toBe(3);
+        expect(fs.statSync(binary).mode & 0o777).toBe(0o751);
+        expect(fs.statSync(alias).mode & 0o777).toBe(0o751);
+        expect(fs.readFileSync(binary, 'utf8')).toBe('runtime');
+        const blocked = path.join(dir, 'blocked');
+        fs.writeFileSync(blocked, 'not a directory');
+        expect(
+            machine.ensureExecutableCopy(
+                binary,
+                path.join(blocked, 'wp-a'),
+                machine.executableIdentity(binary),
+            ),
+        ).not.toBe('');
+        expect(fs.readFileSync(binary, 'utf8')).toBe('runtime');
     });
 
     it('returns why it could not link instead of throwing', () => {
         const dir = scratch();
-        expect(new MachineClient().ensureHardLink(path.join(dir, 'missing'), path.join(dir, 'l'))).toContain('ENOENT');
+        expect(
+            new MachineClient().ensureExecutableCopy(
+                path.join(dir, 'missing'),
+                path.join(dir, 'l'),
+                'missing',
+            ),
+        ).toContain('ENOENT');
     });
 
     it('makes, reads and atomically repoints a symlink; resolves it; lists and probes paths without throwing (#1513)', () => {
@@ -198,7 +299,9 @@ describe('MachineClient — the machine edge speaks ps and link(2) correctly (#1
     it('returns why a symlink could not be made instead of throwing', () => {
         const dir = scratch();
         fs.writeFileSync(path.join(dir, 'bin'), 'a file, so nothing can be made under it');
-        expect(new MachineClient().replaceSymlink('/somewhere/lib', path.join(dir, 'bin', 'lib'))).not.toBe('');
+        expect(
+            new MachineClient().replaceSymlink('/somewhere/lib', path.join(dir, 'bin', 'lib')),
+        ).not.toBe('');
     });
 
     it('says whether a node binary starts: this node does, a missing one says why (#1513)', () => {

@@ -1,17 +1,19 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { createHash } from 'crypto';
 import { injectable, bindingScopeValues } from 'inversify';
 
 import { AtomicFile, DotWebpieces, MachineApi } from '@webpieces/tooling-common';
 import { toError } from '@webpieces/tooling-common/to-error';
 import { HOME_CONFIG_DIR } from './home-config';
+import { NamedNodeCache } from './named-node-cache';
 
-/** `~/.webpieces/bin/<leaf>/` — one directory per process name, holding its `wp-<leaf>` hard link and `node` shim. */
-export const NODE_NAME_BIN_DIR = 'bin';
+/** Outside legacy `bin`: older installed age-only pruners cannot remove immutable live paths. */
+export const NODE_NAME_BIN_DIR = 'process-names-v2';
 /** macOS `proc_name()` holds at most this many characters (2 × MAXCOMLEN); a longer name is cut there anyway. */
 export const MAX_PROCESS_NAME = 32;
 /**
- * `~/.webpieces/bin/lib` — where a split (Homebrew) node hard-linked into any `bin/<leaf>/` looks for its
+ * `<generation>/lib` — where a split (Homebrew) named copy looks for its
  * libnode (`@loader_path/../lib`, #1513). A symlink to that node's real `lib`, never a directory of copies.
  */
 const SHARED_LIB_DIR = 'lib';
@@ -23,37 +25,20 @@ export class NamedNodeDir {
     constructor(
         /** The process name, e.g. `wp-monorepo6`. */
         readonly name: string,
-        /** `~/.webpieces/bin/<name without wp->` — the directory to put FIRST on PATH. */
+        /** `~/.webpieces/process-names-v2/<runtime>/<name>/<generation>/bin` — the directory to put FIRST on PATH. */
         readonly dir: string,
-        /** '' when `dir` holds a working `wp-<…>` link and `node` shim, else why it does not. */
+        /** '' when `dir` holds a working `wp-<…>` executable and `node` shim, else why it does not. */
         readonly failure: string,
     ) {}
 }
 
 /**
- * Makes a `node` that Activity Monitor names something other than `node` (#1483), for whoever needs one:
- * a `wp-*` build (pr-gate's BuildProcessName) and an agent's whole Claude Code session
- * (agent-workflow-rules' `wp-session-env-hook`, #1493). ONE implementation, because the two must agree on
- * the directory layout — a build inside a session prepends its own directory IN FRONT of the session's,
- * and both are pruned by the same rule.
- *
- * ─── WHY A HARD LINK, AND NOT `process.title` OR A SYMLINK ───────────────────────────────────────────────
- * Measured on macOS (Darwin 25.3, node 22): Activity Monitor shows `proc_name()`, which the kernel takes from
- * the basename of the file EXECUTED. `process.title` changes only `ps`'s argv, and a symlink is resolved
- * before exec, so both still read `node`. A hard link IS the file under another name: exec it and the
- * process is `wp-<name>` — and every child started with `process.execPath` inherits that name.
- *
- * So `ensure()` makes `~/.webpieces/bin/<leaf>/wp-<leaf>` (a hard link of the node running this command) and
- * a `node` shim beside it that `exec`s the link with `"$@"`. Put that directory FIRST on PATH and every
- * `#!/usr/bin/env node` (pnpm, nx, vitest) finds the shim.
- *
- * A split node (Homebrew's, #1513) also needs its libnode where `@loader_path/../lib` points from the link —
- * `~/.webpieces/bin/lib`, shared by every leaf — so `ensure()` makes that a symlink to the real `lib`, and
- * then checks that the link actually starts.
- *
- * IT MAY NEVER FAIL ITS CALLER. A hard link needs one volume (EXDEV otherwise) and a writable HOME, a split
- * node needs the shared `lib` symlink, and the link has to start; on any failure the caller keeps plain
- * `node` and gets `failure` to say so.
+ * Independent named Node executables (#1556), shared by build and session naming. macOS caches vnode
+ * identity: hard links can attribute unrelated services to the same name. Copies/COW clones give each
+ * intended name a distinct inode while retaining upstream bytes/signature. Runtime content and split
+ * library location key immutable paths, including when the caller is itself already a named copy.
+ * Publish before executing: executing a staging alias would poison macOS's vnode path cache too.
+ * Failures return a reason, so callers keep their original environment.
  */
 @injectable(bindingScopeValues.Singleton)
 export class NodeProcessName {
@@ -61,6 +46,7 @@ export class NodeProcessName {
         private readonly machine: MachineApi,
         private readonly dotDir: DotWebpieces,
         private readonly atomic: AtomicFile,
+        private readonly cache: NamedNodeCache,
     ) {}
 
     /**
@@ -68,47 +54,72 @@ export class NodeProcessName {
      * Every linked worktree of one repo shares one name — the point is telling REPOS apart (#1483).
      */
     repoName(repoRoot: string): string {
-        const repo = path.basename(this.dotDir.primaryRoot(repoRoot)).replace(/[^A-Za-z0-9._-]/g, '-');
+        const repo = path
+            .basename(this.dotDir.primaryRoot(repoRoot))
+            .replace(/[^A-Za-z0-9._-]/g, '-');
         return `wp-${repo === '' ? 'repo' : repo}`.slice(0, MAX_PROCESS_NAME);
     }
 
-    /**
-     * Make (or confirm) `~/.webpieces/bin/<leaf>/` for process name `name` (`wp-<leaf>`), and mark the
-     * directory as IN USE now — its mtime is refreshed on every call, so an age-based prune of
-     * `~/.webpieces/bin` sees a directory a live session or build just asked for as fresh.
-     */
-    ensure(name: string): NamedNodeDir {
-        const dir = path.join(this.machine.homeDir(), HOME_CONFIG_DIR, NODE_NAME_BIN_DIR, name.slice('wp-'.length));
-        // `sh` shims and hard-linked executables are a POSIX answer; Windows names processes differently.
-        if (process.platform === 'win32') return new NamedNodeDir(name, dir, 'process naming is POSIX-only');
-        return new NamedNodeDir(name, dir, this.linkNode(dir, path.join(dir, name)));
+    /** Acquire a content-keyed independent runtime; never change an older live executable's bytes. */
+    ensure(name: string, scope: 'build' | 'session'): NamedNodeDir {
+        const root = path.join(this.machine.homeDir(), HOME_CONFIG_DIR, NODE_NAME_BIN_DIR);
+        if (process.platform === 'win32')
+            return new NamedNodeDir(name, root, 'process naming is POSIX-only');
+        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
+        try {
+            const node = this.machine.realPath(this.machine.nodeExecPath());
+            const lib = path.join(path.dirname(path.dirname(node)), 'lib');
+            const library = this.holdsLibnode(lib) ? this.machine.realPath(lib) : '';
+            const content = this.machine.executableIdentity(node);
+            const identity = createHash('sha256').update(content).update(library).digest('hex');
+            const bucket = path.join(root, identity, name);
+            const owner = scope === 'session' ? this.machine.agentSessionPid() : null;
+            if (scope === 'session' && owner === null)
+                return new NamedNodeDir(name, root, 'agent session owner could not be established');
+            const entry = this.cache.acquire(bucket, owner ?? this.machine.pid());
+            const dir = path.join(entry, 'bin');
+            const failure = this.copyNode(node, path.join(dir, name), content);
+            if (this.machine.executableIdentity(node) !== content) {
+                fs.writeFileSync(`${entry}.retired`, '');
+                return new NamedNodeDir(name, dir, 'runtime changed during provisioning');
+            }
+            this.cache.refresh(entry);
+            this.cache.prune(root, entry);
+            return new NamedNodeDir(name, dir, failure);
+            // webpieces-disable catch-must-propagate -- naming is optional; preserve the original environment on any failure
+        } catch (err: unknown) {
+            const error = toError(err);
+            return new NamedNodeDir(name, root, error.message);
+        }
     }
 
     /** `base` with `dir` first on its PATH (whatever case the platform spells the key in). */
     prependToPath(dir: string, base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-        const pathKey = Object.keys(base).find((key: string): boolean => key.toUpperCase() === 'PATH') ?? 'PATH';
+        const pathKey =
+            Object.keys(base).find((key: string): boolean => key.toUpperCase() === 'PATH') ??
+            'PATH';
         const current = base[pathKey] ?? '';
         return { ...base, [pathKey]: current === '' ? dir : `${dir}${path.delimiter}${current}` };
     }
 
-    // '' when `link` is a hard link of this node that STARTS, with its `node` shim beside it; else why not.
-    private linkNode(dir: string, link: string): string {
+    // '' when `link` is an independent copy of this node that STARTS, with its `node` shim beside it; else why not.
+    private copyNode(node: string, link: string, identity: string): string {
+        const dir = path.dirname(link);
         // The REAL file: Homebrew's `bin/node` is a symlink into Cellar, and its `lib` sits beside the real one.
-        const node = this.machine.realPath(this.machine.nodeExecPath());
-        const linked = this.machine.ensureHardLink(node, link);
-        if (linked !== '') return `could not link ${link} (${linked})`;
+        const linked = this.machine.ensureExecutableCopy(node, link, identity);
+        if (linked !== '') return `could not copy ${link} (${linked})`;
         const lib = this.shareLibDir(node, path.dirname(dir));
         if (lib !== '') return lib;
-        // Any other way a hard link cannot load degrades to plain node here, instead of failing every node run.
+        // Any other way an independent copy cannot load degrades to plain node here, instead of failing every node run.
         const started = this.machine.nodeStarts(link);
         if (started !== '') return `${link} does not start (${started})`;
         const shim = this.writeShim(dir, link);
-        return shim === '' ? '' : `could not link ${link} (${shim})`;
+        return shim === '' ? '' : `could not copy ${link} (${shim})`;
     }
 
     /**
      * A split node (#1513) — Homebrew's — loads `@rpath/libnode.<abi>.dylib` with an rpath of
-     * `@loader_path/../lib`, and `@loader_path` is the HARD LINK's directory. Every `<leaf>` directory shares
+     * `@loader_path/../lib`, and `@loader_path` is the COPY's directory. Every `<leaf>` directory shares
      * the parent `binRoot`, so the one place that node looks is `<binRoot>/lib`: make it a symlink to the real
      * `lib`. A self-contained node (the official build, nvm) has no libnode beside it and is left alone.
      *
@@ -117,7 +128,7 @@ export class NodeProcessName {
      * that node may be loading through it right now — so this node runs as plain `node` instead.
      */
     private shareLibDir(node: string, binRoot: string): string {
-        const realLib = path.join(path.dirname(path.dirname(node)), 'lib');
+        const realLib = this.machine.realPath(path.join(path.dirname(path.dirname(node)), 'lib'));
         if (!this.holdsLibnode(realLib)) return '';
         const shared = path.join(binRoot, SHARED_LIB_DIR);
         const current = this.machine.readSymlink(shared);
@@ -136,10 +147,11 @@ export class NodeProcessName {
         return this.machine.listDir(dir).some((entry: string): boolean => LIBNODE.test(entry));
     }
 
-    // `<dir>/node`: exec the hard link with every argument. Rewritten only when its text changed.
+    // `<dir>/node`: exec the independent copy with every argument. Rewritten only when its text changed.
     private writeShim(dir: string, link: string): string {
         const shim = path.join(dir, 'node');
-        const text = `#!/bin/sh\n# webpieces (#1483): run node as ${path.basename(link)} so Activity Monitor names this repo.\n` +
+        const text =
+            `#!/bin/sh\n# webpieces (#1483): run node as ${path.basename(link)} so Activity Monitor names this repo.\n` +
             `exec '${link.replace(/'/g, `'\\''`)}' "$@"\n`;
         // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
         try {

@@ -7,3 +7,7 @@ The mocked process edges (#1381) are `MockGitProcessApi` and `MockNativeProcessA
 `MockTimerApi` caches every scheduled task (`getScheduledTasks()`, each with its `delayMs`) and runs none until the test calls `run()`; `now()` returns what the test set. `MockProcessExitApi` records the exit code `runMain` asked for and stops the run there. `CheckoutLayout` writes a checkout's `.git` layout (primary clone, linked worktrees, a HEAD move) without running git.
 
 This package is excluded from the production toolchain bundle. The drawOnGraph:false tag hides it from rendered production graphs while retaining graph data.
+
+`MockMachineApi` scripts runtime upgrades, copy failures, genuine session ownership, PID birth identity
+and unknown process inspection for whole-DAG build/session feature tests. Real filesystem-edge specs
+cover independent inodes, hardlink/symlink migration, reuse, mode preservation and atomic failure.

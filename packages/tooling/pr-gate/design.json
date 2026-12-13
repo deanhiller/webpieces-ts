@@ -713,6 +713,14 @@
                     "level": 4
                 },
                 {
+                    "id": "NamedNodeCache",
+                    "className": "NamedNodeCache",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/rules-config/src/named-node-cache.ts",
+                    "level": 7
+                },
+                {
                     "id": "NativeProcessApi",
                     "className": "NativeProcessApi",
                     "kind": "class",
@@ -1620,15 +1628,6 @@
                     "tokenKey": "class:packages/tooling/rules-config/src/node-process-name.ts#NodeProcessName",
                     "paramName": "nodeName",
                     "paramType": "NodeProcessName"
-                },
-                {
-                    "from": "BuildProcessName",
-                    "to": "TimerApi",
-                    "injection": "type",
-                    "token": "TimerApi",
-                    "tokenKey": "class:packages/tooling/tooling-common/src/process/timer-api.ts#TimerApi",
-                    "paramName": "timer",
-                    "paramType": "TimerApi"
                 },
                 {
                     "from": "BuildPushDevCommand",
@@ -3584,6 +3583,24 @@
                     "paramType": "WorktreeService"
                 },
                 {
+                    "from": "NamedNodeCache",
+                    "to": "MachineApi",
+                    "injection": "type",
+                    "token": "MachineApi",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/process/machine-api.ts#MachineApi",
+                    "paramName": "machine",
+                    "paramType": "MachineApi"
+                },
+                {
+                    "from": "NamedNodeCache",
+                    "to": "TimerApi",
+                    "injection": "type",
+                    "token": "TimerApi",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/process/timer-api.ts#TimerApi",
+                    "paramName": "timer",
+                    "paramType": "TimerApi"
+                },
+                {
                     "from": "NodeProcessName",
                     "to": "AtomicFile",
                     "injection": "type",
@@ -3609,6 +3626,15 @@
                     "tokenKey": "class:packages/tooling/tooling-common/src/process/machine-api.ts#MachineApi",
                     "paramName": "machine",
                     "paramType": "MachineApi"
+                },
+                {
+                    "from": "NodeProcessName",
+                    "to": "NamedNodeCache",
+                    "injection": "type",
+                    "token": "NamedNodeCache",
+                    "tokenKey": "class:packages/tooling/rules-config/src/named-node-cache.ts#NamedNodeCache",
+                    "paramName": "cache",
+                    "paramType": "NamedNodeCache"
                 },
                 {
                     "from": "OpenPrCheck",

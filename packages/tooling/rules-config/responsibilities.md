@@ -53,3 +53,11 @@ During this child, the client explicitly selects the four existing flat-config o
 the following #1078 supplies per-pack config paths and commits the complete five-pack lock/catalog.
 Engine-local implementation tables remain until that final application-boundary step. In particular,
 Code still imports Nx adapters; this child does not claim complete Code/Nx build isolation.
+
+## Named executable identity (#1556)
+
+`NodeProcessName` owns build/session naming and `NamedNodeCache` owns four-day opportunistic,
+liveness-aware retirement. Immutable runtime content/library identity and intended basename select
+independent executable copies outside legacy `bin` cleanup. Launch owners are birth-identified; only
+an identified Claude session can own a session env-file dependency. Shell ancestors never pin entries.
+The machine edge returns matching dependency paths without exposing raw process environments.
