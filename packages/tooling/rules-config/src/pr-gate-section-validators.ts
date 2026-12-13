@@ -160,6 +160,13 @@ function checklistEntryErrors(e: Record<string, unknown>, i: number, block: Conf
     const errors = retiredKeyErrorsIn(e, CHECKLIST_ENTRY_LABEL).map(
         (m: string): string => `checklists[${i}] ${m}`,
     );
+    if (
+        e['reviewerPool'] !== undefined &&
+        (e['reviewerPool'] !== 'ux' || e['reviewerAssignment'] !== 'dedicated')
+    )
+        errors.push(
+            `${block.tag} checklists[${i}].reviewerPool must be ux with reviewerAssignment:dedicated.`,
+        );
     if (e['reviewerAssignment'] !== undefined && e['reviewerAssignment'] !== 'dedicated')
         errors.push(
             `${block.tag} checklists[${i}].reviewerAssignment must be "dedicated" when selected.`,

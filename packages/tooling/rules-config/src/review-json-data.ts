@@ -107,6 +107,7 @@ export class ChecklistResult {
  * Whether the reviewer must actually run is the {@link RequiredChecklist.required} field below.
  */
 export class RequiredChecklist {
+    reviewerPool?: 'ux';
     reviewerAssignment?: 'dedicated';
     repairAcceptance?: 'independent';
     evidenceContract?: 'visual-v1';

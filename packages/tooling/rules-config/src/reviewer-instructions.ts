@@ -61,6 +61,10 @@ export class BriefedFile {
  * remove. Data-only.
  */
 export class ReviewerBriefing {
+    reviewPool?: 'engineering' | 'ux';
+    poolRound?: number;
+    poolLimit?: number;
+    poolAgents?: number;
     reviewerAssignment?: 'dedicated';
     repairAcceptance?: 'independent';
     evidenceContract?: 'visual-v1';
@@ -195,6 +199,11 @@ export class ReviewerInstructionsService {
 
     render(briefing: ReviewerBriefing): string {
         const visual = this.visualSection(briefing);
+        if (briefing.reviewPool)
+            visual.unshift(
+                `Pool: ${briefing.reviewPool}; round ${briefing.poolRound}/${briefing.poolLimit}; capacity ${briefing.poolAgents}. Event ${briefing.round} only names immutable files; it is not the pool counter.`,
+                '',
+            );
         if (briefing.stage === DESIGN_STAGE) return this.renderDesign(briefing) + visual.join('\n');
         return (
             [
@@ -254,7 +263,7 @@ export class ReviewerInstructionsService {
                 ...this.finalRoundHeader(b),
                 `# Design checklist \`${b.checklistId}\` — reviewed by a \`${b.agentName}\` subagent`,
                 '',
-                `Design review round ${b.round} of ${b.maxRounds}. No code has been written yet: you are reviewing a PLAN.`,
+                `Design review ${b.reviewPool ? `${b.reviewPool} pool round ${b.poolRound} of ${b.poolLimit}; event ${b.round}` : `round ${b.round} of ${b.maxRounds}`}. No code has been written yet: you are reviewing a PLAN.`,
                 '',
                 '## FIRST — confirm this review is within the round budget',
                 '',
@@ -316,7 +325,9 @@ export class ReviewerInstructionsService {
             ...this.finalRoundHeader(b),
             `# Checklist \`${b.checklistId}\` — reviewed by a \`${b.agentName}\` subagent`,
             '',
-            `Global reviewer round ${b.round} of ${b.maxRounds}.`,
+            b.reviewPool
+                ? `${b.reviewPool} pool round ${b.poolRound} of ${b.poolLimit}; review event ${b.round}.`
+                : `Global reviewer round ${b.round} of ${b.maxRounds}.`,
             '',
             ...this.budgetCheck(b),
             'Review this diff against THIS checklist only — not as a general code reviewer — and only over the',
@@ -343,7 +354,7 @@ export class ReviewerInstructionsService {
      * would have written its findings for a re-review that never happens.
      */
     private finalRoundHeader(b: ReviewerBriefing): string[] {
-        if (b.round < b.maxRounds) return [];
+        if ((b.poolRound ?? b.round) < (b.poolLimit ?? b.maxRounds)) return [];
         if (b.repairAcceptance === 'independent')
             return [
                 'FINAL REVIEW ROUND: use ORANGE for any missing comparison or required repair. Acceptance remains INCOMPLETE.',
@@ -368,7 +379,9 @@ export class ReviewerInstructionsService {
             '',
             `Before you read anything else, run: \`pnpm ${WRITE_REVIEW_BIN} --checklist ${b.checklistId} --check\``,
             '',
-            `It confirms that round ${b.round} is within \`maxReviewerRounds\` (${b.maxRounds}) and that`,
+            b.reviewPool
+                ? `It confirms ${b.reviewPool} pool round ${b.poolRound} is within its frozen limit ${b.poolLimit}, and that`
+                : `It confirms that round ${b.round} is within \`maxReviewerRounds\` (${b.maxRounds}) and that`,
             `\`${b.checklistId}\` has no verdict yet in this round. If it REFUSES, do not review this checklist and`,
             'submit nothing for it: report its refusal verbatim to the agent that spawned you. `wp-write-review`',
             'refuses an over-budget verdict anyway, so a review past the budget is wasted work that cannot be recorded.',

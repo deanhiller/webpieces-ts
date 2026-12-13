@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { ReviewPoolContract } from './review-pools';
 import * as path from 'path';
 import { InformAiError } from '@webpieces/tooling-common';
 import { VISUAL_CONTRACT } from './visual-review-data';
@@ -10,14 +11,17 @@ import { ReviewVerdictHash } from './review-verdict-hash';
 export class ReviewContractSelection {
     // webpieces-disable no-any-unknown -- canonical policy binding stored with actual independent provenance
     binding(raw: Record<string, unknown>): string {
-        return new ReviewVerdictHash().content([
+        const fields = [
             raw['reviewPolicyVersion'],
             raw['reviewPolicies'],
             raw['authorIdentities'],
             raw['reviewerAgentCap'],
             raw['maxReviewerRounds'],
             raw['evidenceContracts'],
-        ]);
+        ];
+        if (raw['pools'] !== undefined) fields.push(raw['pools']);
+        if (raw['designExperiment'] !== undefined) fields.push(raw['designExperiment']);
+        return new ReviewVerdictHash().content(fields);
     }
     // webpieces-disable no-any-unknown -- historical policy is validated before use
     receipt(anchor: string, round: number): Record<string, unknown> {
@@ -34,6 +38,8 @@ export class ReviewContractSelection {
                     'reviewPolicies',
                     'authorIdentities',
                     'reviewerAgentCap',
+                    'pools',
+                    'designExperiment',
                 ])
                     if (
                         new ReviewVerdictHash().content(raw[key]) !==
@@ -59,6 +65,7 @@ export class ReviewContractSelection {
     policiesFrom(raw: Record<string, unknown>): Record<string, ReviewPolicy> {
         if (raw['reviewPolicyVersion'] === undefined && raw['reviewPolicies'] === undefined)
             return {};
+        new ReviewPoolContract().read(raw['pools']);
         const value = raw['reviewPolicies'];
         if (
             raw['reviewPolicyVersion'] !== 1 ||
@@ -77,10 +84,13 @@ export class ReviewContractSelection {
             const closure = Reflect.get(entry, 'repairAcceptance');
             if (
                 Object.keys(entry).some(
-                    (key): boolean => !['reviewerAssignment', 'repairAcceptance'].includes(key),
+                    (key): boolean =>
+                        !['reviewerAssignment', 'repairAcceptance', 'reviewerPool'].includes(key),
                 ) ||
-                (assignment !== undefined && assignment !== 'dedicated') ||
-                (closure !== undefined && (closure !== 'independent' || assignment !== 'dedicated'))
+                (Reflect.get(entry, 'reviewerPool') !== undefined &&
+                    Reflect.get(entry, 'reviewerPool') !== 'ux') ||
+                assignment !== undefined && assignment !== 'dedicated' ||
+                closure !== undefined && (closure !== 'independent' || assignment !== 'dedicated')
             )
                 throw new InformAiError(`Malformed review policy for ${id}.`);
             result[id] = Object.assign(new ReviewPolicy(), entry);

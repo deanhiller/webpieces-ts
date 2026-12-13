@@ -16,6 +16,8 @@ Shared tooling configuration: validates webpieces.config.json, discovers owner-p
 
 - The optional explicit `evidenceContract: "visual-v1"` checklist contract, public visual data models and `VisualReviewContract` completeness validation. `new ReviewVerdictHash().canonical` is the single evidence-inclusive hash for submission, provenance and external snapshot/recovery consumers. It does not judge pixels or the legitimacy of human approval.
 
+- Explicit nullable exact-branch experiment configuration and frozen per-pool contracts; public VisualEvidencePreflight reuses the visual-v1 source/application owners without asserting inspection.
+
 ## Out of Scope
 
 - Actually running rules at edit time (belongs in ai-hook-rules) or at build time (belongs in code-rules).

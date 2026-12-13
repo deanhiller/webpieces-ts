@@ -25,6 +25,7 @@
     },
     "publishConfig": {
         "bin": {
+            "wp-visual-evidence": "./src/scripts/wp-visual-evidence.js",
             "wp-recover-review": "./src/scripts/wp-recover-review.js",
             "wp-build": "./src/scripts/wp-build.js",
             "wp-build-queue": "./src/scripts/wp-build-queue.js",

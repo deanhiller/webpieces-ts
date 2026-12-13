@@ -50,6 +50,28 @@ export class ChecklistInstructionsService {
      * checklist still gets its own verdict file no matter how they were grouped.
      */
     spawnRule(pending: readonly RequiredChecklist[]): string[] {
+        if (pending.some((entry): boolean => entry.reviewerPool === 'ux')) {
+            const engineering = pending.filter((entry): boolean => entry.reviewerPool !== 'ux');
+        const ux = pending.filter((entry): boolean => entry.reviewerPool === 'ux');
+            const requiredCount = (entries: readonly RequiredChecklist[]): number => {
+                const required = entries.filter((entry): boolean => entry.required);
+                return (
+                    required.filter(
+            (entry): boolean => entry.reviewerAssignment === 'dedicated')
+                        .length +
+                    (required.some((entry): boolean => entry.reviewerAssignment !== 'dedicated')
+                        ? 1
+                        : 0)
+                );
+            };
+        return [
+                `Required actual reviewer contexts: engineering ${requiredCount(engineering)} / cap ${engineering[0]?.reviewer.maxAgents ?? 0}; UX ${requiredCount(ux)} / cap ${ux[0].reviewer.maxAgents}; total ${requiredCount(engineering) + requiredCount(ux)}.`,
+                `These are separate pools. ${pending.length} checklist verdict(s) are not ${pending.length} required contexts.`,
+                ...(engineering.length ? this.spawnRule(engineering) : []),
+                `UX: use separate dedicated actual contexts for ${ux.map((entry): string => entry.id).join(', ')}. Each differs from author and engineering.`,
+                'Each reviewer submits its own verdict with wp-write-review. Never author a reviewer verdict or add optional reviewers.',
+            ];
+        }
         const reviewer = pending[0].reviewer;
         if (reviewer.maxAgents === 0) {
             return [

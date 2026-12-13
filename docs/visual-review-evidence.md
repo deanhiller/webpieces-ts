@@ -160,7 +160,7 @@ together. Labels, model names and the number of verdict files do not establish
 separation. `repairAcceptance: "independent"` requires both dedicated assignment
 and visual-v1. Omitting the new options preserves ordinary grouping/author fixes.
 
-For engineering plus dedicated UX, choose at least `reviewerAgents: 2` in the
+For legacy single-pool engineering plus dedicated UX, choose at least `reviewerAgents: 2` in the
 applicable stage BEFORE new work. Both design and PR commands diagnose required
 selected groups before expensive work. Offered optional checklists do not count
 as selected until run; their reviewers must check budget/assignment before review.
@@ -276,3 +276,7 @@ Do not replay historical consumer reviews or silently change consumer/global pin
 # Optional author observation failures
 
 Author observation remains optional for unselected clients: malformed observation state does not block ordinary edits or nonopted publication. Configuration repair remains reachable. The hook retains failed original evidence; it never clears it to make validation pass. Current or historically selected dedicated reviews still refuse source edits or publication when author evidence cannot be trusted, including after a current config opt-out. Recover authenticated original evidence before accepting selected work.
+
+New clients can select [branch/global UX pools](branch-ux-experiments.md) with independent capacity
+and round budgets. The legacy total-cap requirement above applies only without that explicit pool.
+See the [public client preparation/preflight recipe](client-visual-evidence.md).

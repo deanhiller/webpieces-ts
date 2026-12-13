@@ -52,6 +52,7 @@ export class RefusedReviewer {
  * facts about the scan that default to "nothing", so a repo with no checklists constructs it in one line.
  */
 export class ReviewReportInput {
+    pools?: import('@webpieces/rules-config').ReviewPools;
     independentChecklistIds: string[] = [];
     dedicatedChecklistIds: string[] = [];
     repoRoot: string;
@@ -165,6 +166,7 @@ export class ReviewReport {
      */
     render(input: ReviewReportInput): string {
         const briefsFinalRound =
+            input.pools === undefined &&
             input.briefings.length > 0 && input.round >= input.maxReviewerRounds;
         return (
             (briefsFinalRound
@@ -174,7 +176,9 @@ export class ReviewReport {
                       input.independentChecklistIds.length > 0,
                   )
                 : '') +
-            '\n' +
+            (input.pools
+                ? `\nPolicy: ${input.pools.configPath}\nOriginal branch: ${input.pools.originalBranch}\nState: ${path.dirname(input.summaryPath)}\nEngineering round ${input.pools.engineering.round}/${input.pools.engineering.limit}, capacity ${input.pools.engineering.agents}; UX round ${input.pools.ux.round}/${input.pools.ux.limit}, capacity ${input.pools.ux.agents}. Event ${input.round} is not a pool counter.\n`
+                : '\n') +
             SEP +
             this.header(input) +
             SEP +
@@ -195,6 +199,8 @@ export class ReviewReport {
      * single line most likely to make it do exactly that.
      */
     private header(input: ReviewReportInput): string {
+        if (input.pools)
+            return `② REVIEW EVENT ${input.round} — ${input.roundAction}; use the independent pool counters above.\n`;
         if (input.roundAction === ROUND_ACTION_FIX)
             return `② ⛔ GLOBAL REVIEW ROUND ${input.round} OF ${input.maxReviewerRounds} IS RED — remediate it\n`;
         if (input.roundAction === ROUND_ACTION_RECORD)
@@ -410,6 +416,10 @@ export class ReviewReport {
      * can never drift from the shape `wp-finish-upsert-pr` validates.
      */
     private nextSteps(input: ReviewReportInput): string {
+        if (input.pools && input.roundAction === ROUND_ACTION_FIX)
+            return `Fix findings from event ${input.round}: ${input.redChecklistIds.join(', ')}. Commit and run wp-write-review-fixes, then wp-review-upsert-pr. Only participating pools may advance within their frozen limits.\n`;
+        if (input.pools && input.roundAction === ROUND_ACTION_RECORD)
+            return `Record committed findings for event ${input.round} with wp-write-review-fixes, then wp-review-upsert-pr; pool counters above are authoritative.\n`;
         if (input.roundAction === ROUND_ACTION_FIX)
             return this.roundText.fixStep(
                 input.round,
@@ -474,7 +484,7 @@ export class ReviewReport {
         const oranges = input.orangeChecklistIds;
         const blocked = oranges.filter((id): boolean => input.independentChecklistIds.includes(id));
         if (blocked.length > 0)
-            return `INCOMPLETE independent visual acceptance: ${blocked.join(', ')}, round ${input.round}/${input.maxReviewerRounds}. Frozen budget exhausted; author fixes cannot certify missing comparison or repaired UX. Preserve original evidence; no extra round runs.\n`;
+            return `INCOMPLETE independent visual acceptance: ${blocked.join(', ')}, ${input.pools ? `event ${input.round}; selected pool budget` : `round ${input.round}/${input.maxReviewerRounds}`}. Frozen budget exhausted; author fixes cannot certify missing comparison or repaired UX. Preserve original evidence; no extra round runs.\n`;
         let step = 1;
         const fix =
             oranges.length === 0
@@ -701,6 +711,24 @@ export class ReviewReport {
      * after a red verdict re-reviews only the owed checklists — the only ones listed — under the same cap.
      */
     private howManyAgents(input: ReviewReportInput, count: number): string[] {
+        if (input.pools) {
+            const required = this.requiredOwed(input);
+            const groupCount = (name: string): number => {
+                const entries = required.filter((entry): boolean => entry.reviewPool === name);
+                return (
+                    entries.filter((entry): boolean => entry.reviewerAssignment === 'dedicated')
+                        .length +
+                    (entries.some((entry): boolean => entry.reviewerAssignment !== 'dedicated')
+                        ? 1
+                        : 0)
+                );
+            };
+            return [
+                `Required actual reviewer contexts: engineering ${groupCount('engineering')} / cap ${input.pools.engineering.agents}; UX ${groupCount('ux')} / cap ${input.pools.ux.agents}; total ${groupCount('engineering') + groupCount('ux')}.`,
+                'Use distinct author, engineering and UX contexts. Each dedicated checklist needs its own context. One context can submit several grouped engineering verdicts. No pool may borrow capacity or rounds.',
+                this.agentDefinitionLine(input),
+            ];
+        }
         const reviewer = input.reviewer;
         const cap = Math.min(reviewer.maxAgents, count);
         return [

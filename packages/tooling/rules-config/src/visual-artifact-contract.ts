@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { createHash } from 'crypto';
+import { toError } from '@webpieces/tooling-common/to-error';
 import { InformAiError } from '@webpieces/tooling-common';
 import { VisualArtifact, VisualReference } from './visual-review-data';
 import { VisualImageStructure } from './visual-image-structure';
@@ -12,8 +13,16 @@ export class VisualArtifactContract {
     identity(file: string): VisualArtifact {
         const result = new VisualArtifact();
         result.path = path.resolve(file);
-        result.sha256 = createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+        result.sha256 = createHash('sha256').update(this.bytes(file)).digest('hex');
         return result;
+    }
+
+    private bytes(file: string): Buffer {
+        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
+        try {
+            if (!fs.statSync(file).isFile()) throw new InformAiError(`Visual artifact inaccessible: ${file}; expected a retained file.`);
+            return fs.readFileSync(file);
+        } catch (err: unknown) { throw new InformAiError(`Visual artifact inaccessible: ${file}`, { cause: toError(err) }); }
     }
 
     // webpieces-disable no-any-unknown -- opaque artifact JSON is validated against retained filesystem bytes
@@ -24,9 +33,8 @@ export class VisualArtifactContract {
             );
         const file = String(Reflect.get(raw, 'path'));
         const hash = Reflect.get(raw, 'sha256');
-        if (!path.isAbsolute(file) || !fs.existsSync(file) || !fs.statSync(file).isFile())
-            throw new InformAiError(`Visual artifact inaccessible: ${file}`);
-        const bytes = fs.readFileSync(file);
+        if (!path.isAbsolute(file)) throw new InformAiError(`Visual artifact inaccessible: ${file}`);
+        const bytes = this.bytes(file);
         if (!SHA.test(String(hash)) || createHash('sha256').update(bytes).digest('hex') !== hash)
             throw new InformAiError(`Visual artifact hash mismatch: ${file}`);
         if (image && !new VisualImageStructure().valid(bytes))

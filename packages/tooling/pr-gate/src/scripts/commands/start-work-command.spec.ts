@@ -114,6 +114,7 @@ describe('wp-start-work — OFF (maxDesignRounds 0)', () => {
             'git config wpwork.gh-1529.kind feature',
             expect.stringMatching(/^git config wpwork\.gh-1529\.startedAt \d{4}-/),
             `git config wpwork.gh-1529.designDir ${path.join(primary, ".webpieces", "design-review", "dean-1529-x")}`,
+            'git config wpwork.gh-1529.originalBranch dean/1529-x',
             'git config branch.dean/1529-x.wpTicket gh-1529',
         ]);
         expect(run.stdout).toContain('created dean/1529-x off origin/main (from main)');
@@ -290,4 +291,40 @@ describe('wp-start-work — refusals before any git write', () => {
         expect(mutations().some((line: string): boolean => line.startsWith('git config'))).toBe(false);
         expect(phaseLog(primary)).toBe('');
     });
+});
+
+describe('positive exact start-work experiment selection', () => {
+    it.each(['dean/selected', 'dean/other'])(
+        'selects prospective %s from primary main before creating the branch',
+        async (branch: string) => {
+            checkoutLayout.primary(primary, 'main');
+            writeConfig(
+                primary,
+                Object.assign({}, ON, {
+                    experiment: { mode: 'ON', onWhileOnBranch: 'dean/selected' },
+                }),
+            );
+            scriptReads(primary, '0');
+            feature.git.respond(['fetch', 'origin', 'main'], feature.git.ok());
+            feature.git.respond(['checkout', '-b', branch, 'origin/main'], feature.git.ok());
+            const result = await startWork(primary, [
+                'gh',
+                '1555',
+                '--branch',
+                branch,
+                '--kind',
+                'feature',
+            ]);
+            expect(result.stderr).toBe('');
+            expect(phaseLog(primary)).toContain(
+                branch === 'dean/selected' ? 'phase=DESIGN' : 'phase=IMPLEMENT',
+            );
+            expect(
+                feature.git.commandLines()
+                    .some(
+                        (line): boolean => line.includes('originalBranch') && line.includes(branch),
+                    ),
+            ).toBe(true);
+        },
+    );
 });

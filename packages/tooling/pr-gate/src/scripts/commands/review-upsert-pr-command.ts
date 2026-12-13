@@ -1,3 +1,4 @@
+import { DesignPhaseGate } from '../workflow/design-phase';
 import * as fs from 'fs';
 import {
     loadAndValidate,
@@ -11,6 +12,7 @@ import {
     summaryJsonSchemaHint,
 } from '@webpieces/rules-config';
 import { injectable, bindingScopeValues } from 'inversify';
+import { ReviewPoolPlanner } from '../workflow/review-pool-planner';
 import { ActiveHatch, ActiveHatchReport } from '../workflow/active-hatches';
 import { AiBranchName } from '../workflow/git-readAiBranchName';
 import { QueuePriority } from '../buildd/build-daemon-protocol';
@@ -108,6 +110,7 @@ export class ReviewUpsertPrCommand {
         // A /hotfix/ branch has no review stage — it publishes with wp-upsert-hotfix-pr (issue #1057).
         this.hotfixRedirect.assertNotHotfix('wp-review-upsert-pr');
         const repoRoot = this.repoRootFinder.resolveRepoRoot(process.cwd());
+        new DesignPhaseGate().root(process.cwd(), repoRoot);
         await this.stageConsole.withCapture(
             repoRoot,
             REVIEW_CONSOLE_LOG,
@@ -123,7 +126,9 @@ export class ReviewUpsertPrCommand {
         writeTemplate(repoRoot, 'webpieces.git-workflow.md');
         writeTemplate(repoRoot, 'webpieces.review-checklists.md');
         const featureName = await this.aiBranchName.getFeatureName();
-        const config = loadAndValidate(repoRoot).prGate;
+        const loaded = loadAndValidate(repoRoot);
+        new DesignPhaseGate().assert(repoRoot, loaded.commands.startWork);
+        const config = loaded.prGate;
 
         const capturedAuthors = await this.preflightPolicy(repoRoot, featureName, config);
 
@@ -162,6 +167,7 @@ export class ReviewUpsertPrCommand {
             return;
         }
         const shouldBrief = plan.action === ROUND_ACTION_REVIEW;
+        this.preparePoolCounters(repoRoot, scan, plan, shouldBrief);
         const briefings = shouldBrief
             ? await this.briefReviewers(repoRoot, featureName, scan, config, plan)
             : [];
@@ -181,6 +187,23 @@ export class ReviewUpsertPrCommand {
         }
         this.reportActiveHatches(repoRoot);
         this.report(repoRoot, featureName, scan, briefings, plan, config, ticket);
+    }
+
+    private preparePoolCounters(repoRoot: string, scan: ChecklistScan, plan: ReviewRoundPlan, shouldBrief: boolean): void {
+        if (!shouldBrief) return;
+        const active = scan.applicable
+        .filter((entry): boolean =>
+            plan.round > 1
+                ? plan.redChecklistIds.includes(entry.id)
+                : !scan.reviewed.some((done): boolean => done.id === entry.id),
+        );
+        plan.pools = new ReviewPoolPlanner().next(
+            repoRoot,
+            scan.summaryPath,
+            plan.round,
+            scan.applicable,
+            active.map((entry): string => entry.id),
+        );
     }
 
     // eslint-disable-next-line @typescript-eslint/max-params
@@ -226,6 +249,7 @@ export class ReviewUpsertPrCommand {
         plan: ReviewRoundPlan,
         receipt: ReviewStageReceipt,
     ): void {
+        receipt.pools = plan.pools;
         receipt.reviewersBriefed = briefings.map((b): string => b.checklistId);
         receipt.scopeHashes = scan.scopeHashes;
         receipt.optionalBriefed = briefings
@@ -272,7 +296,7 @@ export class ReviewUpsertPrCommand {
                 !this.rounds.hasVerdict(scan.summaryPath, id, receipt.round),
         );
         this.stageConsole.say(
-            `\nResume the existing reviewer roster: round ${receipt.round} of ${receipt.maxReviewerRounds}.\n` +
+            `\nResume the existing reviewer roster: ${receipt.pools ? `event ${receipt.round}; engineering ${receipt.pools.engineering.round}/${receipt.pools.engineering.limit}; UX ${receipt.pools.ux.round}/${receipt.pools.ux.limit}` : `round ${receipt.round} of ${receipt.maxReviewerRounds}`}.\n` +
                 `Build passed at ${receipt.buildHeadSha}; reviewers retain their briefing at ${receipt.headSha}.\n` +
                 'Continue the existing reviewer agents; do not respawn them for a SHA or fork-point change.\n' +
                 pending
@@ -426,6 +450,13 @@ export class ReviewUpsertPrCommand {
         for (const b of briefings) {
             b.round = plan.round;
             b.maxRounds = plan.maxRounds;
+            if (plan.pools) {
+                const pool = plan.pools.assignments[b.checklistId];
+                b.reviewPool = pool;
+                b.poolRound = plan.pools[pool].round;
+                b.poolLimit = plan.pools[pool].limit;
+                b.poolAgents = plan.pools[pool].agents;
+            }
             b.verdictPath = this.reviewJsonService.checklistResultPath(
                 scan.summaryPath,
                 b.checklistId,
@@ -486,6 +517,7 @@ export class ReviewUpsertPrCommand {
         // was reviewed. See ChecklistScanner.
         input.reviewersSuppressed = scan.reviewersDisabled;
         input.suppressed = scan.suppressed.slice();
+        input.pools = plan.pools ?? this.receipts.read(repoRoot, featureName)?.pools;
         input.round = plan.round;
         input.maxReviewerRounds = plan.maxRounds;
         input.roundAction = plan.action;

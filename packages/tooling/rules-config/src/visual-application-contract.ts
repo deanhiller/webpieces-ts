@@ -15,6 +15,30 @@ export class VisualApplicationContract {
         frozen: FrozenVisualReview,
         artifact: (value: VisualArtifact) => void,
     ): void {
+        const expected = this.validateManifest(frozen, artifact);
+        const source = frozen.applicationManifest!;
+        if (
+            new ReviewVerdictHash().content(comparison['application']) !==
+            new ReviewVerdictHash().content(expected)
+        )
+            throw new InformAiError(
+                'Actual application shell/styles/assets must match client-authoritative expected identity.',
+            );
+        const render = comparison['actualRender'];
+        if (
+            !render ||
+            typeof render !== 'object' ||
+            Reflect.get(render, 'inputSha256') !== source.sha256
+        )
+            throw new InformAiError(
+                'Actual render inputSha256 must match frozen application source manifest SHA256.',
+            );
+    }
+
+    validateManifest(
+        frozen: FrozenVisualReview,
+        artifact: (value: VisualArtifact) => void,
+    ): VisualApplicationIdentity {
         const source = frozen.applicationManifest;
         if (source === undefined)
             throw new InformAiError('Missing frozen expected application shell/source provenance.');
@@ -26,10 +50,7 @@ export class VisualApplicationContract {
             throw new InformAiError(
                 `Application source HEAD/dirty ${String(manifest['headSha'])}/${String(manifest['dirty'])} must match frozen reviewed ${frozen.headSha}/${frozen.dirty}.`,
             );
-        if (
-            hash.content(manifest['application']) !== hash.content(expected) ||
-            hash.content(comparison['application']) !== hash.content(expected)
-        )
+        if (hash.content(manifest['application']) !== hash.content(expected))
             throw new InformAiError(
                 'Actual application shell/styles/assets must match client-authoritative expected identity.',
             );
@@ -48,15 +69,7 @@ export class VisualApplicationContract {
             throw new InformAiError(
                 'Runtime input inventory must match every client-authoritative sourcePath; arbitrary manifest inputs cannot certify final application source.',
             );
-        const render = comparison['actualRender'];
-        if (
-            !render ||
-            typeof render !== 'object' ||
-            Reflect.get(render, 'inputSha256') !== source.sha256
-        )
-            throw new InformAiError(
-                'Actual render inputSha256 must match frozen application source manifest SHA256.',
-            );
+        return expected;
     }
 
     expected(

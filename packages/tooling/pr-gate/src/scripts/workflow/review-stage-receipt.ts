@@ -10,6 +10,8 @@ export const RECEIPT_FILE = 'review-stage.json';
  * Proof that stage ② (`wp-review-upsert-pr`) actually ran, and on WHICH commit. Data-only (per CLAUDE.md).
  */
 export class ReviewStageReceipt {
+    pools?: import('@webpieces/rules-config').ReviewPools;
+    designExperiment?: import('@webpieces/rules-config').BranchExperiment;
     reviewPolicyVersion: number | undefined = 1;
     reviewPolicies: Record<string, ReviewPolicy> | undefined = {};
     authorIdentities: string[] = [];
@@ -146,6 +148,12 @@ export class ReviewStageReceiptService {
                 typeof raw['buildPassedAt'] === 'string' ? (raw['buildPassedAt'] as string) : '',
                 Array.isArray(raw['reviewersBriefed']) ? (raw['reviewersBriefed'] as string[]) : [],
             );
+            receipt.pools = raw['pools'] as
+                | import('@webpieces/rules-config').ReviewPools
+                | undefined;
+            receipt.designExperiment = raw['designExperiment'] as
+                | import('@webpieces/rules-config').BranchExperiment
+                | undefined;
             receipt.buildHeadSha =
                 typeof raw['buildHeadSha'] === 'string' ? (raw['buildHeadSha'] as string) : '';
             receipt.reviewPolicyVersion = raw['reviewPolicyVersion'] as number | undefined;

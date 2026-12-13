@@ -1,9 +1,10 @@
+import { ReviewStageReceipt, ReviewStageReceiptService } from '../workflow/review-stage-receipt';
 import * as fs from 'fs';
 import * as path from 'path';
 import { injectable, bindingScopeValues } from 'inversify';
 import { BuildsLog, Option, RuleFailError, StartWorkConfig, WP_START_UPSERT_PR, loadAndValidate } from '@webpieces/rules-config';
 import { DESIGN_REVIEW_DIR, DETACHED_HEAD, DotWebpieces, GitCheckout, GitProcessApi, GitResultDto, TimerApi } from '@webpieces/tooling-common';
-import { BranchIdentity, DESIGN_FILE, PHASE_DESIGN, PHASE_IMPLEMENT, WorkRecord, WorkRecordReader, WorkRecordService } from '@webpieces/repo-workflow-core';
+import { BranchIdentity, DESIGN_FILE, PHASE_DESIGN, PHASE_DESIGN_DISABLED, PHASE_DESIGN_UX_DISABLED, PHASE_IMPLEMENT, WorkRecord, WorkRecordReader, WorkRecordService } from '@webpieces/repo-workflow-core';
 
 import { BranchNaming } from '../workflow/branch-naming';
 import { WorkTicket } from '../workflow/work-ticket';
@@ -88,10 +89,12 @@ export class StartWorkCommand {
         private readonly buildsLog: BuildsLog,
         private readonly dotDir: DotWebpieces,
         private readonly timer: TimerApi,
+        private readonly receipts: ReviewStageReceiptService,
     ) {}
 
     async run(options: StartWorkOptions, write: (text: string) => void): Promise<void> {
         const startWork = loadAndValidate(options.cwd).commands.startWork;
+        startWork.selectBranch(options.cwd, options.branch);
         const startTree = this.checkout.facts(options.cwd).toplevel;
         if (startTree === null) throw this.refuse(`${options.cwd} is not inside a git checkout. Run it from the repository you are working in.`);
         this.assertArgs(options, startWork);
@@ -107,15 +110,32 @@ export class StartWorkCommand {
             if (existing === null) await this.records.write(outcome.tree, record);
             await this.records.tagBranch(outcome.tree, options.branch, ticket.label);
         }
+        if (existing === null && startWork.enabled && startWork.experiment !== undefined) {
+            const initial = new ReviewStageReceipt();
+            initial.designExperiment = startWork.experiment;
+            initial.maxReviewerRounds = startWork.maxDesignRounds;
+            initial.reviewerAgentCap = startWork.reviewer.maxAgents;
+            this.receipts.writeIn(record.designDir, initial);
+        }
         const base = await this.headSha(outcome.tree);
         if (!rerun) this.log(options, outcome, startWork, existing === null ? 'START' : 'JOIN', record, base);
         write(this.render(options, outcome, startWork, record, existing !== null && !rerun, base));
     }
 
-    private newRecord(options: StartWorkOptions, outcome: BranchOutcome, startWork: StartWorkConfig): WorkRecord {
+    private newRecord(
+        options: StartWorkOptions,
+        outcome: BranchOutcome,
+        startWork: StartWorkConfig,
+    ): WorkRecord {
         const phase = startWork.enabled && !options.adopt ? PHASE_DESIGN : PHASE_IMPLEMENT;
-        return new WorkRecord(options.ticket.label, phase, options.kind, new Date(this.timer.now()).toISOString(),
-            this.designDirFor(options.branch, outcome.tree));
+        return new WorkRecord(
+            options.ticket.label,
+            phase,
+            options.kind,
+            new Date(this.timer.now()).toISOString(),
+            this.designDirFor(options.branch, outcome.tree),
+            options.branch,
+        );
     }
 
     private assertArgs(options: StartWorkOptions, startWork: StartWorkConfig): void {
@@ -267,7 +287,7 @@ export class StartWorkCommand {
             .filter((prompt: string): boolean => prompt.trim() !== '');
         if (prompts.length > 0) lines.push('This repo asks (commands.start-work.prompts):', ...prompts.map((p: string): string => `  ${p}`), '');
         if (record.phase === PHASE_DESIGN) lines.push(...this.designSection(record));
-        lines.push(this.nextStep(record, options.ticket.args));
+        lines.push(this.nextStep(record, options.ticket.args, startWork));
         return this.withArchitecture(lines.join('\n'), outcome.tree);
     }
 
@@ -288,7 +308,12 @@ export class StartWorkCommand {
         ];
     }
 
-    private nextStep(record: WorkRecord, ticketArgs: string): string {
+    private nextStep(record: WorkRecord, ticketArgs: string, startWork: StartWorkConfig): string {
+        if ([PHASE_DESIGN_DISABLED, PHASE_DESIGN_UX_DISABLED].includes(record.phase)) {
+            const off = !startWork.enabled || (record.phase === PHASE_DESIGN_UX_DISABLED && startWork.uxReview?.mode === 'OFF');
+            return off ? 'Next: experiment disabled/incomplete; implementation edits are allowed, with ordinary engineering/build gates retained.'
+                : `Next: resume the original design with pnpm wp-review-design ${ticketArgs}; consumed pool counters and findings remain unchanged.`;
+        }
         const after = `then edit, commit, and post the PR with \`${WP_START_UPSERT_PR}\`.`;
         if (record.phase === PHASE_DESIGN) {
             return `Next: write design.json above, then run \`pnpm wp-review-design ${ticketArgs}\`. Code edits are refused until it ` +

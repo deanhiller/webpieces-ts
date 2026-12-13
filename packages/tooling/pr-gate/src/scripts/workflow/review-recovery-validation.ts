@@ -1,3 +1,4 @@
+import { ReviewPoolContract } from '@webpieces/rules-config';
 import * as fs from 'fs';
 import * as path from 'path';
 import { createHash } from 'crypto';
@@ -56,11 +57,14 @@ export class ReviewRecoveryValidation {
         const receipt = this.object(source, 'review-stage.json');
         const round = receipt['round'];
         const cap = receipt['maxReviewerRounds'];
+        const pools = new ReviewPoolContract().read(receipt['pools']);
         if (
             !Number.isInteger(round) ||
             !Number.isInteger(cap) ||
             Number(round) < 1 ||
-            Number(round) > Number(cap)
+            (pools === undefined
+                ? Number(round) > Number(cap)
+                : Number(round) > pools.engineering.round + pools.ux.round)
         )
             throw new InformAiError(
                 'Recovery requires an existing valid reviewer round and its original budget',

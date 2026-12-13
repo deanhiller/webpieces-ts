@@ -25,6 +25,8 @@ Standalone CLIs for the gated PR workflow — start/finish-upsert-pr, start/fini
 
 - Explicit visual-v1 checklist evidence: freeze captured live issue body/comments and expected page/reference inventory; validate independent design and paired implementation render metadata; carry the resolved design hash into implementation briefings. Preserve round caps and disclose author-only changes. See `docs/visual-review-evidence.md`.
 
+- Branch/global UX experiments extend the existing receipt/event/repair owners with independent pool counters, capacity, audited deactivation and truthful publication; wp-visual-evidence exposes built-in structural preflight.
+
 ## Out of Scope
 
 - The actual code-quality gates being counted/rendered — implemented as ESLint rules in `eslint-rules` and Nx `validate-*` executors in `nx-webpieces-rules`.

@@ -1,3 +1,4 @@
+import { BranchExperimentConfig } from './branch-experiment';
 import { PR_GATE_BLOCK } from './config-block';
 import { ConfigDocumentation } from './config-documentation';
 import { validateChecklistsSection, validateDevDeploySection, validateLandPrSection, validateNoGateSaltRationale, validateReviewerAgentKeys } from './pr-gate-section-validators';
@@ -131,6 +132,15 @@ export function validatePrGateSection(section: unknown, repoRoot?: string): stri
         );
     }
 
+    errors.push(...new BranchExperimentConfig().errors(s['uxReview'], '[pr-gate].uxReview', true));
+    if (
+        Array.isArray(s['checklists']) &&
+        s['checklists'].some((entry): boolean => entry?.reviewerPool === 'ux') &&
+        s['uxReview'] === undefined
+    )
+        errors.push(
+            'Selected reviewerPool:ux requires explicit uxReview mode, exact branch, reviewerAgents and maxReviewerRounds.',
+        );
     errors.push(...validateActiveGatePolicy(s, repoRoot));
 
     if ('gates' in s) errors.push(...validateGatesSection(s['gates']));

@@ -4,6 +4,8 @@ import { AtomicFile, GitProcessApi, InformAiError } from '@webpieces/tooling-com
 import { toError } from '@webpieces/tooling-common/to-error';
 import { ChecklistResult, ReviewContractSelection, ReviewJsonService, VERDICT_ORANGE, VERDICT_RED } from '@webpieces/rules-config';
 import { injectable, bindingScopeValues } from 'inversify';
+import { ReviewPools, ReviewPoolContract } from '@webpieces/rules-config';
+import { ExperimentDeactivation } from './experiment-deactivation';
 import { ReviewStageReceipt } from './review-stage-receipt';
 import { VerdictProvenanceService } from './verdict-provenance';
 import { DiffBasis } from './diff-basis';
@@ -90,6 +92,7 @@ export class GitRevision implements RevisionProvider {
 }
 
 export class ReviewRoundPlan {
+    pools?: ReviewPools;
     action: string;
     round: number;
     maxRounds: number;
@@ -223,9 +226,15 @@ export class ReviewRoundStateService {
             // actually ran — a red from it still opens the next round — and one nobody chose to run is not
             // waited on, so an all-optional briefing nobody ran is complete with an empty roster.
             const optional = new Set<string>(receipt.optionalBriefed);
-            const required = receipt.reviewersBriefed.filter((id: string): boolean => !optional.has(id));
-            const roster = receipt.reviewersBriefed.filter((id: string): boolean =>
-                !optional.has(id) || this.hasVerdict(summaryPath, id, round));
+            const disabled = new Set(new ExperimentDeactivation().disabled(summaryPath, receipt));
+            const required = receipt.reviewersBriefed.filter(
+                (id: string): boolean => !optional.has(id) && !disabled.has(id),
+            );
+            const roster = receipt.reviewersBriefed.filter(
+                (id: string): boolean =>
+                    !disabled.has(id) &&
+                    (!optional.has(id) || this.hasVerdict(summaryPath, id, round)),
+            );
             return new RoundSnapshot(round, roster, receipt.headSha, this.everyVerdictIn(summaryPath, required, round));
         }
         // The receipt names an older round (or is gone): the files are the record, so the roster is exactly
@@ -273,7 +282,13 @@ export class ReviewRoundStateService {
     }
 
     /** What stage ② does next. See the class comment for the three rules it holds. */
-    async plan(repoRoot: string, summaryPath: string, receipt: ReviewStageReceipt | null, maxRounds: number, fullBasis: DiffBasis): Promise<ReviewRoundPlan> {
+    async plan(
+        repoRoot: string,
+        summaryPath: string,
+        receipt: ReviewStageReceipt | null,
+        maxRounds: number,
+        fullBasis: DiffBasis,
+    ): Promise<ReviewRoundPlan> {
         const snap = this.snapshot(summaryPath, receipt);
         if (snap.round < 1) return new ReviewRoundPlan(ROUND_ACTION_REVIEW, 1, maxRounds, fullBasis);
         if (!snap.complete) {
@@ -284,7 +299,15 @@ export class ReviewRoundStateService {
         const reds = this.checklistIdsWithStatus(summaryPath, snap, VERDICT_RED);
         const oranges = this.checklistIdsWithStatus(summaryPath, snap, VERDICT_ORANGE);
         // No red, or no round left: nothing is ever re-reviewed. Oranges are the author's to fix and record.
-        if (reds.length === 0 || snap.round >= maxRounds) {
+        const pools = new ReviewPoolContract().read(receipt?.pools);
+        const exhausted =
+            pools === undefined
+                ? snap.round >= maxRounds
+                : reds.some((id): boolean => {
+                      const budget = new ReviewPoolContract().budget(pools, id);
+                      return budget.round >= budget.limit;
+                  });
+        if (reds.length === 0 || exhausted) {
             return new ReviewRoundPlan(ROUND_ACTION_FINISH, snap.round, maxRounds, fullBasis, [], reds, oranges);
         }
         if (snap.headSha === fullBasis.headSha) {
@@ -392,7 +415,19 @@ export class ReviewRoundStateService {
         for (let round = 1; round <= highest; round++) {
             const verdict = this.readObject(this.reviewJson.checklistResultPath(summaryPath, checklistId, round));
             if (verdict !== null) {
-                lines.push(`#### Reviewer round ${round} of ${maxRounds}`);
+                const selection = new ReviewContractSelection();
+                const snapshotFile = selection.file(path.dirname(summaryPath), round);
+                const pools = fs.existsSync(snapshotFile)
+                    ? new ReviewPoolContract().read(selection.receipt(summaryPath, round)['pools'])
+                    : undefined;
+                const budget = pools
+                    ? new ReviewPoolContract().budget(pools, checklistId)
+                    : undefined;
+                lines.push(
+                    budget
+                        ? `#### ${pools!.assignments[checklistId]} pool round ${budget.round} of ${budget.limit}; event ${round}`
+                        : `#### Reviewer round ${round} of ${maxRounds}`,
+                );
                 lines.push(`Reviewed SHA: ${this.provenance.read(summaryPath, checklistId, round)?.headSha || '(unknown)'}`);
                 lines.push(`Status: ${this.text(verdict['status']).toUpperCase()}`);
                 lines.push('', this.text(verdict['output']), '');

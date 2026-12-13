@@ -1,3 +1,4 @@
+import { BranchExperimentConfig, UxReviewConfig } from './branch-experiment';
 import { BRANCH_RETENTION_ARCHIVE_TAG, BRANCH_RETENTIONS } from '@webpieces/repo-workflow-core';
 import {
     ChecklistDefinition,
@@ -160,6 +161,7 @@ export function defaultDevDeployConfig(): DevDeployConfig {
 }
 
 export class PrGateConfig {
+    uxReview?: UxReviewConfig;
     mode: string;
     /**
      * The nx-affected build gate command, shared by the two commands that can run it.
@@ -335,6 +337,7 @@ interface RawPrGateSection {
     checklists?: RawChecklistItem[];
     overrideReviewerAgent?: boolean;
     reviewerAgentName?: string;
+    uxReview?: unknown;
     reviewerAgents?: number;
     maxReviewerRounds?: number;
     gateSalt?: string;
@@ -425,6 +428,9 @@ export function buildPrGateConfig(section: unknown): PrGateConfig {
     built.landPr = buildLandPrConfig(raw.landPr);
     built.reviewer = reviewer;
     built.maxReviewerRounds = raw.maxReviewerRounds as number;
+    built.uxReview = new BranchExperimentConfig().build(raw.uxReview, true) as
+        | UxReviewConfig
+        | undefined;
     // Review-context knobs. All optional and all defaulted, so a config that omits every one of them (which
     // is every consumer's config today) behaves exactly as it did before they existed.
     built.reviewDiffExclude = Array.isArray(raw.reviewDiffExclude)

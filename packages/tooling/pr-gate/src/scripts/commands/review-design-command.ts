@@ -1,4 +1,6 @@
 import * as fs from 'fs';
+import { ReviewPoolContract } from '@webpieces/rules-config';
+import { ReviewPoolPlanner } from '../workflow/review-pool-planner';
 import * as path from 'path';
 import { injectable, bindingScopeValues } from 'inversify';
 import {
@@ -80,6 +82,9 @@ export class ReviewDesignCommand {
             );
         }
         const loc = this.locator.forTicket(options.cwd, options.ticket, REVIEW_DESIGN_COMMAND);
+        if ((startWork.experiment !== undefined || startWork.uxReview !== undefined) &&
+            this.locator.forBranch(options.cwd, REVIEW_DESIGN_COMMAND).record.ticket !== loc.record.ticket)
+            throw new InformAiError('Experimental design command must run on the branch associated with its original work ticket.');
         if (loc.record.phase === PHASE_IMPLEMENT) {
             write(
                 `${REVIEW_DESIGN_COMMAND}: ${loc.record.ticket} is already in IMPLEMENT — its design is done, and code edits are allowed.\n`,
@@ -92,7 +97,7 @@ export class ReviewDesignCommand {
             ...this.projectPaths.globs(loc.tree, doc.projects),
         ];
         const receipt = this.receipts.readIn(loc.designDir);
-        if (receipt === null) {
+        if (receipt === null || receipt.round === 0) {
             await this.firstRound(
                 loc,
                 options.ticket,
@@ -111,6 +116,8 @@ export class ReviewDesignCommand {
             startWork.checklists,
             startWork.prompts,
         );
+        originalStartWork.experiment = startWork.experiment;
+        originalStartWork.uxReview = startWork.uxReview;
         await this.nextRound(
             loc,
             options.ticket,
@@ -171,7 +178,18 @@ export class ReviewDesignCommand {
             return;
         }
         const reds = this.rounds.checklistIdsWithStatus(anchor, snap, VERDICT_RED);
-        if (reds.length === 0 || snap.round >= startWork.maxDesignRounds) {
+        if (
+            reds.length === 0 ||
+            (receipt.pools
+                ? reds.some((id): boolean => {
+                      const budget = new ReviewPoolContract().budget(
+                          new ReviewPoolContract().read(receipt.pools)!,
+                          id,
+                      );
+                      return budget.round >= budget.limit;
+                  })
+                : snap.round >= startWork.maxDesignRounds)
+        ) {
             write(this.report.readyToFinish(ticket.args, snap.round));
             return;
         }
@@ -229,12 +247,26 @@ export class ReviewDesignCommand {
     ): Promise<void> {
         const anchor = loc.designPath;
         const hash = this.docs.hash(anchor);
+        const pools = new ReviewPoolPlanner().next(
+            loc.tree,
+            anchor,
+            round,
+            checklists,
+            checklists.map((entry): string => entry.id),
+        );
         const briefings = this.briefingBuilder.buildDesign(loc.tree, checklists, anchor, prGate);
         fs.rmSync(loc.instructionsDir, { recursive: true, force: true }); // stale instructions read as current are worse than none
         fs.mkdirSync(loc.instructionsDir, { recursive: true });
         for (const b of briefings) {
             b.round = round;
             b.maxRounds = startWork.maxDesignRounds;
+            if (pools) {
+                const name = pools.assignments[b.checklistId];
+                b.reviewPool = name;
+                b.poolRound = pools[name].round;
+                b.poolLimit = pools[name].limit;
+                b.poolAgents = pools[name].agents;
+            }
             b.verdictPath = this.reviewJson.checklistResultPath(anchor, b.checklistId, round);
             fs.writeFileSync(
                 path.join(
@@ -251,6 +283,8 @@ export class ReviewDesignCommand {
         for (const b of briefings)
             if (b.evidenceContract !== undefined)
                 receipt.evidenceContracts[b.checklistId] = b.evidenceContract;
+        receipt.pools = pools;
+        receipt.designExperiment = startWork.experiment;
         receipt.round = round;
         receipt.maxReviewerRounds = startWork.maxDesignRounds;
         new ReviewPolicyGate().prepare(

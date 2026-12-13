@@ -6,10 +6,10 @@ import {
     WorkRecordReader,
 } from '@webpieces/repo-workflow-core';
 
-import { AgentHookEvent, EffectiveTreeResolver } from '@webpieces/hook-runtime';
+import { AgentHookEvent, EffectiveTreeResolver, TargetTreeResolver } from '@webpieces/hook-runtime';
 import { gitCheckout } from '@webpieces/tooling-common';
 import { toError } from '@webpieces/tooling-common/to-error';
-import { ReviewContractSelection, loadAndValidate, summaryJsonPath } from '@webpieces/rules-config';
+import { ReviewContractSelection, ReviewPoolContract, loadAndValidate, summaryJsonPath } from '@webpieces/rules-config';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -54,6 +54,23 @@ export class ReviewIdentityStamper {
 
     observeEdit(event: AgentHookEvent, cwd: string): void {
         if (!event.sessionId) return;
+        const targets = new Set<string>();
+        for (const file of event.files) {
+            const target = new TargetTreeResolver().resolve(file.input.filePath, cwd);
+            if (target.kind !== 'foreign' && path.resolve(target.root) !== path.resolve(cwd)) {
+                const repair = path.resolve(file.input.filePath) === path.join(target.root, 'webpieces.config.json');
+                const config = repair ? undefined : loadAndValidate(target.root);
+                if (repair || config?.prGate.uxReview || config?.commands.startWork.experiment || config?.commands.startWork.uxReview) {
+                    targets.add(target.root);
+                    continue;
+                }
+            }
+            targets.add(cwd);
+        }
+        for (const target of targets) this.observeInTree(event, target);
+    }
+
+    private observeInTree(event: AgentHookEvent, cwd: string): void {
         const root = gitCheckout.facts(cwd).toplevel;
         if (root === null) return;
         const sourceEdit = event.files.some((file): boolean => {
@@ -92,16 +109,23 @@ export class ReviewIdentityStamper {
         const anchors = [summaryJsonPath(cwd, branch.replace(/\//g, '-'))];
         if (record !== null) anchors.push(record.designPath());
         const reader = new ReviewContractSelection();
-        for (const anchor of anchors)
-            if (
-                fs.existsSync(reader.file(path.dirname(anchor), 1)) &&
-                Object.values(reader.policies(anchor, 1)).some(
-                    (policy): boolean => policy.reviewerAssignment === 'dedicated',
-                )
-            )
-                return true;
         const config = loadAndValidate(cwd);
-        return [...config.prGate.checklists, ...config.commands.startWork.checklists].some(
+        for (const anchor of anchors) {
+            if (!fs.existsSync(reader.file(path.dirname(anchor), 1))) continue;
+            const original = reader.receipt(anchor, 1);
+            const pools = new ReviewPoolContract().read(original['pools']);
+            const design = record !== null && anchor === record.designPath();
+            const current = design ? config.commands.startWork.uxReview : config.prGate.uxReview;
+            const inactivePool = pools !== undefined && (
+                current?.mode === 'OFF' ||
+                (design && (!config.commands.startWork.enabled || record?.phase === 'IMPLEMENT')));
+            if (Object.values(reader.policiesFrom(original)).some((policy): boolean =>
+                policy.reviewerAssignment === 'dedicated' && (!inactivePool || policy.reviewerPool !== 'ux')))
+                return true;
+        }
+        const start = config.commands.startWork.checklists.filter((entry): boolean =>
+            entry.reviewerPool !== 'ux' || (config.commands.startWork.enabled && record?.phase !== 'IMPLEMENT'));
+        return [...config.prGate.checklists, ...start].some(
             (entry): boolean => entry.reviewerAssignment === 'dedicated',
         );
     }

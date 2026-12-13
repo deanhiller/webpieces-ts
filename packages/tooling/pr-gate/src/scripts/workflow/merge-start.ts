@@ -147,8 +147,16 @@ export class MergeStart {
         return new MergeStartResult('clean', new MergeContext(currentBranch, squashBranch, backupBranch, prNumber), mergeDir);
     }
 
-    private async createSquashBranch(repoRoot: string, currentBranch: string, squashBranch: string, verb: MutationVerb): Promise<void> {
+    private async createSquashBranch(
+        repoRoot: string,
+        currentBranch: string,
+        squashBranch: string,
+        verb: MutationVerb,
+    ): Promise<void> {
         const originMainSha = await this.shortSha('origin/main');
+        const originalTicket = this.workReader.ticketOfBranch(repoRoot, currentBranch);
+        if (originalTicket !== null)
+            await this.workRecords.rememberOriginalBranch(repoRoot, currentBranch, originalTicket);
         await this.gitExec.runGitChecked(['checkout', '-b', squashBranch, 'origin/main'], 'Failed to create squash branch off origin/main');
         // Only the sanctioned creator copies association. No suffix-based lookup, no new record,
         // and no phase change. Git's branch -m carries this association back during merge-END.

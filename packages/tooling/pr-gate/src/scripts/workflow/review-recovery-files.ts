@@ -26,6 +26,7 @@ export class ReviewRecoveryFiles {
                 /^review-selection-round\d+\.json$/.test(name) ||
                 [
                     'review-stage.json',
+                    'experiment-disabled-incomplete.json',
                     'pr-context.json',
                     'issue-requirements-state.json',
                     'pr-body.md',

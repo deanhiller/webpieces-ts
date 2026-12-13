@@ -3,6 +3,7 @@
 //
 // Built + validated by loadAndValidate (load-config.ts) through validateStartWorkSection.
 
+import { BranchExperiment, BranchExperimentConfig, UxReviewConfig } from './branch-experiment';
 import {
     ChecklistDefinition, DEFAULT_REVIEWER_AGENT_NAME, RawChecklistItem, REVIEWER_AGENTS_PLACEHOLDER,
     ReviewerAgentPolicy, toChecklist,
@@ -35,6 +36,26 @@ export class StartWorkPrompts {
  * at all carries — no file means no rule runs, so there is nothing for a default to switch on.
  */
 export class StartWorkConfig {
+    experiment?: BranchExperiment;
+    uxReview?: UxReviewConfig;
+    experimentActive = true;
+    private allChecklists?: ChecklistDefinition[];
+
+    selectBranch(root: string, branch?: string): void {
+        this.experimentActive = this.experiment?.active(root, branch) ?? true;
+        this.allChecklists ??= this.checklists;
+        this.checklists = this.allChecklists.filter(
+            (entry): boolean =>
+                entry.reviewerPool !== 'ux' || this.uxReview?.active(root, branch) === true,
+        );
+        for (const entry of this.checklists)
+            if (entry.reviewerPool === 'ux' && this.uxReview)
+                entry.reviewer = new ReviewerAgentPolicy(
+                    this.reviewer.agentName,
+                    this.uxReview.reviewerAgents,
+                );
+    }
+
     /** `0` = OFF; `≥ 1` = ON, and the design-review round ceiling. */
     readonly maxDesignRounds: number;
     /** Declaring this many files or more triggers a design review. Meaningful only when ON. */
@@ -42,7 +63,7 @@ export class StartWorkConfig {
     /** Which agent reviews a design, and how many may run per round — the same policy shape as pr-gate's. */
     readonly reviewer: ReviewerAgentPolicy;
     /** Design checklists; patterns match the DECLARED file list (#1529). [] = none. */
-    readonly checklists: ChecklistDefinition[];
+    checklists: ChecklistDefinition[];
     readonly prompts: StartWorkPrompts;
 
     // eslint-disable-next-line @typescript-eslint/max-params
@@ -62,12 +83,14 @@ export class StartWorkConfig {
 
     /** ON when `maxDesignRounds ≥ 1`. Derived, never configured: one switch, one spelling. */
     get enabled(): boolean {
-        return this.maxDesignRounds >= 1;
+        return this.experimentActive && this.maxDesignRounds >= 1;
     }
 
     /** `rounds:1,minFiles:4,agents:1` — the `cfg=` stamp every work-phases.log line carries. */
     stamp(): string {
-        return `rounds:${this.maxDesignRounds},minFiles:${this.designReviewMinFiles},agents:${this.reviewer.maxAgents}`;
+        const ordinary = `rounds:${this.maxDesignRounds},minFiles:${this.designReviewMinFiles},agents:${this.reviewer.maxAgents}`;
+        if (this.experiment === undefined && this.uxReview === undefined) return ordinary;
+        return `${ordinary},experiment:${this.experiment?.mode ?? 'absent'},selector:${String(this.experiment?.onWhileOnBranch)},uxMode:${this.uxReview?.mode ?? 'absent'},uxAgents:${this.uxReview?.reviewerAgents ?? 0},uxRounds:${this.uxReview?.maxReviewerRounds ?? 0}`;
     }
 }
 
@@ -77,6 +100,8 @@ export const START_WORK_NOT_CONFIGURED = new StartWorkConfig(
 
 // The block straight from JSON, before it is narrowed into classes.
 interface RawStartWorkSection {
+    experiment?: unknown;
+    uxReview?: unknown;
     // webpieces-disable no-any-unknown -- opaque consumer JSON, narrowed by buildStartWorkConfig
     maxDesignRounds?: unknown;
     // webpieces-disable no-any-unknown -- opaque consumer JSON, narrowed by buildStartWorkConfig
@@ -109,13 +134,18 @@ export function buildStartWorkConfig(section: unknown, agentName: string): Start
     const checklists = Array.isArray(raw.checklists)
         ? raw.checklists.map((item: RawChecklistItem): ChecklistDefinition => toChecklist(item, reviewer))
         : [];
-    return new StartWorkConfig(
+    const result = new StartWorkConfig(
         typeof raw.maxDesignRounds === 'number' ? raw.maxDesignRounds : 0,
         typeof raw.designReviewMinFiles === 'number' ? raw.designReviewMinFiles : 0,
         reviewer,
         checklists,
         new StartWorkPrompts(text(prompts.common), text(prompts.bug), text(prompts.feature)),
     );
+    result.experiment = new BranchExperimentConfig().build(raw.experiment);
+    result.uxReview = new BranchExperimentConfig().build(raw.uxReview, true) as
+        | UxReviewConfig
+        | undefined;
+    return result;
 }
 
 // webpieces-disable no-any-unknown -- one opaque prompt value from consumer JSON
