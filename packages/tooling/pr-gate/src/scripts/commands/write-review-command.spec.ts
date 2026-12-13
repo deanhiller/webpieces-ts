@@ -110,6 +110,50 @@ function hookStamp(dir: string, aiType: string, agentId: string): void {
 }
 
 describe('wp-write-review — the one way a reviewer submits a verdict (issue #863)', () => {
+    it('legacy unpublished round1/max1 accepts its genuine reviewer without migration or replay', async () => {
+        const dir = briefedDir(1);
+        const folder = reviewJson.prDirFor(dir, 'dean-feat');
+        const file = path.join(folder, 'review-stage.json');
+        const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+        delete raw.reviewContractVersion;
+        delete raw.reviewPolicyVersion;
+        delete raw.reviewPolicies;
+        delete raw.evidenceContracts;
+        fs.writeFileSync(file, JSON.stringify(raw));
+        fs.unlinkSync(path.join(folder, 'review-selection-round1.json'));
+        const before = fs.readFileSync(file);
+        await command().check(new ReviewBudgetCheckOptions('security', dir, PR_STAGE));
+        hookStamp(dir, 'codex', 'original-independent-reviewer');
+        await command().run(new WriteReviewOptions('security', GREEN, dir, PR_STAGE));
+        expect(fs.readFileSync(file)).toEqual(before);
+        expect(
+            provenance.read(reviewJson.summaryJsonPath(dir, 'dean-feat'), 'security', 1)?.agentId,
+        ).toBe('original-independent-reviewer');
+        expect(fs.existsSync(path.join(folder, 'review-round2-security.json'))).toBe(false);
+        await expect(
+            command().check(new ReviewBudgetCheckOptions('security', dir, PR_STAGE)),
+        ).rejects.toThrow('already has a verdict');
+    });
+    it('new versioned receipt missing selection refuses preflight and write consistently', async () => {
+        const dir = briefedDir(1);
+        const folder = reviewJson.prDirFor(dir, 'dean-feat');
+        for (const name of ['review-stage.json', 'review-selection-round1.json']) {
+            const file = path.join(folder, name);
+            const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+            expect(raw.reviewContractVersion).toBe(1);
+            delete raw.evidenceContracts;
+            fs.writeFileSync(file, JSON.stringify(raw));
+        }
+        await expect(
+            command().check(new ReviewBudgetCheckOptions('security', dir, PR_STAGE)),
+        ).rejects.toThrow('requires its original selection metadata');
+        hookStamp(dir, 'codex', 'genuine-reviewer');
+        await expect(
+            command().run(new WriteReviewOptions('security', GREEN, dir, PR_STAGE)),
+        ).rejects.toThrow('requires its original selection metadata');
+        expect(fs.existsSync(path.join(folder, 'review-round1-security.json'))).toBe(false);
+    });
+
     it('lets a CODEX SUBAGENT submit, and records who it was, where, and which scope', async () => {
         const dir = await briefedRepo();
         hookStamp(dir, 'codex', 'agent-9');

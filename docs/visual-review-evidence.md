@@ -26,23 +26,20 @@ Finish, submission, design finish and recovery use the same selection semantics.
 
 An existing rejected verdict is distinct from an absent review. A missing originally selected
 supporting contract still blocks. Malformed selection, provenance or evidence still blocks.
-Absent legacy selection is UNKNOWN, never silently converted to `{}` or inferred from today's config.
-Preserve all original files and recover the original authenticated archive. For a published PR:
+Reviews started before contract metadata existed use the legacy identity/output review protocol
+automatically. No migration, archive, published PR or reviewer replay is required. An unversioned
+legacy receipt without `evidenceContracts` means that protocol selected no structured visual contract;
+today's configuration cannot retroactively add one. Existing verdicts, independent provenance,
+original reviewed SHA/scope, round limits and final ORANGE fix records keep their original meaning.
 
-```sh
-pnpm wp-recover-review --from /path/to/original-review \
-  --pr 123 --migrate-selection
-pnpm wp-recover-review --from /path/to/original-review \
-  --pr 123 --migrate-selection --apply
-```
+New briefings carry `reviewContractVersion: 1` and explicit `evidenceContracts` selection. Existing
+explicit contract selections also remain authoritative. A versioned/policy-bearing receipt missing
+its required selection, malformed metadata or a missing originally selected visual artifact still
+refuses. Restore the original tool-written evidence for damaged new-format work; the ordinary legacy
+path never requires `wp-recover-review`.
 
-This deliberate single-round legacy migration verifies the original reviewed Git configuration,
-briefing, scope, materialized diff, published PR identity/lineage and independent verdict provenance.
-It writes an audited selection snapshot while preserving the original receipt/verdict bytes and
-invalidating old build approval. A config/briefing contradiction refuses. Malformed metadata and
-unknown earlier rounds require their real per-round archives; they cannot be migrated by guessing.
-Unpublished legacy state without that authentication remains blocked pending authentic original
-selection evidence; never fabricate visual files or reset receipts to escape the cap.
+`wp-recover-review --from <original-review-directory> --pr <number> [--apply]` remains available
+for relocating an authentic published archive; it is not a prerequisite for continuing legacy work.
 
 A legitimate policy change applies to newly briefed work. Completed capped work remains historical;
 track additional review under a separately registered follow-up, preserving the original evidence.

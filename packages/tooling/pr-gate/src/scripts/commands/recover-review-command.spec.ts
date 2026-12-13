@@ -248,14 +248,14 @@ async function fixture(): Promise<RecoveryFixture> {
 }
 
 describe('recover an existing published review through the shipped program', () => {
-    it('legacy selection requires explicit migration verified against original briefing and immutable config', async () => {
+    it('legacy selection continues without migration and explicit published archive migration remains supported', async () => {
         const f = await fixture();
         const file = path.join(f.source, 'review-stage.json');
         const receipt = JSON.parse(fs.readFileSync(file, 'utf8'));
         delete receipt.evidenceContracts;
         fs.writeFileSync(file, JSON.stringify(receipt));
         const original = fs.readFileSync(file, 'utf8');
-        expect((await f.cli()).error).toContain('Original contract selection unknown');
+        expect((await f.cli()).error).toBe('');
         const run = await f.cli(['--migrate-selection', '--apply']);
         expect(run.error).toBe('');
         expect(run.code).toBe(0);
@@ -384,7 +384,9 @@ describe('recover an existing published review through the shipped program', () 
             expect(f.feature.processes.shellCalls).toHaveLength(1);
             expect(output.stdout).toContain('carried');
             expect(output.stdout).not.toContain('SPAWN');
-            expect(fs.existsSync(path.join(f.destination, 'review-round2-security.json'))).toBe(false);
+            expect(fs.existsSync(path.join(f.destination, 'review-round2-security.json'))).toBe(
+                false,
+            );
             expect(
                 fs.readFileSync(path.join(f.destination, 'review-round1-security.provenance.json')),
             ).toEqual(

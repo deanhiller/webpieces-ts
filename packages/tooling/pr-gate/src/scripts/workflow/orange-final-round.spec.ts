@@ -174,6 +174,53 @@ function refusal(scan: ChecklistScan): string {
 }
 
 describe('maxReviewerRounds: 1 — round 1 is the final round, and it ends orange → fix → finish', () => {
+    it('legacy accepted reviews and final author fixes finish after upgrade without migration', async () => {
+        const dir = repo();
+        const receipt = await brief(dir, 1, 1, [ISSUE, ERRORS]);
+        const folder = path.dirname(summaryPath(dir));
+        const file = path.join(folder, 'review-stage.json');
+        const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+        for (const key of [
+            'reviewContractVersion',
+            'reviewPolicyVersion',
+            'reviewPolicies',
+            'evidenceContracts',
+        ])
+            delete raw[key];
+        fs.writeFileSync(file, JSON.stringify(raw));
+        fs.unlinkSync(path.join(folder, 'review-selection-round1.json'));
+        submit(dir, receipt, ISSUE, 'green', 'original genuine review');
+        submit(dir, receipt, ERRORS, 'orange', 'throw on corrupt JSON');
+        const originalVerdict = fs.readFileSync(path.join(folder, `review-round1-${ERRORS}.json`));
+        const originalProvenance = fs.readFileSync(
+            path.join(folder, `review-round1-${ERRORS}.provenance.json`),
+        );
+        await fixAndRecord(dir, [ERRORS], 'export function load(): string { return read(); }\n');
+        const originalFixes = fs.readFileSync(path.join(folder, 'review-round1-fixes.json'));
+        // Upgraded client policy must not impose visual contracts on the completed legacy round.
+        const changed = CHECKLISTS.map((entry) =>
+            Object.assign(
+                Object.create(Object.getPrototypeOf(entry)) as ChecklistDefinition,
+                entry,
+                { evidenceContract: 'visual-v1' },
+            ),
+        );
+        const scan = await scanner().scan(dir, changed, new ChecklistScanOptions(1, true, ''));
+        expect(refusal(scan)).toBe('');
+        expect(scan.outstanding).toEqual([]);
+        expect(await planOf(dir, 1)).toBe(ROUND_ACTION_FINISH);
+        expect(fs.readFileSync(path.join(folder, `review-round1-${ERRORS}.json`))).toEqual(
+            originalVerdict,
+        );
+        expect(
+            fs.readFileSync(path.join(folder, `review-round1-${ERRORS}.provenance.json`)),
+        ).toEqual(originalProvenance);
+        expect(fs.readFileSync(path.join(folder, 'review-round1-fixes.json'))).toEqual(
+            originalFixes,
+        );
+        expect(fs.existsSync(path.join(folder, 'review-round2-errors.json'))).toBe(false);
+    });
+
     it('refuses the orange once, then passes after the fix is recorded — with no second reviewer spawn', async () => {
         const dir = repo();
         const receipt = await brief(dir, 1, 1, [ISSUE, ERRORS]);

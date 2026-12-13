@@ -10,6 +10,7 @@ export const RECEIPT_FILE = 'review-stage.json';
  * Proof that stage ② (`wp-review-upsert-pr`) actually ran, and on WHICH commit. Data-only (per CLAUDE.md).
  */
 export class ReviewStageReceipt {
+    reviewContractVersion: number | undefined = 1;
     pools?: import('@webpieces/rules-config').ReviewPools;
     designExperiment?: import('@webpieces/rules-config').BranchExperiment;
     reviewPolicyVersion: number | undefined = 1;
@@ -112,11 +113,10 @@ export class ReviewStageReceiptService {
         if (
             previous !== null &&
             previous.round > 0 &&
-            previous.round !== receipt.round &&
-            previous.evidenceContracts !== undefined
+            previous.round !== receipt.round
         )
             this.freezeSelection(dir, previous);
-        if (receipt.round > 0 && receipt.evidenceContracts !== undefined) {
+        if (receipt.round > 0) {
             this.freezeSelection(dir, receipt);
         }
         fs.writeFileSync(p, JSON.stringify(receipt, null, 2) + '\n');
@@ -125,7 +125,10 @@ export class ReviewStageReceiptService {
 
     private freezeSelection(dir: string, receipt: ReviewStageReceipt): void {
         const selection = new ReviewContractSelection();
-        selection.contracts(receipt.evidenceContracts, receipt.round);
+        selection.contractsFor(
+            // webpieces-disable no-any-unknown -- declared receipt fields are validated by the shared reader
+            receipt as unknown as Record<string, unknown>, receipt.round,
+        );
         const snapshot = selection.file(dir, receipt.round);
         // Exclusive creation preserves prior rounds when later briefings replace the live receipt.
         if (!fs.existsSync(snapshot))
@@ -156,6 +159,7 @@ export class ReviewStageReceiptService {
                 | undefined;
             receipt.buildHeadSha =
                 typeof raw['buildHeadSha'] === 'string' ? (raw['buildHeadSha'] as string) : '';
+            receipt.reviewContractVersion = raw['reviewContractVersion'] as number | undefined;
             receipt.reviewPolicyVersion = raw['reviewPolicyVersion'] as number | undefined;
             receipt.reviewPolicies = raw['reviewPolicies'] as
                 | Record<string, ReviewPolicy>
@@ -171,7 +175,7 @@ export class ReviewStageReceiptService {
                   )
                 : [];
             receipt.scopeHashes = this.stringMap(raw['scopeHashes']);
-            // Preserve unknown/malformed historical selection; the shared selection reader rejects it.
+            // Preserve legacy protocol; versioned selection is validated by the shared reader.
             // webpieces-disable no-any-unknown -- retaining opaque persisted policy is not accepting it
             receipt.evidenceContracts = raw['evidenceContracts'] as
                 | Record<string, string>
