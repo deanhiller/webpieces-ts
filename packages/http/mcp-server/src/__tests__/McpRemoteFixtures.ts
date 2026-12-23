@@ -320,7 +320,8 @@ export const THROW_CASES: readonly ThrowCase[] = [
     new ThrowCase('retries-exhausted', 'retries-exhausted', 'error', () => {
         throw new ApiRetriesExhaustedError(4, new ApiUnavailableError('createTask reset internals'));
     }),
-    new ThrowCase('connection', 'implementation', 'error', () => {
+    // Our outbound call could not connect: transient bad-gateway (502), never this server's bug (#1565).
+    new ThrowCase('connection', 'bad-gateway', 'error', () => {
         throw new ApiConnectionError('ECONNRESET internals');
     }),
     new ThrowCase('raw-error', 'implementation', 'error', () => {

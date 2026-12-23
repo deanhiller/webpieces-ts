@@ -13,10 +13,15 @@ import { ApiConnectionError, ApiError } from './ApiError';
  *
  * Two rules, and they are the whole class:
  *
- * 1. CLASSIFICATION. A connection failure is OUR outbound call failing, so from our caller's seat
- *    THIS service is the thing that is broken: an {@link ApiConnectionError} publishes as
- *    `implementation`, never as `connection`. That rule is deliberately NOT in {@link ApiErrorCodec},
- *    which encodes a value faithfully; it belongs to the boundary that owns the failure.
+ * 1. CLASSIFICATION. A connection failure is OUR outbound call getting no response at all — the
+ *    server behind us could not be reached. That is TRANSIENT, not a bug in this service, so an
+ *    {@link ApiConnectionError} publishes as `bad-gateway` (HTTP 502, "could not reach the thing
+ *    behind me"), never as `connection` (a caller-local kind with no wire meaning) and never as
+ *    `implementation` (500 would page THIS team for a network blip and tell every receiver "do not
+ *    retry"). 502 is also a status a proxy may rewrite, and a rewritten bodiless 502 still decodes
+ *    as `ApiBadGatewayError` — the same verdict (issue #1565). That rule is deliberately NOT in
+ *    {@link ApiErrorCodec}, which encodes a value faithfully; it belongs to the boundary that owns
+ *    the failure.
  * 2. DISCLOSURE. Only an `ApiEndUserError`'s own message is ever published; everything else gets
  *    allowlisted generic text by kind (see {@link ApiErrorCodec}).
  *
@@ -36,11 +41,15 @@ export class ApiErrorBoundary {
      * The wire payload THIS service publishes for `error`.
      *
      * A non-`ApiError` — an app's own `MyLibError extends Error`, a library's error, anything at all
-     * — and a caller-local {@link ApiConnectionError} both publish as a bare `implementation`
-     * failure, so neither the error's own text nor a downstream host name can reach the wire.
+     * — publishes as a bare `implementation` failure; a caller-local {@link ApiConnectionError}
+     * publishes as a bare `bad-gateway`. Neither the error's own text nor a downstream host name can
+     * reach the wire.
      */
     encode(error: Error): ApiErrorPayload {
-        if (error instanceof ApiError && !(error instanceof ApiConnectionError)) {
+        if (error instanceof ApiConnectionError) {
+            return new ApiErrorPayload('bad-gateway', 'Bad Gateway');
+        }
+        if (error instanceof ApiError) {
             return ApiErrorCodec.encode(error);
         }
         return new ApiErrorPayload('implementation', 'Internal Error');

@@ -1,7 +1,7 @@
 import { ClientRole, WpAuthorization, AuthorizationType, WpAuth, oidcSameProject, sharedSecret as sharedSecretAuth, apiKey as apiKeyAuth } from '@webpieces/core-util';
 import 'reflect-metadata';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { ApiPath, ClientRegistry, ContextKey, Endpoint, HeaderRegistry, ApiDependencyError, ApiEndUserError, ApiImplementationError, ApiUnauthorizedError, LogManager, ApiConnectionError, WpAuthPublic, Rpc, WebpiecesCoreHeaders, POST, READ, RPC, WRITE } from '@webpieces/core-util';
+import { ApiPath, ClientRegistry, ContextKey, Endpoint, HeaderRegistry, ApiBadGatewayError, ApiDependencyError, ApiEndUserError, ApiImplementationError, ApiUnauthorizedError, LogManager, ApiConnectionError, WpAuthPublic, Rpc, WebpiecesCoreHeaders, POST, READ, RPC, WRITE } from '@webpieces/core-util';
 import type { ApiCallInfo, Logger, LoggerFactory } from '@webpieces/core-util';
 import { BrowserApiCallContext } from '../BrowserApiCallContext';
 import { RouteMetadata } from '@webpieces/core-util';
@@ -389,6 +389,29 @@ describe('BrowserProxyClient gives the caller a STATUS-typed error for an infra 
         // Names the call and what actually arrived, so the log line says which endpoint and why.
         expect((error as Error).message).toContain('PublicApi.save');
         expect((error as Error).message).toContain('text/html');
+    });
+
+    it('a proxy-rewritten 502 HTML page is the TRANSIENT ApiBadGatewayError, never a bug (#1565)', async () => {
+        stubFetchNonJsonBody(502);
+
+        // webpieces-disable no-unmanaged-exceptions -- asserting the type of the rejection IS the test
+        const error = await client()
+            .save(new SaveRequest('q'))
+            .catch((err: unknown) => err);
+
+        expect((error as Error).constructor).toBe(ApiBadGatewayError);
+    });
+
+    it('a real 566 JSON response is a downstream BUG: exactly ApiDependencyError (#1565)', async () => {
+        stubFetchApiErrorPayload(566, 'Dependency Error', 'dependency');
+
+        // webpieces-disable no-unmanaged-exceptions -- asserting the type of the rejection IS the test
+        const error = await client()
+            .save(new SaveRequest('q'))
+            .catch((err: unknown) => err);
+
+        expect((error as Error).constructor).toBe(ApiDependencyError);
+        expect((error as Error).message).toBe('Dependency Error');
     });
 
     it('a 503 cold start rejects with ApiDependencyError — the peer is the one that is broken', async () => {

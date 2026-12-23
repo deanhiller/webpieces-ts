@@ -3,7 +3,7 @@ import { ApiError, ApiErrorKind } from '../errors/ApiError';
 /**
  * Every kind that HAS an HTTP status. `'connection'` is excluded on purpose: a caller-local
  * connection failure is never published as itself — `ApiErrorBoundary.encode` publishes it as
- * `implementation` — so asking this table for its status is a bug the COMPILER now rejects rather
+ * `bad-gateway` — so asking this table for its status is a bug the COMPILER now rejects rather
  * than a `throw` at the bottom of a switch.
  */
 export type PublishedKind = Exclude<ApiErrorKind, 'connection'>;
@@ -27,6 +27,18 @@ export class ApiErrorHttpStatus {
      * The ONE status table, keyed by the published kind. `statusCode` is the `'coded'` kind's own
      * status — it travels on {@link ApiErrorPayload.statusCode} and on `ApiCodedError.statusCode`,
      * so both directions can supply it without this table reaching back into the error object.
+     *
+     * WHOSE FAULT, and why 566 (issue #1565). The status alone must say whose fault an error is, and
+     * every status a proxy may rewrite must be transient — Cloudflare, for one, replaces an origin's
+     * 502 and 504 body with its own HTML page, so a receiver may only ever see the bare status:
+     *
+     * - 500 = THIS server has a bug (`implementation`).
+     * - 566 = a DOWNSTREAM server has a bug (`dependency`). webpieces-owned, like 266. RFC 9110 makes
+     *   a client treat an unrecognised 5xx as 500, so a foreign client reads "server error, do not
+     *   retry" — the right verdict — and a bodiless 566 still decodes as `ApiDependencyError` through
+     *   `ReceivedApiErrorRule`'s >= 500 fallback.
+     * - 502 / 503 / 504 = the TRANSIENT family. Losing the body of one of these is harmless: a
+     *   bodiless 502 decodes as `ApiBadGatewayError`, which is what a 502 sender means anyway.
      */
     // webpieces-disable no-function-outside-class -- stateless mapping shared by HTTP adapters
     static codeFor(kind: PublishedKind, statusCode?: number): number {
@@ -63,6 +75,9 @@ export class ApiErrorHttpStatus {
                 // this adapter, not a status it may invent.
                 return statusCode ?? 500;
             case 'dependency':
+                // NOT 502: a proxy may rewrite a 502, and a downstream BUG must never arrive as the
+                // transient `ApiBadGatewayError` a bodiless 502 decodes to (#1565).
+                return 566;
             case 'bad-gateway':
             // 502, never 503: a 503 invites generic clients and load balancers to retry, and
             // retries-exhausted exists precisely so that retries happen at ONE layer.

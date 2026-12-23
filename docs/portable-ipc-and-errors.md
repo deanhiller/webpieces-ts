@@ -17,9 +17,19 @@ defaults are `ApiEndUserError` 266, `ApiBadRequestError` 400, `ApiUnauthorizedEr
 `ApiForbiddenError` 403, `ApiNotFoundError`/`ApiEndpointNotFoundError` 404,
 `ApiRequestTimeoutError` 408, `ApiConflictError` 409, `ApiPreconditionFailedError` 412,
 `ApiUnsupportedMediaTypeError` 415, `ApiUnprocessableError` 422, `ApiRateLimitedError` 429,
-`ApiNotImplementedError` 501, `ApiDependencyError`/`ApiBadGatewayError` 502,
-`ApiUnavailableError`/`ApiDependencyBackoffError` 503, and `ApiDependencyTimeoutError` 504.
-The backoff form also emits `Retry-After`.
+`ApiNotImplementedError` 501, `ApiBadGatewayError`/`ApiRetriesExhaustedError` 502,
+`ApiUnavailableError`/`ApiDependencyBackoffError` 503, `ApiDependencyTimeoutError` 504, and
+`ApiDependencyError` **566**. The backoff form also emits `Retry-After`. A caller-local
+`ApiConnectionError` publishes at the server boundary as `bad-gateway` (502).
+
+**The status says whose fault it is** (issue #1565): 500 = this server has a bug; 566 = a
+downstream server has a bug (webpieces-owned like 266; RFC 9110 has a foreign client treat an
+unrecognised 5xx as 500, "do not retry"); 502/503/504 = transient. Proxies such as Cloudflare
+replace a 502 or 504 body with their own HTML, so every status a proxy may rewrite is in the
+transient family: a bodiless 502 decodes as `ApiBadGatewayError` and a bodiless 504 as
+`ApiDependencyTimeoutError`, while a bodiless 566 still decodes as `ApiDependencyError`. Until
+issue #1565 a dependency bug published 502 and arrived behind Cloudflare as a transient
+`ApiBadGatewayError`, never reported.
 
 `ApiEndUserError(message, errorCode?, edgeHttpStatus?, cause?)` also carries an optional
 `edgeHttpStatus` (`EdgeHttpStatus`: 400, 404, 409 or 422). `ApiErrorCodec` keeps it across every

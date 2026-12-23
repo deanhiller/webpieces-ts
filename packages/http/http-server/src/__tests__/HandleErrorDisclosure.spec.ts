@@ -261,7 +261,7 @@ describe('handleError — only ApiEndUserError message reaches the wire', () => 
         [
             'ApiDependencyError',
             new ApiDependencyError('nginx upstream sidecar-auth refused'),
-            502,
+            566,
             'Dependency Error',
         ],
         [
@@ -428,17 +428,18 @@ describe('handleError — what still goes out on purpose', () => {
 
     /**
      * THE TRAP (#959). `ApiConnectionError` IS an `ApiError`, so the naive "just encode what was
-     * thrown" would publish kind `connection` — and `ApiErrorHttpStatus.code` THROWS on that kind.
-     * A caller-local connection failure is this gateway's own bug and must stay a 500
-     * `implementation`, byte for byte, with the downstream host never reaching the wire.
+     * thrown" would publish kind `connection`, which has no HTTP status. A caller-local connection
+     * failure means this server's outbound call could not reach the server behind it: TRANSIENT,
+     * not a bug here (#1565). It publishes a 502 `bad-gateway`, byte for byte, with the downstream
+     * host never reaching the wire.
      */
-    it('publishes a caller-local connection failure as a 500 implementation error', () => {
+    it('publishes a caller-local connection failure as a 502 bad-gateway', () => {
         const res = harness.send(new ApiConnectionError('ECONNREFUSED private-host:8443'));
-        expect(res.statusCode).toBe(500);
-        expect(res.statusMessage).toBe('Internal Server Error');
+        expect(res.statusCode).toBe(502);
+        expect(res.statusMessage).toBe('Bad Gateway');
         expect(harness.bodyOf(res)).toMatchObject({
-            kind: 'implementation',
-            message: 'Internal Error',
+            kind: 'bad-gateway',
+            message: 'Bad Gateway',
         });
         expect(res.body).not.toContain('connection');
         expect(res.body).not.toContain('private-host');
@@ -526,7 +527,7 @@ describe('the exact wire bytes, so the client half can be pinned against them', 
         ['408', new ApiRequestTimeoutError('internal detail'), 408, 'Request Timeout'],
         ['429', new ApiRateLimitedError('internal detail'), 429, 'Rate Limited'],
         ['500', new ApiImplementationError('internal detail'), 500, 'Internal Error'],
-        ['502', new ApiDependencyError('internal detail'), 502, 'Dependency Error'],
+        ['566', new ApiDependencyError('internal detail'), 566, 'Dependency Error'],
         ['503', new ApiUnavailableError('internal detail'), 503, 'Service Unavailable'],
         ['504', new ApiDependencyTimeoutError('internal detail'), 504, 'Dependency Timeout'],
         [

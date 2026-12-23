@@ -12,7 +12,7 @@ import { IpcReply } from './IpcProtocol';
  * installs its own.
  *
  * `toWire` is exactly what the two IPC receivers did inline before this seam existed — the shared
- * {@link ApiErrorBoundary}, so the `ApiConnectionError` -> `implementation` rule survives untouched.
+ * {@link ApiErrorBoundary}, so the `ApiConnectionError` -> `bad-gateway` rule is identical over IPC and HTTP.
  *
  * `fromWire` is a BEHAVIOUR CHANGE and a deliberate one. `IpcClientFactory` used to rethrow
  * `ApiErrorCodec.decode(reply.error)` verbatim, which handed the caller the PEER's error type as if

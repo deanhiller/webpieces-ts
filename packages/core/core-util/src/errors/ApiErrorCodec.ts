@@ -56,7 +56,7 @@ export class ApiErrorCodec {
      * in TypeScript), which is an internal concern.
      *
      * This is the FAITHFUL encode: it publishes `kind` exactly as the error declares it. The
-     * boundary rule that a caller-local `ApiConnectionError` publishes as `implementation` belongs
+     * boundary rule that a caller-local `ApiConnectionError` publishes as `bad-gateway` belongs
      * to {@link ApiErrorBoundary}, which every protocol edge uses instead of calling this directly.
      */
     // webpieces-disable no-function-outside-class -- stateless public transport codec

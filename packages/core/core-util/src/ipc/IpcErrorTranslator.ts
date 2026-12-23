@@ -27,7 +27,7 @@ export interface IpcErrorTranslator {
      * SERVER: exception -> the wire payload carried by `IpcFailure`. Always a payload; decline by
      * returning `new WebpiecesDefaultIpcErrorTranslator().toWire(error)`, which applies the shared
      * `ApiErrorBoundary` publication rule (notably: a caller-local `ApiConnectionError` publishes as
-     * `implementation`, because to the PEER this process is what is broken).
+     * `bad-gateway`, because this process could not reach the one behind it — transient, not a bug).
      */
     toWire(error: Error): ApiErrorPayload;
 

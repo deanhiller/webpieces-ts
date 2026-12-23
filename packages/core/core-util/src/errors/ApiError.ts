@@ -80,9 +80,13 @@ export class ApiDependencyTimeoutError extends ApiDependencyError {
  * into a struggling dependency. For the same reason it publishes HTTP 502 (Bad Gateway: "the thing
  * behind me failed"), not 503 — generic clients and load balancers retry a 503.
  *
+ * 502 puts it in the TRANSIENT family on the wire, NOT beside a downstream bug: a dependency BUG
+ * publishes 566 (`ApiDependencyError`), and 502 is a status a proxy may rewrite (issue #1565). What
+ * failed underneath WAS transient; only the "do not retry again" instruction is carried by the body.
  * A webpieces peer decodes `kind: 'retries-exhausted'` back into this class (see
  * {@link ApiRetriesExhaustedError.received}), so the upstream classifies it FAILURE and does not
- * retry; a foreign caller just sees a 502.
+ * retry; a foreign caller — or a webpieces receiver behind a proxy that replaced the body — just
+ * sees a 502, which decodes as `ApiBadGatewayError`.
  */
 export class ApiRetriesExhaustedError extends ApiDependencyError {
     override readonly kind = 'retries-exhausted' as const;

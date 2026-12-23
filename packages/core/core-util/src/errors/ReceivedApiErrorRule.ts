@@ -24,6 +24,12 @@ import { ClientRole } from './ClientRole';
  *   answered 404 is correct.
  * - **ordinary server-error status (5xx-equivalent) -> {@link ApiDependencyError}.** THEY broke. Not my bug,
  *   so this process's failure metrics stay clean and page the right team.
+ * - **566 / `dependency` -> {@link ApiDependencyError}, rethrown AS-IS (see next bullet).** 566 is
+ *   the webpieces status for "a server further downstream has a BUG" (issue #1565). A bodiless 566
+ *   — a foreign hop that kept the status and dropped the body, or a body whose kind disagrees with
+ *   the status — lands on the ordinary >= 500 rule below and is still an {@link ApiDependencyError}:
+ *   the same verdict, without the cause chain. 566 never lands on the 502 rule, which is the point —
+ *   a proxy may rewrite a 502, never a 566.
  * - **an {@link ApiDependencyError} coming back -> rethrown AS-IS.** The fault is already attributed,
  *   somewhere further downstream; this hop adds nothing by re-wrapping it, and re-wrapping would bury
  *   the original message one `cause` deeper on every hop of a chain. That includes
@@ -31,7 +37,10 @@ import { ClientRole } from './ClientRole';
  *   passes through as itself, is classified `CallOutcome.FAILURE`, and the upstream does not retry a
  *   dependency that a lower layer already retried.
  * - **408/429/502/503/504 preserve retry-relevant semantics.** Timeout, backoff, bad-gateway and
- *   unavailable must not collapse into the generic non-retryable dependency bucket.
+ *   unavailable must not collapse into the generic non-retryable dependency bucket. 502 and 504 are
+ *   statuses a proxy may rewrite (Cloudflare replaces the body with HTML), so a bodiless 502 is
+ *   {@link ApiBadGatewayError} and a bodiless 504 {@link ApiDependencyTimeoutError} — every webpieces
+ *   502/504 sender is in the transient family, so losing the body loses nothing that matters.
  * - **266 / `end-user` -> {@link ApiEndUserError}**, the intended user-facing message, published
  *   verbatim. It is the one message the taxonomy lets a peer write for a human. `ApiErrorCodec` has
  *   already rebuilt the registered SUBCLASS for its `errorCode` (see `EndUserErrorRegistry`).

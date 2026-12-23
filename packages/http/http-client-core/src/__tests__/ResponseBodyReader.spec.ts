@@ -118,7 +118,7 @@ describe('a non-JSON error body becomes a status-typed API error, never a Syntax
 describe('a body that DECLARED json is still parsed, and still throws when malformed', () => {
     it('parses a real ApiErrorPayload body into its typed error', async () => {
         const response = jsonResponse(
-            502,
+            566,
             JSON.stringify({ kind: 'dependency', message: 'Dependency Error' }),
         );
         const translated = caughtFrom(response, await reader.readErrorBody(response, 'A.b'));

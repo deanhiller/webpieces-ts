@@ -58,7 +58,7 @@ describe('WebpiecesDefaultErrorTranslator.fromWire — the uniform received-stat
     });
 
     it('5xx received -> ApiDependencyError: THEY broke, so this service keeps clean metrics', () => {
-        for (const code of [500, 501]) {
+        for (const code of [500, 501, 566]) {
             const error = caught(response(code, undefined, 'Boom'));
             expect(error, `HTTP ${code}`).toBeInstanceOf(ApiDependencyError);
         }
@@ -105,7 +105,8 @@ describe('WebpiecesDefaultErrorTranslator.fromWire — the uniform received-stat
 
     it('an incoming ApiDependencyError is rethrown AS-IS — the fault is already attributed', () => {
         const wire = wireOf(new ApiDependencyError('payments is down'));
-        expect(wire.status.code).toBe(502);
+        // 566, not 502: a proxy may rewrite a 502, and a downstream BUG must survive that (#1565).
+        expect(wire.status.code).toBe(566);
 
         const error = caught(wire);
         expect(error).toBeInstanceOf(ApiDependencyError);

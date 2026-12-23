@@ -33,13 +33,14 @@ describe('ApiErrorBoundary', () => {
         expect(payload.subType).toBe('expired');
     });
 
-    // THE TRAP (#959): a downstream connection failure is THIS service's bug on the wire. A naive
-    // `ApiErrorCodec.encode(error)` would publish kind 'connection' instead, which is wire-visible.
-    it('a caller-local ApiConnectionError publishes as implementation, never as connection', () => {
+    // THE TRAP (#959): a naive `ApiErrorCodec.encode(error)` would publish kind 'connection', which
+    // has no wire meaning. And it is not THIS service's bug either (#1565): our outbound call could
+    // not reach the server behind us, which is transient — bad-gateway (502).
+    it('a caller-local ApiConnectionError publishes as bad-gateway, never as connection or implementation', () => {
         const payload = boundary.encode(new ApiConnectionError('ECONNREFUSED private-host:8443'));
 
-        expect(payload.kind).toBe('implementation');
-        expect(payload.message).toBe('Internal Error');
+        expect(payload.kind).toBe('bad-gateway');
+        expect(payload.message).toBe('Bad Gateway');
         expect(JSON.stringify(payload)).not.toContain('private-host');
         expect(JSON.stringify(payload)).not.toContain('connection');
     });

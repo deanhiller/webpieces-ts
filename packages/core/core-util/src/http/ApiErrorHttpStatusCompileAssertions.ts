@@ -14,7 +14,7 @@ import { ApiErrorHttpStatus, PublishedKind } from './ApiErrorHttpStatus';
  */
 export class ApiErrorHttpStatusCompileAssertions {
     connectionKindIsNotAStatus(): void {
-        // @ts-expect-error - 'connection' is not a PublishedKind: the boundary publishes it as 'implementation'
+        // @ts-expect-error - 'connection' is not a PublishedKind: the boundary publishes it as 'bad-gateway'
         ApiErrorHttpStatus.codeFor('connection');
     }
 

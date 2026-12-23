@@ -509,8 +509,16 @@ describe('McpApiBinding.remote generated Node client integration', () => {
         expect(remote['kind']).toBe('implementation');
     });
 
+    it('turns connection refused into a TRANSIENT bad-gateway isError result, disclosing nothing (#1565)', async () => {
+        logs.lines.length = 0;
+        const visible = modelVisible(await callGateway('refused_remote', 'anything'), 'refused_remote');
+        // The gateway could not reach the server behind it: transient, never "an internal bug".
+        expect(visible['kind']).toBe('bad-gateway');
+        expect(visible['message']).not.toContain('internal bug');
+        expect(JSON.stringify(visible)).not.toContain('SECRET');
+    });
+
     it.each([
-        ['connection refused', 'refused_remote'],
         ['an undecodable remote body', 'garbage_remote'],
         ['an OIDC token-mint failure', 'oidc_fail_remote'],
         ['a remote endpoint missing', 'missing_remote_integration_search'],
