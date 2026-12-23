@@ -390,12 +390,15 @@ export class ExpressWrapper {
      * routing) reaches the ALL rung alone. It is never undefined — below every rung sits
      * {@link WebpiecesDefaultErrorTranslator}, and an app's own translator declines an error by
      * DELEGATING to that default. So there is no "did this process
-     * install one" branch and no per-error "not mine" branch; the app owns the WHOLE response —
-     * status code, reason phrase, headers and body — which is what lets it publish its own envelope
-     * AND its own `Retry-After` / `WWW-Authenticate` / trace header / cookie.
+     * install one" branch and no per-error "not mine" branch; the translator renders the response —
+     * status code, reason phrase, headers and body — which is what lets the app publish its own
+     * envelope AND its own `Retry-After` / `WWW-Authenticate` / trace header / cookie.
      *
-     * Nothing status-specific is decided here — read `WebpiecesDefaultErrorTranslator` for the full
-     * rule and the list of statuses, which must stay in step with its own `fromWire`.
+     * Two adjustments happen here AFTER the translator, and only to the status: the caller-surface
+     * republish ({@link publishedForCallerSurface}), and on a `@PubSub` route a NON-transient error's
+     * status becomes 200 ({@link ackedForQueueCaller}, #1568) so Cloud Tasks / Cloud Scheduler do not
+     * retry a bug; a transient one keeps its 502 / 503 / 504. For the translated statuses themselves,
+     * read `WebpiecesDefaultErrorTranslator`, which must stay in step with its own `fromWire`.
      */
     // webpieces-disable no-any-unknown -- a thrown value is genuinely unknown until toError narrows it
     public handleError(res: Response, thrown: unknown): void {

@@ -75,10 +75,25 @@ export class ApiDependencyTimeoutError extends ApiDependencyError {
  * and only when it actually retried — a single attempt rethrows its own error unchanged. `cause` is
  * the LAST attempt's error.
  *
- * Classified `CallOutcome.FAILURE`, never transient: that is the anti-amplification property. Retries
- * happen at ONE layer; without it, 4 attempts x 4 attempts x 4 attempts across three hops is 64 calls
- * into a struggling dependency. For the same reason it publishes HTTP 502 (Bad Gateway: "the thing
- * behind me failed"), not 503 — generic clients and load balancers retry a 503.
+ * **BE VERY CAREFUL — in general, do NOT retry at lower levels.** This error exists only because
+ * someone registered a `RetryStrategy` (see the same warning there). Before you do, trace every call
+ * path UP to its edge and confirm that the edge has no retry strategy. Each of these edges already
+ * retries the whole stack, and that is the perfect place for it:
+ * 1. **GUI** — a human sees the error or timeout and clicks again.
+ * 2. **Cloud Tasks** — the queue's retry config redelivers the task.
+ * 3. **MCP** — the AI calling the tool retries from its end.
+ * 4. **Cron (Cloud Scheduler)** — the job's own retry config.
+ * A retry in code under any of them chains retries on retries.
+ *
+ * **What it means:** a TRANSIENT failure was retried and every retry also failed transiently. Its
+ * cause is a downstream outage, NOT a bug.
+ *
+ * Classified `CallOutcome.FAILURE` only as anti-amplification — "this layer already retried, do not
+ * retry again on top" — never as a bug verdict. Retries happen at ONE layer; without it, 4 attempts
+ * x 4 attempts x 4 attempts across three hops is 64 calls into a struggling dependency. For the same
+ * reason it publishes HTTP 502 (Bad Gateway: "the thing behind me failed"), not 503 — generic clients
+ * and load balancers retry a 503. On a `@PubSub` route it keeps that 502 (it is NOT acked with 200 like
+ * a bug, #1568), so the GCP queue's or scheduler's own retry policy decides whether to try again.
  *
  * 502 puts it in the TRANSIENT family on the wire, NOT beside a downstream bug: a dependency BUG
  * publishes 566 (`ApiDependencyError`), and 502 is a status a proxy may rewrite (issue #1565). What

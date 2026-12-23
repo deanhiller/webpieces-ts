@@ -80,6 +80,11 @@ export class TaskProxyClient {
      * registers a strategy-free timeout ladder, otherwise webpieces' shared `RetryStrategy` — 5 s per
      * attempt, 3 retries, backoff 500 ms x2 capped at 4 s. RPC passes `new TransportDefault(30_000)`
      * (no retry); this is the ONLY place the two transports differ.
+     *
+     * The retry suits an enqueue driven by an RPC caller: it gets the task onto the queue, and from
+     * then on the queue owns retries. Inside a `@PubSub` handler (a Cloud Tasks or cron delivery) it
+     * chains under the delivery's own retry — so for that path register a strategy-free timeout
+     * instead (see the warning on `RetryStrategy`).
      */
     static readonly ENQUEUE_TRANSPORT_DEFAULT = new TransportDefault(
         30_000,

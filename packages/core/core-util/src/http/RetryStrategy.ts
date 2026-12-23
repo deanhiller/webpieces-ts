@@ -12,6 +12,17 @@ import { toError } from '../lib/errorUtils';
  * THE webpieces retry strategy, shared by every transport — register its {@link RetryStrategy.run}
  * with `ClientRegistry.setStrategy(...)`, or hand it to a `TransportDefault`.
  *
+ * **BE VERY CAREFUL — in general, do NOT retry at lower levels.** This exists for the RARE call path
+ * where no edge owns a retry. Before registering it, trace every call path UP to its edge and confirm
+ * that the edge has no retry strategy. These four edges retry the whole stack, and are the right place:
+ * 1. **GUI** — a human sees the error or timeout and clicks again.
+ * 2. **Cloud Tasks** — the queue's retry config redelivers the task.
+ * 3. **MCP** — the AI calling the tool retries from its end.
+ * 4. **Cron (Cloud Scheduler)** — the job's own retry config.
+ * A retry registered under any of them chains: 4 attempts at each of three hops is 64 calls into a
+ * struggling dependency, with the edge's own retries on top. Need only a per-call timeout? Register a
+ * timeout, or use `maxRetries` 0.
+ *
  * Two questions, two owners, and it asks both:
  *
  * - **the ERROR** — `ApiRegistry.classify(error, …)`. Only `CallOutcome.TRANSIENT_FAILURE` is
