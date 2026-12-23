@@ -13,6 +13,10 @@ let f: IndependentVisualFixture;
 let capture: CapturedOutput;
 const branch = 'dean/1544-fixture';
 beforeEach(async () => {
+    // These specs model a run with no Claude transcripts. Run from inside Claude Code, the inherited
+    // CLAUDE_CODE_SESSION_ID would send finish's provenance check looking for that live session's
+    // transcripts under the isolated HOME, where there are none — so the run must not inherit it.
+    vi.stubEnv('CLAUDE_CODE_SESSION_ID', '');
     capture = CapturedOutput.start();
     f = new IndependentVisualFixture(await PrGateFeature.create());
     f.select(1, 1);
