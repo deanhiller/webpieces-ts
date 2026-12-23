@@ -206,12 +206,13 @@ export class IpcConnection {
             reply = await this.handler(request);
             if (!IpcProtocol.sameContext(request.context, reply.context))
                 throw new ApiImplementationError('IPC handler reply correlation mismatch');
+            // webpieces-disable catch-must-propagate -- the error is encoded whole by the IPC error translator and sent to the peer as its failure reply
         } catch (err: unknown) {
             const error = toError(err);
             // The ONE app-reachable seam for an outbound IPC failure. The webpieces default applies the
             // same `ApiErrorBoundary` publication rule this used to call inline — notably that an
-            // `ApiConnectionError` publishes as `implementation`, because to the PEER this process is
-            // what is broken.
+            // `ApiConnectionError` publishes as `bad-gateway`: this process could not reach the one
+            // behind it, which is transient, not a bug here (#1565).
             reply = new IpcFailure(request.context, IpcRegistry.getErrorTranslator().toWire(error));
         } finally {
             this.activeRequests.delete(request.context.callId);

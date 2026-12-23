@@ -8,6 +8,7 @@ import {
     Endpoint,
     ErrorTranslator,
     HttpResponseDto,
+    ApiBadGatewayError,
     ApiDependencyError,
     ApiEndUserError,
     WebpiecesDefaultErrorTranslator,
@@ -143,6 +144,8 @@ function kindForStatus(status: number): string {
         case 500:
             return 'implementation';
         case 502:
+            return 'bad-gateway';
+        case 566:
             return 'dependency';
         case 503:
             return 'unavailable';
@@ -285,14 +288,40 @@ describe('NodeProxyClient reports a 5xx as the DEPENDENCY failing, not as its ow
         expect(await callAndCatch()).toBeInstanceOf(ApiDependencyError);
     });
 
-    it('a 502 that ALREADY says ApiDependencyError is rethrown AS-IS, never double-wrapped', async () => {
-        stubApiErrorPayload(502, 'upstream refused');
+    it('a 566 that ALREADY says ApiDependencyError is rethrown AS-IS, never double-wrapped', async () => {
+        stubApiErrorPayload(566, 'upstream refused');
 
         const error = await callAndCatch();
 
         expect(error).toBeInstanceOf(ApiDependencyError);
         expect((error as Error).message).toBe('upstream refused');
         expect((error as Error).message).not.toContain('dependency answered');
+    });
+
+    it('a real 566 JSON response is a downstream BUG: exactly ApiDependencyError (#1565)', async () => {
+        stubApiErrorPayload(566, 'Dependency Error');
+
+        const error = await callAndCatch();
+
+        expect((error as Error).constructor).toBe(ApiDependencyError);
+    });
+
+    it('a proxy-rewritten 502 HTML page is the TRANSIENT ApiBadGatewayError (#1565)', async () => {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(() =>
+                Promise.resolve(
+                    new Response('<html><title>example.com | 502: Bad gateway</title></html>', {
+                        status: 502,
+                        headers: { 'Content-Type': 'text/html' },
+                    }),
+                ),
+            ),
+        );
+
+        const error = await callAndCatch();
+
+        expect((error as Error).constructor).toBe(ApiBadGatewayError);
     });
 
     it('a downstream 500 is the PEER broken, so THIS hop reports a dependency failure', async () => {

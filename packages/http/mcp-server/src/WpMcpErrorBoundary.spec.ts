@@ -274,35 +274,31 @@ describe('WpMcpServer error boundary (WpMcpErrorTranslator)', () => {
 
     /**
      * THE TRAP (#959). `ApiConnectionError` IS an `ApiError`, so encoding the thrown value naively
-     * would publish kind `connection` to the model. A downstream call of OURS failing is this
-     * server's own bug: it must stay `implementation`, with the generic implementation text, and
-     * the downstream host must not reach the model.
+     * would publish kind `connection` to the model. And it is NOT this server's bug either (#1565):
+     * our outbound call could not reach the server behind us, which is transient — `bad-gateway`,
+     * rendered as temporary, never as "an internal bug". The downstream host must not reach the model.
      */
-    it('renders a caller-local connection failure as implementation, never as kind connection', async () => {
+    it('renders a caller-local connection failure as transient bad-gateway, never as connection or a bug', async () => {
         logs.lines.length = 0;
 
         const reply = await callTool('account_search', { query: 'downstream' });
 
         const visible = modelErrorOf(reply);
-        expect(visible['kind']).toBe('implementation');
-        expect(visible['message']).toContain('tool account_search');
-        expect(visible['message']).toContain('internal bug');
+        expect(visible['kind']).toBe('bad-gateway');
+        expect(visible['category']).toBe('temporary');
+        expect(visible['message']).not.toContain('internal bug');
         expect(JSON.stringify(reply)).not.toContain('private-host');
         expect(JSON.stringify(reply)).not.toContain('connection');
-        // Exactly one boundary line, and it still names the class that actually failed.
-        // EXACTLY ONE LogApiCall line for this failure — LogApiFilter's, which
-        // carries the request, the identity and the timing. `ApiErrorBoundary.logOperatorDetail`
-        // used to write a second, barer one right here (#961 item 5).
-        // #1055 adds ONE more, from the MCP boundary, carrying the stack and requestId that line
-        // lacks — a connection failure is implementation-kind, so it is this server's bug.
+        // EXACTLY ONE LogApiCall line for this failure — LogApiFilter's, which carries the request,
+        // the identity and the timing, and still names the class that actually failed. The MCP
+        // boundary's extra stack line (#1055) is for an implementation-kind failure only, and a
+        // connection failure is not one.
         const lines = logs.fromLogger('LogApiCall', 'ECONNREFUSED private-host:8443');
         expect(lines).toHaveLength(1);
         expect(lines[0].level).toBe('error');
         expect(lines[0].message).toContain('errorType=ApiConnectionError');
-        const boundary = logs.fromLogger('McpToolset', 'ECONNREFUSED private-host:8443');
-        expect(boundary).toHaveLength(1);
-        expect(boundary[0].level).toBe('error');
-        expect(logs.containing('ECONNREFUSED private-host:8443')).toHaveLength(2);
+        expect(logs.fromLogger('McpToolset', 'ECONNREFUSED private-host:8443')).toHaveLength(0);
+        expect(logs.containing('ECONNREFUSED private-host:8443')).toHaveLength(1);
         expect(logs.containing('name=ApiImplementationError')).toHaveLength(0);
     });
 

@@ -357,8 +357,9 @@ export class McpToolset {
      * `[API-*-resp-FAIL]` line does exist it carries the error's message, not its stack. So this line
      * is not the bare duplicate `ApiErrorBoundary` stopped writing: it is the one that says WHERE.
      *
-     * Every other kind (bad-request, end-user, dependency, ...) is a caller's or a downstream's
-     * failure, published to the caller with its own text, and `LogApiCall` already records it.
+     * Every other kind (bad-request, end-user, dependency, bad-gateway — which includes our own
+     * outbound call failing to connect, ...) is a caller's or a downstream's failure, published to
+     * the caller with its own text, and `LogApiCall` already records it.
      */
     private logImplementationFailure(entryPoint: string, error: Error): void {
         if (this.boundary.encode(error).kind !== 'implementation') return;

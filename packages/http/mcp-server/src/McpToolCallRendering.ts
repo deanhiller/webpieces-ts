@@ -188,8 +188,9 @@ export class McpDefaultToolCallRenderer implements McpErrorTranslator {
      * rendered by kind, with `retry: 'never'` or `'after-correction'`.
      *
      * The one thing decided before the classifier is the published `implementation` kind: the
-     * boundary has already ruled that this server is at fault — including a caller-local
-     * `ApiConnectionError` (#959) — so it is a bug, and a model is never told a bug is worth retrying.
+     * boundary has already ruled that this server is at fault, so it is a bug, and a model is never
+     * told a bug is worth retrying. A caller-local `ApiConnectionError` is NOT that: the boundary
+     * publishes it as `bad-gateway` (#1565), and the classifier renders it as temporary.
      */
     private modelVisible(
         error: Error,
@@ -302,7 +303,7 @@ export class McpDefaultToolCallRenderer implements McpErrorTranslator {
             case 'dependency-timeout':
                 return 'The operation timed out; the previous operation may already have completed.';
             case 'bad-gateway':
-                return 'A gateway returned an invalid upstream response; the previous operation may already have completed.';
+                return 'An upstream service could not be reached or did not answer properly; the previous operation may already have completed.';
             case 'rate-limited':
             case 'dependency-backoff':
                 return payload.retryAfterSeconds === undefined

@@ -60,18 +60,19 @@ export class WebpiecesDefaultErrorTranslator implements ErrorTranslator {
         [502, 'Bad Gateway'],
         [503, 'Service Unavailable'],
         [504, 'Gateway Timeout'],
+        [566, 'Dependency Error'],
     ]);
 
     /**
      * SERVER: an exception in, the exact HTTP response out.
      *
      * The payload IS the answer. {@link ApiErrorBoundary.encode} has already applied both shared
-     * rules — a caller-local `ApiConnectionError` (and every non-`ApiError`) publishes as
-     * `implementation`, and only an `ApiEndUserError`'s own message is disclosed — and the payload
-     * carries everything HTTP needs after that: `kind`, `statusCode`, `edgeHttpStatus` and
-     * `retryAfterSeconds`. So there is no `instanceof` here and nothing re-derived from the raw
-     * error; unknown throws and caller-local failures come out as a 500 implementation failure
-     * because that is what the payload says.
+     * rules — every non-`ApiError` publishes as `implementation`, a caller-local
+     * `ApiConnectionError` publishes as `bad-gateway`, and only an `ApiEndUserError`'s own message
+     * is disclosed — and the payload carries everything HTTP needs after that: `kind`, `statusCode`,
+     * `edgeHttpStatus` and `retryAfterSeconds`. So there is no `instanceof` here and nothing
+     * re-derived from the raw error; unknown throws come out as a 500 implementation failure and
+     * caller-local connection failures as a transient 502, because that is what the payload says.
      *
      * The one exception is an {@link OAuthProtocolError}: its caller is an OAuth client, so it is
      * answered in the RFC shape by `OAuthErrorResponse`, not as a payload.

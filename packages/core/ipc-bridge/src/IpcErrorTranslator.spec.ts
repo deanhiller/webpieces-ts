@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { ClientRole } from '@webpieces/core-util';
 import {
+    ApiBadGatewayError,
     ApiBadRequestError,
     ApiConnectionError,
     ApiDependencyError,
@@ -65,14 +66,26 @@ describe('IpcRegistry', () => {
 });
 
 describe('WebpiecesDefaultIpcErrorTranslator.toWire keeps the ApiErrorBoundary publication rule', () => {
-    it('publishes a caller-local ApiConnectionError as implementation — to the PEER, WE are broken', () => {
+    it('publishes a caller-local ApiConnectionError as bad-gateway — we could not reach the one behind us (#1565)', () => {
         const payload = new WebpiecesDefaultIpcErrorTranslator().toWire(
             new ApiConnectionError('our own socket died'),
         );
 
         expect(payload).toBeInstanceOf(ApiErrorPayload);
-        expect(payload.kind).toBe('implementation');
-        expect(payload.message).toBe('Internal Error');
+        expect(payload.kind).toBe('bad-gateway');
+        expect(payload.message).toBe('Bad Gateway');
+    });
+
+    it('a peer ApiConnectionError arrives as the transient ApiBadGatewayError, not a bug', () => {
+        const error = caught(failureOf(new ApiConnectionError('peer could not reach its backend')));
+
+        expect(error.constructor).toBe(ApiBadGatewayError);
+    });
+
+    it('a peer ApiDependencyError derives 566 from the shared table and arrives as ApiDependencyError', () => {
+        const error = caught(failureOf(new ApiDependencyError('the db behind the peer has a bug')));
+
+        expect(error.constructor).toBe(ApiDependencyError);
     });
 
     it('publishes an ApiEndUserError faithfully — the one message written for a human', () => {

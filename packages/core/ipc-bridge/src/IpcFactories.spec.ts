@@ -11,6 +11,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IpcClientFactory, IpcServerFactory } from '@webpieces/ipc-bridge';
 import {
     ApiError,
+    ApiBadGatewayError,
+    ApiConnectionError,
     ApiDependencyError,
     ApiUnavailableError,
     ApiEndpointNotFoundError,
@@ -247,6 +249,35 @@ describe('portable IPC JSON boundary', () => {
         expect(callSite?.label).toBe('TestApi.echo');
         expect((callSite?.stack ?? '').split('\n')[1]).toContain('submitPasswordForm');
         expect(Object.keys(failure as object)).not.toContain('callSite');
+    });
+    it('across IpcConnection, the status table says whose fault it is (#1565)', async () => {
+        class DownstreamBug extends EchoController {
+            override async echo(_request: Value): Promise<Value> {
+                throw new ApiDependencyError('the db behind the peer has a bug');
+            }
+        }
+        class CannotConnect extends EchoController {
+            override async echo(_request: Value): Promise<Value> {
+                throw new ApiConnectionError('ECONNREFUSED private-host:8443');
+            }
+        }
+        const bug = new Pair(new DownstreamBug());
+        const bugFailure = await bug.clients
+            .createClient(TestApi)
+            .echo(new Value('x'))
+            .catch((error: unknown) => error);
+        expect((bugFailure as Error).constructor).toBe(ApiDependencyError);
+        expect(JSON.parse(bug.b.sends[0]!).error.kind).toBe('dependency');
+
+        const unreachable = new Pair(new CannotConnect());
+        const unreachableFailure = await unreachable.clients
+            .createClient(TestApi)
+            .echo(new Value('x'))
+            .catch((error: unknown) => error);
+        // A connection failure is transient, never "the peer has a bug".
+        expect((unreachableFailure as Error).constructor).toBe(ApiBadGatewayError);
+        expect(JSON.parse(unreachable.b.sends[0]!).error.kind).toBe('bad-gateway');
+        expect(unreachable.b.sends.join('')).not.toContain('private-host');
     });
     it('distinguishes local transport failure from a remote unavailable implementation', async () => {
         class Unavailable extends EchoController {
