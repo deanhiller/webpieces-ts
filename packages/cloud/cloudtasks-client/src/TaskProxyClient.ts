@@ -84,7 +84,11 @@ export class TaskProxyClient {
      * The retry suits an enqueue driven by an RPC caller: it gets the task onto the queue, and from
      * then on the queue owns retries. Inside a `@PubSub` handler (a Cloud Tasks or cron delivery) it
      * chains under the delivery's own retry — so for that path register a strategy-free timeout
-     * instead (see the warning on `RetryStrategy`).
+     * instead (see the warning on `RetryStrategy`). A contract enqueued from BOTH an RPC handler and
+     * a `@PubSub` handler cannot get both from a per-API registration: if that is really needed, the
+     * RPC path does `RequestContext.putTrusted(KEY, true)` and the registered `CallStrategy` reads
+     * `RequestContext.getTrusted(KEY)` to pick `RetryStrategy.run` or one timed attempt — the
+     * "per call path" example on `RetryStrategy`.
      */
     static readonly ENQUEUE_TRANSPORT_DEFAULT = new TransportDefault(
         30_000,

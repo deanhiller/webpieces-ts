@@ -23,6 +23,24 @@ import { toError } from '../lib/errorUtils';
  * struggling dependency, with the edge's own retries on top. Need only a per-call timeout? Register a
  * timeout, or use `maxRetries` 0.
  *
+ * **Per call path — only if REALLY needed.** A strategy is registered per API or per method, not per
+ * calling path, so one contract called from an RPC handler (no edge retry) and from a `@PubSub`
+ * handler (the queue retries) cannot get both behaviours from registration alone. A `CallStrategy`
+ * is just a function and runs in the caller's request context, so let the calling path decide: it
+ * sets a trusted, in-process `ContextKey` (no `httpHeader`, so it never crosses the wire), and the
+ * registered strategy reads it.
+ * ```ts
+ * const RETRY_HERE = ContextKey.trusted<boolean>('retryHere', 'set in-process by the RPC caller');
+ * const retry = new RetryStrategy(5_000, 3, 500, 2, 4_000);
+ * const perPath: CallStrategy<unknown> = (call, ctx, deadlines) =>
+ *     RequestContext.getTrusted(RETRY_HERE) === true
+ *         ? retry.run(call, ctx, deadlines)
+ *         : call(30_000); // one attempt, timeout only
+ * ClientRegistry.setStrategy(perPath, CallScope.api(OrderTasksApi));
+ * // in the RPC handler only, before the call:
+ * RequestContext.putTrusted(RETRY_HERE, true);
+ * ```
+ *
  * Two questions, two owners, and it asks both:
  *
  * - **the ERROR** — `ApiRegistry.classify(error, …)`. Only `CallOutcome.TRANSIENT_FAILURE` is

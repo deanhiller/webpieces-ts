@@ -85,6 +85,16 @@ export class ApiDependencyTimeoutError extends ApiDependencyError {
  * 4. **Cron (Cloud Scheduler)** — the job's own retry config.
  * A retry in code under any of them chains retries on retries.
  *
+ * **Per call path — only if REALLY needed.** Strategies register per API or method, so a contract
+ * called from both an RPC handler and a `@PubSub` handler cannot choose by registration alone. The
+ * calling path decides instead: it sets a trusted in-process key, and the registered strategy reads it
+ * (full example on `RetryStrategy`):
+ * ```ts
+ * RequestContext.putTrusted(RETRY_HERE, true); // RPC handler only
+ * const perPath: CallStrategy<unknown> = (call, ctx, deadlines) =>
+ *     RequestContext.getTrusted(RETRY_HERE) === true ? retry.run(call, ctx, deadlines) : call(30_000);
+ * ```
+ *
  * **What it means:** a TRANSIENT failure was retried and every retry also failed transiently. Its
  * cause is a downstream outage, NOT a bug.
  *
