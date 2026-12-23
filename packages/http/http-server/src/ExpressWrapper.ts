@@ -14,6 +14,10 @@ import {
     WEBPIECES_DEFAULT_ERROR_TRANSLATOR,
     verbCarriesBody,
     ApiRegistry,
+    ApiMethodInfo,
+    ApiRetriesExhaustedError,
+    CallOutcome,
+    getApiKind,
 } from '@webpieces/core-util';
 import {
     RequestContext,
@@ -399,11 +403,51 @@ export class ExpressWrapper {
             return;
         }
         // ONE narrowing, at the top, and every layer below it is honest about holding an `Error`.
+        const error = toError(thrown);
         const wire = ApiRegistry.getErrorTranslator(
             this.routeMeta?.apiClass,
             this.routeMeta?.methodName,
-        ).toWire(toError(thrown));
-        this.send(res, this.publishedForCallerSurface(wire));
+        ).toWire(error);
+        this.send(res, this.ackedForQueueCaller(error, this.publishedForCallerSurface(wire)));
+    }
+
+    /**
+     * On a `@PubSub` contract, answer a NON-transient failure with 200 so the queue does not retry
+     * it (issue #1566). We retry transient failures, never bugs.
+     *
+     * Every caller of a `@PubSub` endpoint (Cloud Tasks, Cloud Scheduler, a push subscription — the
+     * `CLOUDTASKS` / `CRON` / `EXTERNAL_INBOUND` endpoint kinds) retries ANY non-2xx answer. Retrying
+     * a bug (500 implementation, 566 dependency, 501, any 4xx) replays the same failure until the
+     * queue gives up, so it is acked instead. It is still a failure everywhere else: the controller
+     * threw, so `LogApiFilter` has already written its `[API-server-resp-FAIL]` record and the error
+     * report goes out exactly as before — only the status sent back changes. The body is kept.
+     *
+     * "Transient" is the framework's ONE classifier, `ApiRegistry.classify` (the verdict
+     * `RetryStrategy` retries on); a TRANSIENT failure keeps its real status (502 / 503 / 504) so the
+     * caller's own GCP retry configuration applies. The one addition is
+     * {@link ApiRetriesExhaustedError}: the classifier calls it FAILURE only so that in-process layers
+     * above do not retry AGAIN, but what was exhausted was a transient failure, and whether the queue
+     * tries it again later is the caller's GCP retry configuration to decide.
+     *
+     * Keyed on the API KIND (`@PubSub`), never on request headers: an `@Rpc` contract — whose caller
+     * reads the error — is untouched.
+     */
+    private ackedForQueueCaller(error: Error, response: HttpResponseDto): HttpResponseDto {
+        const route = this.routeMeta;
+        if (route?.apiClass === undefined || getApiKind(route.apiClass) !== 'pubsub') {
+            return response;
+        }
+        if (response.status.code >= 200 && response.status.code < 300) {
+            return response;
+        }
+        const methodInfo = new ApiMethodInfo('server', route.apiClass.name, route.methodName, route.apiClass);
+        const transient =
+            error instanceof ApiRetriesExhaustedError ||
+            ApiRegistry.classify(error, methodInfo) === CallOutcome.TRANSIENT_FAILURE;
+        if (transient) {
+            return response;
+        }
+        return new HttpResponseDto(new HttpResponseStatus(200, 'OK'), response.headers, response.body);
     }
 
     /**
