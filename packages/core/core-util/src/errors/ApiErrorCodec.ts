@@ -172,9 +172,7 @@ export class ApiErrorCodec {
                 return new ApiNotImplementedError(message);
             case 'coded':
                 return this.coded(message, field('statusCode'), field('errorCode'));
-            case 'dependency':
-                // An older peer's (or app code's deprecated) downstream failure: decoded back to
-                // exactly what it published (#1573 keeps ApiDependencyError's behaviour unchanged).
+            case 'dependency': // deprecated, but decodes to itself unchanged (#1573)
                 return new ApiDependencyError(message);
             case 'downstream-bug':
                 return new ApiDownstreamBugError(message);
