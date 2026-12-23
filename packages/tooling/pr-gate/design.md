@@ -84,6 +84,7 @@ graph TD
     HotfixRedirect["HotfixRedirect"]
     HumanPostPrCommand["HumanPostPrCommand"]
     LandPrCommand["LandPrCommand"]
+    LandedAgentTreeNotice["LandedAgentTreeNotice"]
     LandedCopyResolver["LandedCopyResolver"]
     LandedTicketResolver["LandedTicketResolver"]
     LandedTreeResolver["LandedTreeResolver"]
@@ -388,6 +389,9 @@ graph TD
     LandedTicketResolver --> WorktreeStateArchiver
     LandedTreeResolver --> GitProcessApi
     LandedTreeResolver --> WorktreeService
+    LandedWorktreeReaper --> AgentWorktreeLockReader
+    LandedWorktreeReaper --> HarnessAgentActivityReader
+    LandedWorktreeReaper --> LandedAgentTreeNotice
     LandedWorktreeReaper --> NativeProcessApi
     LandedWorktreeReaper --> ReapOutcomeSignal
     LandedWorktreeReaper --> WorktreeService

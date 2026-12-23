@@ -326,7 +326,7 @@ export class LandPrCommand {
     ): Promise<string> {
         if (!tree.bookkeepingAllowed) return this.notTheLandedTipNotice(base, tree, ref);
         return await this.archiveAndPromote(repoRoot, base, ref, retention, this.summaryTree(repoRoot, tree))
-            + await this.nextStep(repoRoot, tree, cwd);
+            + await this.nextStep(repoRoot, tree, cwd, ref.number);
     }
 
     /**
@@ -365,10 +365,16 @@ export class LandPrCommand {
      * hand-off is not safely achievable the #512 notice is printed unchanged, because an honest
      * limitation beats a command that deletes its own working directory mid-run.
      */
-    private async nextStep(repoRoot: string, tree: LandedTree, cwd: string): Promise<string> {
+    // eslint-disable-next-line @typescript-eslint/max-params
+    private async nextStep(repoRoot: string, tree: LandedTree, cwd: string, prNumber: string): Promise<string> {
         const handoff: WorktreeReapHandoff | null
             = this.landedWorktree.plan(repoRoot, tree.worktree, cwd);
         if (handoff === null) return '   Next: `pnpm wp-cleanup` to delete the merged branch.\n';
+        // An agent landing its own PR from its own tree (#1563): a reap could only be vetoed, so none is
+        // attempted — success, plus the cleanup command for the coordinator to run after the agent exits.
+        if (handoff.liveOwner !== null) {
+            return this.landedWorktree.agentStillRunning(handoff, handoff.liveOwner, prNumber);
+        }
         if (!handoff.canReap) return this.landedWorktree.manualNotice(handoff);
         return this.landedWorktree.handOff(handoff);
     }

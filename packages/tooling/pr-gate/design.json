@@ -585,6 +585,14 @@
                     "level": 1
                 },
                 {
+                    "id": "LandedAgentTreeNotice",
+                    "className": "LandedAgentTreeNotice",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/pr-gate/src/scripts/workflow/landed-agent-tree-notice.ts",
+                    "level": 3
+                },
+                {
                     "id": "LandedCopyResolver",
                     "className": "LandedCopyResolver",
                     "kind": "class",
@@ -3239,6 +3247,33 @@
                     "tokenKey": "class:packages/tooling/repo-workflow-core/src/worktrees.ts#WorktreeService",
                     "paramName": "worktrees",
                     "paramType": "WorktreeService"
+                },
+                {
+                    "from": "LandedWorktreeReaper",
+                    "to": "AgentWorktreeLockReader",
+                    "injection": "type",
+                    "token": "AgentWorktreeLockReader",
+                    "tokenKey": "class:packages/tooling/repo-workflow-core/src/agent-worktree-lock.ts#AgentWorktreeLockReader",
+                    "paramName": "agentLocks",
+                    "paramType": "AgentWorktreeLockReader"
+                },
+                {
+                    "from": "LandedWorktreeReaper",
+                    "to": "HarnessAgentActivityReader",
+                    "injection": "type",
+                    "token": "HarnessAgentActivityReader",
+                    "tokenKey": "class:packages/tooling/repo-workflow-core/src/harness-agent-activity.ts#HarnessAgentActivityReader",
+                    "paramName": "harness",
+                    "paramType": "HarnessAgentActivityReader"
+                },
+                {
+                    "from": "LandedWorktreeReaper",
+                    "to": "LandedAgentTreeNotice",
+                    "injection": "type",
+                    "token": "LandedAgentTreeNotice",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/landed-agent-tree-notice.ts#LandedAgentTreeNotice",
+                    "paramName": "agentTreeNotice",
+                    "paramType": "LandedAgentTreeNotice"
                 },
                 {
                     "from": "LandedWorktreeReaper",

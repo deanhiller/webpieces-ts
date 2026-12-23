@@ -16,6 +16,7 @@ import { STANDING_CURRENT, STANDING_REJECTED, STANDING_STALE, VerdictStanding } 
 import { FinishBanner, FinishBannerInput } from './finish-banner';
 import { LandedTickets, TicketLink, TicketReminder, TICKET_SOURCE_NONE, TICKET_SOURCE_PR_BODY, TICKET_SOURCE_SUMMARY } from './ticket-reminder';
 import { HotfixRedirect } from './hotfix-redirect';
+import { LandedAgentTreeFacts, LandedAgentTreeNotice, LiveTreeOwner } from './landed-agent-tree-notice';
 import { checkoutLayout, specTempDirs } from '@webpieces/tooling-testkit';
 import { validateStartWorkSection } from '@webpieces/rules-config';
 import { PrGateFeature } from '../../__tests__/feature-harness';
@@ -112,6 +113,23 @@ const renderEveryDesignBlock = (): Map<string, string> => {
     return out;
 };
 
+/** What `wp-land-pr` prints after a landing, keyed by the situation that produces it. */
+const landPrBlocks = (): Map<string, string> => {
+    const rendered = new Map<string, string>();
+    // wp-land-pr's reminder (issue #1456), for every place its tickets can come from.
+    const landedUrl = 'https://github.com/o/r/pull/902';
+    const tickets = [new TicketLink('https://github.com/o/r/issues/1', true), new TicketLink('https://linear.app/x/issue/X-2', false)];
+    rendered.set('land-pr ticket reminder: summary.json', reminder.forLandedPr(landedUrl, new LandedTickets(tickets, TICKET_SOURCE_SUMMARY)));
+    rendered.set('land-pr ticket reminder: PR body', reminder.forLandedPr(landedUrl, new LandedTickets(tickets, TICKET_SOURCE_PR_BODY)));
+    rendered.set('land-pr ticket reminder: none', reminder.forLandedPr(landedUrl, new LandedTickets([], TICKET_SOURCE_NONE)));
+    // Issue #1563: an agent landing from its own worktree is told to put cleanup in its report — and
+    // nothing about when to stop.
+    rendered.set('land-pr agent-own-tree hand-off', new LandedAgentTreeNotice().render(new LandedAgentTreeFacts(
+        '902', '/repo/.claude/worktrees/agent-a1', 'dean/x', '/repo',
+        new LiveTreeOwner('agent-a1', 'its transcript ends mid-tool-call and was written 0 minutes ago'))));
+    return rendered;
+};
+
 /** Every user-facing block these two stages can print, keyed by the situation that produces it. */
 const prFlowBlocks = (): Map<string, string> => {
     const rendered = new Map<string, string>();
@@ -119,12 +137,7 @@ const prFlowBlocks = (): Map<string, string> => {
         rendered.set(`finish-banner: ${name}`, banner.render(input(outcome)));
         rendered.set(`finish-banner link directive: ${name}`, banner.linkDirective(input(outcome)));
     }
-    // wp-land-pr's reminder (issue #1456), for every place its tickets can come from.
-    const landedUrl = 'https://github.com/o/r/pull/902';
-    const tickets = [new TicketLink('https://github.com/o/r/issues/1', true), new TicketLink('https://linear.app/x/issue/X-2', false)];
-    rendered.set('land-pr ticket reminder: summary.json', reminder.forLandedPr(landedUrl, new LandedTickets(tickets, TICKET_SOURCE_SUMMARY)));
-    rendered.set('land-pr ticket reminder: PR body', reminder.forLandedPr(landedUrl, new LandedTickets(tickets, TICKET_SOURCE_PR_BODY)));
-    rendered.set('land-pr ticket reminder: none', reminder.forLandedPr(landedUrl, new LandedTickets([], TICKET_SOURCE_NONE)));
+    for (const [where, text] of landPrBlocks()) rendered.set(where, text);
     rendered.set('review-report: no checklists', report.render(reviewInput(0, 0, [])));
     rendered.set('review-report: nothing matched', report.render(reviewInput(3, 0, [])));
     rendered.set('review-report: one owed reviewer', report.render(reviewInput(1, 1, [owedReviewer()])));
@@ -190,8 +203,8 @@ const emitted = (): Map<string, string> => new Map([...prFlowBlocks(), ...render
 describe('no string the gate prints tells an AI to end its turn', () => {
     it('renders something for every case, so an empty map cannot pass this file', () => {
         const rendered = emitted();
-        // 17 PR-flow and build-daemon blocks, plus the design phase's 10 (#1529).
-        expect(rendered.size).toBe(OUTCOMES.size * 2 + 17 + 10);
+        // 18 PR-flow and build-daemon blocks, plus the design phase's 10 (#1529).
+        expect(rendered.size).toBe(OUTCOMES.size * 2 + 18 + 10);
         expect([...rendered.values()].filter((text: string): boolean => text.length > 0).length)
             .toBeGreaterThan(OUTCOMES.size);
     });

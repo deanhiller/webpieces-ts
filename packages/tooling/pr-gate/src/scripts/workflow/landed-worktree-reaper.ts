@@ -1,10 +1,13 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { Worktree, WorktreeService } from '@webpieces/repo-workflow-core';
+import {
+    AGENT_ACTIVITY_LIVE, AgentWorktreeLockReader, HarnessAgentActivityReader, Worktree, WorktreeService,
+} from '@webpieces/repo-workflow-core';
 import { atRoot } from '@webpieces/rules-config';
 import { NativeProcessApi } from '@webpieces/tooling-common';
 import { injectable, bindingScopeValues } from 'inversify';
 
+import { LandedAgentTreeFacts, LandedAgentTreeNotice, LiveTreeOwner } from './landed-agent-tree-notice';
 import { ReapOutcomeReport, ReapOutcomeSignal, REAP_OUTCOME_MISSING } from './reap-outcome';
 
 /**
@@ -69,6 +72,13 @@ export class WorktreeReapHandoff {
      * reader chasing a directory move they do not need to make.
      */
     readonly standingHere: boolean;
+    /**
+     * The live Claude Code agent that owns this worktree AND is the one standing in it — the `/full-cycle`
+     * subagent landing its own PR (issue #1563). null when the operator is not standing in the tree, the
+     * tree carries no harness lock, or the harness does not report that agent as mid-tool-call. Non-null
+     * means a reap could only be vetoed, so none is attempted: see LandedAgentTreeNotice.
+     */
+    readonly liveOwner: LiveTreeOwner | null;
     /** Precomputed (as EffectiveTree does with `redirected`) so no caller re-derives the rule. */
     readonly canReap: boolean;
 
@@ -81,6 +91,7 @@ export class WorktreeReapHandoff {
         entryScript: string,
         blockedBecause: string,
         standingHere: boolean,
+        liveOwner: LiveTreeOwner | null,
     ) {
         this.worktreePath = worktreePath;
         this.branch = branch;
@@ -89,16 +100,21 @@ export class WorktreeReapHandoff {
         this.entryScript = entryScript;
         this.blockedBecause = blockedBecause;
         this.standingHere = standingHere;
-        this.canReap = blockedBecause === '';
+        this.liveOwner = liveOwner;
+        this.canReap = blockedBecause === '' && liveOwner === null;
     }
 }
 
 @injectable(bindingScopeValues.Singleton)
 export class LandedWorktreeReaper {
+    // eslint-disable-next-line @typescript-eslint/max-params
     constructor(
         private readonly worktrees: WorktreeService,
         private readonly signal: ReapOutcomeSignal,
         private readonly processes: NativeProcessApi,
+        private readonly agentLocks: AgentWorktreeLockReader,
+        private readonly harness: HarnessAgentActivityReader,
+        private readonly agentTreeNotice: LandedAgentTreeNotice,
     ) {}
 
     /**
@@ -120,6 +136,7 @@ export class LandedWorktreeReaper {
     plan(repoRoot: string, landed: Worktree | null, invocationCwd: string): WorktreeReapHandoff | null {
         if (landed === null || landed.isMain) return null;
         const standingHere = this.isInside(invocationCwd, landed.path);
+        const owner = standingHere ? this.liveOwnerOf(landed) : null;
 
         const primary = this.worktrees.listWorktrees(repoRoot)
             .find((tree: Worktree): boolean => tree.isMain);
@@ -127,17 +144,45 @@ export class LandedWorktreeReaper {
             return new WorktreeReapHandoff(
                 landed.path, landed.branch, landed.head, '<the primary clone>', '',
                 'git did not report a primary clone, so there is no safe directory to reap from',
-                standingHere);
+                standingHere, owner);
         }
 
         const entry = this.reapEntryScript();
         if (entry === '') {
             return new WorktreeReapHandoff(
                 landed.path, landed.branch, landed.head, primary.path, '',
-                'the reap entry point is not on disk (this package is running unbuilt)', standingHere);
+                'the reap entry point is not on disk (this package is running unbuilt)', standingHere, owner);
         }
         return new WorktreeReapHandoff(
-            landed.path, landed.branch, landed.head, primary.path, entry, '', standingHere);
+            landed.path, landed.branch, landed.head, primary.path, entry, '', standingHere, owner);
+    }
+
+    /**
+     * Is the agent that owns this tree the one running right now? Asked ONLY when the operator is standing
+     * in the tree, so it answers one question: "is the caller the tree's own live agent?" The harness
+     * lock names the agent; the harness's own state says whether it is mid-tool-call. Anything short of
+     * LIVE — no lock, a lock the harness did not write, a returned or long-silent agent — is null, and
+     * the existing reap runs.
+     *
+     * This does not license a removal (harness state never may); it only SKIPS one that the reap child
+     * would have vetoed on the identical evidence, so the outcome on disk is unchanged and only the
+     * message becomes honest.
+     */
+    private liveOwnerOf(landed: Worktree): LiveTreeOwner | null {
+        const lock = this.agentLocks.parse(landed.lockReason);
+        if (lock === null) return null;
+        const activity = this.harness.activityOf(lock.agent, landed.path);
+        if (activity.state !== AGENT_ACTIVITY_LIVE) return null;
+        return new LiveTreeOwner(lock.agent, activity.detail);
+    }
+
+    /**
+     * The success + coordinator hand-off printed when {@link WorktreeReapHandoff.liveOwner} is set. No
+     * child process is started on this path.
+     */
+    agentStillRunning(handoff: WorktreeReapHandoff, owner: LiveTreeOwner, prNumber: string): string {
+        return this.agentTreeNotice.render(new LandedAgentTreeFacts(
+            prNumber, handoff.worktreePath, handoff.branch, handoff.primaryPath, owner));
     }
 
     /**

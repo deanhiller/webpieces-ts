@@ -2,7 +2,9 @@ import { checkoutLayout, policyFixture } from '@webpieces/tooling-testkit';
 import * as fs from 'fs';
 import * as path from 'path';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { BranchArchiver } from '@webpieces/repo-workflow-core';
+import {
+    AgentWorktreeLockReader, BranchArchiver, HarnessAgentActivityReader, WorktreeService,
+} from '@webpieces/repo-workflow-core';
 import { GitProcessApi, GitResultDto, InformAiError, NativeProcessApi, ProcessResultDto } from '@webpieces/tooling-common';
 import { toError } from '@webpieces/tooling-common/to-error';
 import { RepoRootFinder, ReviewJsonService } from '@webpieces/rules-config';
@@ -13,7 +15,9 @@ import { RepoConfigFixture } from '../workflow/repo-config-testkit';
 import { BranchNaming } from '../workflow/branch-naming';
 import { LandedTicketResolver } from '../workflow/landed-ticket-resolver';
 import { LandedTreeResolver } from '../workflow/landed-tree-resolver';
+import { LandedAgentTreeNotice } from '../workflow/landed-agent-tree-notice';
 import { LandedWorktreeReaper } from '../workflow/landed-worktree-reaper';
+import { ReapOutcomeSignal, REAP_OUTCOME_REMOVED } from '../workflow/reap-outcome';
 import { MergeBodyTempFile } from '../workflow/merge-body-temp-file';
 import { MergeInfoIndex } from '../workflow/merge-info-index';
 import { MergeInfoLocator } from '../workflow/merge-info-locator';
@@ -21,6 +25,7 @@ import { MergeState } from '../workflow/merge-state';
 import { PrMerger } from '../workflow/pr-merger';
 import { TicketReminder } from '../workflow/ticket-reminder';
 import { PrGateFeature } from '../../__tests__/feature-harness';
+import { ScriptedClone, TreeState } from '../../__tests__/scripted-clone';
 
 /**
  * The READ half of the finish→land contract, end to end through the real PrMerger.
@@ -50,74 +55,6 @@ const BRANCH = 'dean/feature';
 // pr-body-is-merge-body.spec.ts: this string IS both surfaces.
 const PR_DESCRIPTION = 'https://github.com/acme/widgets/pull/604\n\nRisk: green\n\nSummary.\n';
 
-/** One working tree of a clone: where it is, and what it has checked out. Data only. */
-class TreeState {
-    constructor(readonly path: string, public branch: string) {}
-}
-
-/**
- * One clone of "acme/widgets" as git knows it: ONE set of refs (branch tips, tags) shared by the primary
- * tree and every linked worktree, and which branch each tree has checked out.
- */
-class ScriptedClone {
-    readonly branches = new Map<string, string>();
-    readonly tags = new Map<string, string>();
-    readonly trees: TreeState[] = [];
-
-    constructor(readonly primary: string) {
-        this.trees.push(new TreeState(primary, BRANCH));
-    }
-
-    /** Does `cwd` lie in one of this clone's trees? The innermost (longest) tree wins. */
-    treeAt(cwd: string): TreeState | undefined {
-        return this.trees
-            .filter((tree: TreeState): boolean => cwd === tree.path || cwd.startsWith(`${tree.path}${path.sep}`))
-            .sort((a: TreeState, b: TreeState): number => b.path.length - a.path.length)[0];
-    }
-
-    answer(call: ProcessCallDto, tree: TreeState): GitResultDto {
-        const args = call.args;
-        const line = args.join(' ');
-        if (line === 'branch --show-current') return this.ok(tree.branch);
-        if (line === 'worktree list --porcelain') return new GitResultDto(0, this.porcelain(), '');
-        if (args[0] === 'tag' && args.length === 3) {
-            if (this.tags.has(args[1])) return new GitResultDto(128, '', `fatal: tag '${args[1]}' already exists`);
-            this.tags.set(args[1], args[2]);
-            return new GitResultDto(0, '', '');
-        }
-        if (args[0] === 'rev-parse' && args[1] === '--verify') {
-            return new GitResultDto(this.tags.has(args[3].replace('refs/tags/', '')) ? 0 : 1, '', '');
-        }
-        if (args[0] === 'rev-parse' && args[1].startsWith('refs/tags/')) {
-            const sha = this.tags.get(args[1].replace('refs/tags/', '').replace('^{commit}', ''));
-            return sha === undefined ? this.unknown(args[1]) : this.ok(sha);
-        }
-        if (args[0] === 'rev-parse' && args.length === 2) {
-            const sha = this.branches.get(args[1]);
-            // No remote has ever been fetched, so `origin/main` is unknown — exactly as in a fresh clone.
-            return sha === undefined ? this.unknown(args[1]) : this.ok(sha);
-        }
-        return new GitResultDto(1, '', `unscripted git ${line}`);
-    }
-
-    /** The archive tags in this clone — what `git tag --list 'archive/*'` would print. */
-    archiveTags(): string {
-        return [...this.tags.keys()].filter((tag: string): boolean => tag.startsWith('archive/')).join('\n');
-    }
-
-    private porcelain(): string {
-        return this.trees.map((tree: TreeState): string =>
-            `worktree ${tree.path}\nHEAD ${this.branches.get(tree.branch) ?? ''}\nbranch refs/heads/${tree.branch}\n`).join('\n');
-    }
-
-    private ok(stdout: string): GitResultDto {
-        return new GitResultDto(0, `${stdout}\n`, '');
-    }
-
-    private unknown(ref: string): GitResultDto {
-        return new GitResultDto(128, `${ref}\n`, `fatal: ambiguous argument '${ref}': unknown revision or path not in the working tree.`);
-    }
-}
 
 let tmp = '';
 let primary = '';
@@ -153,7 +90,7 @@ function makeClone(name: string): ScriptedClone {
     fs.writeFileSync(path.join(dir, 'README.md'), `# ${name}\n`);
     fs.writeFileSync(path.join(dir, 'feature.txt'), 'work\n');
     checkoutLayout.primary(dir, BRANCH);
-    const clone = new ScriptedClone(dir);
+    const clone = new ScriptedClone(dir, BRANCH);
     clone.branches.set('main', `main-of-${name}`);
     // Every clone commits its OWN feature work, so the same branch name is a different commit in each.
     clone.branches.set(BRANCH, `feature-of-${name}`);
@@ -249,7 +186,7 @@ class CwdRepoRootFinder extends RepoRootFinder {
 
 // The command with every collaborator from the shipped container. Only repo-root resolution is pinned,
 // because the temp clone has no enclosing workspace to discover; git and `gh` are the scripted edges.
-function build(): LandPrCommand {
+function build(reaper?: LandedWorktreeReaper): LandPrCommand {
     const container = feature.container;
     return new LandPrCommand(
         new CwdRepoRootFinder(),
@@ -258,7 +195,7 @@ function build(): LandPrCommand {
         container.get(PrMerger),
         container.get(BranchArchiver),
         container.get(MergeInfoIndex),
-        container.get(LandedWorktreeReaper),
+        reaper ?? container.get(LandedWorktreeReaper),
         container.get(MergeBodyTempFile),
         container.get(LandedTreeResolver),
         container.get(GitProcessApi),
@@ -273,7 +210,10 @@ function build(): LandPrCommand {
  * `process.cwd()` is wherever pnpm HOISTED the bin to. They are the same for a plain invocation, and
  * they are emphatically not the same from a nested agent worktree — which is the bug under test.
  */
-async function landFrom(invocationDir: string, hoistedCwd: string, request: LandPrRequest): Promise<string> {
+// eslint-disable-next-line @typescript-eslint/max-params
+async function landFrom(
+    invocationDir: string, hoistedCwd: string, request: LandPrRequest, reaper?: LandedWorktreeReaper,
+): Promise<string> {
     let out = '';
     const write = process.stdout.write.bind(process.stdout);
     // webpieces-disable no-any-unknown -- stubbing node's write signature for the duration of one run
@@ -283,7 +223,7 @@ async function landFrom(invocationDir: string, hoistedCwd: string, request: Land
     }) as unknown as typeof process.stdout.write;
     process.chdir(hoistedCwd);
     process.env['INIT_CWD'] = invocationDir;
-    return build().run(request).then(
+    return build(reaper).run(request).then(
         (): string => {
             process.stdout.write = write;
             process.chdir(savedCwd);
@@ -779,5 +719,125 @@ describe('wp-land-pr — the "update your ticket" reminder after landing', () =>
         expect(out).toContain('Not landed yet');
         expect(out).not.toContain('UPDATE YOUR TICKET');
         expect(out).not.toContain(GH_ISSUE);
+    });
+});
+
+/**
+ * Issue #1563: an agent landing its OWN PR from its OWN worktree. The harness vetoes any reap of a tree
+ * whose agent is mid-tool-call — and the agent running `wp-land-pr` always is — so a reap there could
+ * only be refused, and the refusal used to read as a failure plus an instruction the agent cannot follow.
+ *
+ * The harness's on-disk state is an EDGE (the filesystem outside the repo), so it is a fixture tree under
+ * `$CLAUDE_CONFIG_DIR` — the same relocation the harness itself honours — and the reap child is the
+ * scripted NativeProcessApi. The reap entry point is the one seam: under vitest the compiled sibling does
+ * not exist, so without it no reap could ever be observed happening.
+ */
+describe('wp-land-pr — an agent landing from its own worktree (#1563)', () => {
+    const ENTRY = '/pkg/src/scripts/wp-reap-worktree.js';
+    const AGENT_ID = 'agent-a1563';
+    let configDir = '';
+    const savedConfigDir = process.env['CLAUDE_CONFIG_DIR'];
+
+    class BuiltReaper extends LandedWorktreeReaper {
+        protected override reapEntryScript(): string {
+            return ENTRY;
+        }
+    }
+
+    function builtReaper(): LandedWorktreeReaper {
+        const c = feature.container;
+        return new BuiltReaper(c.get(WorktreeService), c.get(ReapOutcomeSignal), c.get(NativeProcessApi),
+            c.get(AgentWorktreeLockReader), c.get(HarnessAgentActivityReader), c.get(LandedAgentTreeNotice));
+    }
+
+    /** The harness's lock on the agent's tree, in the exact shape Claude Code writes it. */
+    function lockedByAgent(worktree: string): void {
+        const tree = primaryClone.trees.find((t: TreeState): boolean => t.path === worktree);
+        if (tree === undefined) throw new Error(`no tree at ${worktree}`);
+        tree.lockReason = `claude agent ${AGENT_ID} (pid 4242 start Wed Dec 23 09:00:00 2026)`;
+    }
+
+    /**
+     * The harness's record of that agent: its meta (id → worktree) and its transcript, whose LAST record
+     * decides — an assistant `tool_use` is mid-loop (live), a text-only one is the agent having returned.
+     */
+    function harnessSays(worktree: string, lastBlock: 'tool_use' | 'text'): void {
+        const subagents = path.join(configDir, 'projects', '-repo', 'session-1', 'subagents');
+        fs.mkdirSync(subagents, { recursive: true });
+        fs.writeFileSync(path.join(subagents, `${AGENT_ID}.meta.json`),
+            JSON.stringify({ agentType: 'general-purpose', worktreePath: worktree, spawnedWithWorktree: true }));
+        const last = JSON.stringify({ type: 'assistant', message: { content: [{ type: lastBlock }] } });
+        fs.writeFileSync(path.join(subagents, `${AGENT_ID}.jsonl`), `${last}\n`);
+    }
+
+    function reapSpawns(): ProcessCallDto[] {
+        return gh.calls.filter((c: ProcessCallDto): boolean => c.program === process.execPath);
+    }
+
+    beforeEach((): void => {
+        configDir = fs.realpathSync(fs.mkdtempSync(path.join(tmp, 'claude-config-')));
+        process.env['CLAUDE_CONFIG_DIR'] = configDir;
+        gh.respondToPrefix(process.execPath, [ENTRY], (): ProcessResultDto =>
+            gh.ok(`  ✓ removed\n${new ReapOutcomeSignal().line(REAP_OUTCOME_REMOVED)}`));
+    });
+
+    afterEach((): void => {
+        if (savedConfigDir === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
+        else process.env['CLAUDE_CONFIG_DIR'] = savedConfigDir;
+    });
+
+    it('attempts no reap, says landing succeeded, and hands cleanup to the coordinator', async (): Promise<void> => {
+        const agent = path.join(primary, '.claude', 'worktrees', AGENT_ID);
+        addWorktreeHoldingBranch(agent);
+        lockedByAgent(agent);
+        harnessSays(agent, 'tool_use');
+
+        // Resolving (not throwing) IS the exit 0: the bin's only non-zero path is a thrown error.
+        const out = await landFrom(agent, primary, new LandPrRequest(false, ''), builtReaper());
+
+        expect(landedBody()).toBe(PR_DESCRIPTION);
+        expect(reapSpawns()).toEqual([]);
+        expect(out).toContain('✅ PR #604 is landed on main.');
+        expect(out).toContain('cannot be removed while you are running in it');
+        expect(out).toContain('That is expected, not a failure');
+        expect(out).toContain('Include this in your report to the main agent');
+        expect(out).toContain(`cd '${primary}' && pnpm wp-cleanup`);
+        // Nothing that reads as a failed or half-done reap.
+        expect(out).not.toContain('Reaping');
+        expect(out).not.toContain('NOT removed');
+        expect(out).not.toContain('did not complete');
+        expect(out).not.toContain('NO LONGER EXISTS');
+        // The bookkeeping that IS this tree's job still happened.
+        expect(primaryClone.archiveTags()).toContain(`/${BRANCH}`);
+    });
+
+    it('still reaps when a coordinator lands --pr <n> from the primary clone', async (): Promise<void> => {
+        const agent = path.join(primary, '.claude', 'worktrees', AGENT_ID);
+        addWorktreeHoldingBranch(agent);
+        lockedByAgent(agent);
+        harnessSays(agent, 'text');
+
+        const out = await landFrom(primary, primary, new LandPrRequest(true, '604'), builtReaper());
+
+        expect(reapSpawns().length).toBe(1);
+        expect(reapSpawns()[0].cwd).toBe(primary);
+        expect(reapSpawns()[0].args).toEqual([ENTRY, agent, BRANCH, primaryClone.branches.get(BRANCH)]);
+        expect(out).toContain(`🌲 Reaping ${agent}`);
+        expect(out).toContain('Your own shell was never inside it');
+        expect(out).not.toContain('Include this in your report');
+    });
+
+    it('still reaps the tree of an agent that has already returned', async (): Promise<void> => {
+        const agent = path.join(primary, '.claude', 'worktrees', AGENT_ID);
+        addWorktreeHoldingBranch(agent);
+        lockedByAgent(agent);
+        harnessSays(agent, 'text');
+
+        const out = await landFrom(agent, primary, new LandPrRequest(false, ''), builtReaper());
+
+        expect(reapSpawns().length).toBe(1);
+        expect(reapSpawns()[0].cwd).toBe(primary);
+        expect(out).toContain(`🌲 Reaping ${agent}`);
+        expect(out).not.toContain('Include this in your report');
     });
 });
