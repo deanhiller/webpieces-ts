@@ -93,7 +93,8 @@ So, and ONLY for these two symbols, do NOT go red on:
   to itself, the transient types still extend it) pointing at `ApiDownstreamBugError` and the
   transient types;
 - `ApiImplementationError` kept as a `@deprecated` alias of `ApiImplementationBugError` (the SAME
-  class, so `instanceof` matches both), and exported from the barrels.
+  class, so `instanceof` matches both), and exported from the barrels;
+- the per-site `// webpieces-disable no-deprecated-tag` comments on exactly those tags, citing #1573.
 
 Still 🔴 inside that diff: framework code that constructs either old name (it must use
 `ApiDownstreamBugError` / `ApiImplementationBugError` / a transient type), and ANY other new

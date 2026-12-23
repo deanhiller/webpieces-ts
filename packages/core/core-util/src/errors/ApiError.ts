@@ -57,8 +57,8 @@ export abstract class ApiError extends Error {
 export class ApiNotFoundError extends ApiError {
     override readonly kind: ApiErrorKind = 'not-found';
 }
-/**
- * @deprecated Ambiguous: authors threw it for "busy", "retry later", "not configured", "unreachable"
+// webpieces-disable no-deprecated-tag -- the repo owner authorized this deprecation on issue #1573 (too much consumer code uses it)
+/** @deprecated Ambiguous: authors threw it for "busy", "retry later", "not configured", "unreachable"
  * AND "the server I called has a bug" alike, and since #1567 it publishes 566 — "a downstream server
  * has a BUG" — so most of those uses are wrong on the wire (issue #1573). Pick the specific type:
  *
@@ -233,12 +233,13 @@ export class ApiImplementationBugError extends ApiError {
     }
 }
 
-/**
- * @deprecated Renamed to {@link ApiImplementationBugError} (issue #1573). This is the SAME class
+// webpieces-disable no-deprecated-tag -- the repo owner authorized this deprecation on issue #1573 (too much consumer code uses it)
+/** @deprecated Renamed to {@link ApiImplementationBugError} (issue #1573). This is the SAME class
  * under its old name — `instanceof` matches with either spelling — kept by an explicit human decision
  * because too much consumer code uses it. New code writes `ApiImplementationBugError`.
  */
 export const ApiImplementationError = ApiImplementationBugError;
+// webpieces-disable no-deprecated-tag -- the repo owner authorized this deprecation on issue #1573 (too much consumer code uses it)
 /** @deprecated Renamed to {@link ApiImplementationBugError} (issue #1573). */
 export type ApiImplementationError = ApiImplementationBugError;
 

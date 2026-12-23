@@ -74,7 +74,8 @@ wrong!!!!1"* ([issue #1573](https://github.com/deanhiller/webpieces-ts/issues/15
 [design comment](https://github.com/deanhiller/webpieces-ts/issues/1573#issuecomment-7991203119)).
 So `ApiDependencyError` keeps its behaviour behind a `@deprecated` tag pointing at
 `ApiDownstreamBugError` and the transient types, and `ApiImplementationError` stays a `@deprecated`
-alias of `ApiImplementationBugError` (the same class). Everything else in that diff obeys the rule —
+alias of `ApiImplementationBugError` (the same class); each of those three `@deprecated` tags carries a
+per-site `// webpieces-disable no-deprecated-tag` citing #1573. Everything else in that diff obeys the rule —
 framework code constructs only the new names. This exception covers those two symbols and nothing
 else: it is not precedent for any other `@deprecated`, alias or fallback, and deleting them later
 needs no further permission.
