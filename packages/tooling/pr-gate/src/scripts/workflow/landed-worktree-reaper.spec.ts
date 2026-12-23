@@ -21,9 +21,12 @@ const world = vi.hoisted(() => ({
 // CHILD re-exec goes through the scripted NativeProcessApi (#1381). No process is started.
 import { GitResultDto, ProcessResultDto } from '@webpieces/tooling-common';
 import { ProcessCallDto } from '@webpieces/tooling-testkit';
-import { Worktree, WorktreeService } from '@webpieces/repo-workflow-core';
+import {
+    AgentWorktreeLockReader, HarnessAgentActivityReader, Worktree, WorktreeService,
+} from '@webpieces/repo-workflow-core';
 import { PrGateFeature } from '../../__tests__/feature-harness';
 
+import { LandedAgentTreeNotice } from './landed-agent-tree-notice';
 import { LandedWorktreeReaper, WorktreeReapHandoff } from './landed-worktree-reaper';
 import { ReapOutcomeSignal, REAP_OUTCOME_REFUSED, REAP_OUTCOME_REMOVED } from './reap-outcome';
 
@@ -67,11 +70,15 @@ let feature: PrGateFeature;
 
 // The production DAG's collaborators from the shipped container; only the entry-point seam differs.
 function built(): LandedWorktreeReaper {
-    return new BuiltReaper(feature.container.get(WorktreeService), new ReapOutcomeSignal(), feature.processes);
+    const c = feature.container;
+    return new BuiltReaper(c.get(WorktreeService), new ReapOutcomeSignal(), feature.processes,
+        c.get(AgentWorktreeLockReader), c.get(HarnessAgentActivityReader), c.get(LandedAgentTreeNotice));
 }
 
 function unbuilt(): LandedWorktreeReaper {
-    return new UnbuiltReaper(feature.container.get(WorktreeService), new ReapOutcomeSignal(), feature.processes);
+    const c = feature.container;
+    return new UnbuiltReaper(c.get(WorktreeService), new ReapOutcomeSignal(), feature.processes,
+        c.get(AgentWorktreeLockReader), c.get(HarnessAgentActivityReader), c.get(LandedAgentTreeNotice));
 }
 
 /** Every child the reaper started: argv (program first) plus the cwd it was given. */
