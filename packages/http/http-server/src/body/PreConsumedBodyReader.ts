@@ -1,5 +1,5 @@
 import { Request } from 'express';
-import { ApiBadRequestError, ApiImplementationError } from '@webpieces/core-util';
+import { ApiBadRequestError, ApiImplementationBugError } from '@webpieces/core-util';
 import { RequestBodyReader } from './RequestBodyReader';
 import { StreamBodyReader } from './StreamBodyReader';
 
@@ -39,7 +39,7 @@ export class PreConsumedBodyReader implements RequestBodyReader {
             return this.streamReader.read(req, maxBodyBytes);
         }
         return Promise.reject(
-            new ApiImplementationError(
+            new ApiImplementationBugError(
                 'PreConsumedBodyReader: the request body stream was already consumed and ' +
                     '`req.rawBody` is not a Buffer, so the verbatim body bytes are unavailable. ' +
                     'Fix: have the host keep the bytes on `req.rawBody`, e.g. ' +

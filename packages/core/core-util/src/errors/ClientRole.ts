@@ -10,7 +10,7 @@
  *   `ApiUnauthorizedError`, the type the app's re-login path catches.
  * - {@link ClientRole.SERVER} — a server calling another server. The credential it presented is ITS
  *   OWN (a service token, a shared secret), so a 401 is this service's credential or configuration
- *   bug: `ApiImplementationError`, a 500 to its own caller. Relaying the 401 would tell the browser
+ *   bug: `ApiImplementationBugError`, a 500 to its own caller. Relaying the 401 would tell the browser
  *   "your session expired", log the user out for a backend misconfiguration, and stop paging the team
  *   that owns the broken credential.
  *

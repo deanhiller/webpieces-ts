@@ -1,4 +1,4 @@
-import { ApiCallSite, ApiImplementationError } from '@webpieces/core-util/errors';
+import { ApiCallSite, ApiImplementationBugError } from '@webpieces/core-util/errors';
 import {
     ClientRole,
     IpcCallContext,
@@ -20,7 +20,7 @@ export class IpcClientFactory {
      * @param role - WHO receives this factory's replies (see {@link ClientRole}). REQUIRED, with no
      *   default (#1173): it decides what an `unauthorized` reply means. An end-user client (the
      *   WebView or app shell acting for the person) decodes it as `ApiUnauthorizedError` ("log in
-     *   again"); a server decodes it as `ApiImplementationError`, because the credential it presented
+     *   again"); a server decodes it as `ApiImplementationBugError`, because the credential it presented
      *   was its own.
      */
     constructor(
@@ -81,7 +81,7 @@ export class IpcClientFactory {
             request,
             async () => {
                 if (request === null || request === undefined)
-                    throw new ApiImplementationError(
+                    throw new ApiImplementationBugError(
                         'IPC requests require one non-null DTO',
                     );
                 const reply = await this.connection.request(

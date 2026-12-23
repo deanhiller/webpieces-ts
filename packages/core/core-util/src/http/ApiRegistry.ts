@@ -2,6 +2,8 @@ import { ErrorTranslator } from './ErrorTranslator';
 import { CallOutcome, ErrorClassifier } from './ErrorClassifier';
 import { CallScope, CallScopeLadder } from './CallScope';
 import { WEBPIECES_DEFAULT_ERROR_CLASSIFIER } from './WebpiecesDefaultErrorClassifier';
+import { QueueRetryClassifier } from './QueueRetryClassifier';
+import { WEBPIECES_DEFAULT_QUEUE_RETRY_CLASSIFIER } from './WebpiecesDefaultQueueRetryClassifier';
 import { WEBPIECES_DEFAULT_ERROR_TRANSLATOR } from './WebpiecesDefaultErrorTranslator';
 import { ApiMethodInfo } from './ApiMethodInfo';
 
@@ -13,6 +15,11 @@ class TranslatorSlot {
 /** One {@link CallScope} rung of the error-classifier ladder. Data only, so a class. */
 class ClassifierSlot {
     classifier?: ErrorClassifier;
+}
+
+/** One {@link CallScope} rung of the queue-retry ladder. Data only, so a class. */
+class QueueRetrySlot {
+    classifier?: QueueRetryClassifier;
 }
 
 /**
@@ -29,6 +36,7 @@ class ClassifierSlot {
  * ApiRegistry.setErrorTranslator(new AppErrorTranslator(), CallScope.all());
  * ApiRegistry.setErrorTranslator(new VendorErrorTranslator(), CallScope.api(VendorApi));
  * ApiRegistry.setErrorClassifier(new CompanyClassifier(), CallScope.all());
+ * ApiRegistry.setQueueRetryClassifier(new CompanyQueueRetry(), CallScope.all()); // @PubSub edge only
  * ```
  */
 export class ApiRegistry {
@@ -56,6 +64,16 @@ export class ApiRegistry {
      */
     private static readonly errorClassifiers = new CallScopeLadder<ClassifierSlot>(
         () => new ClassifierSlot(),
+    );
+
+    /**
+     * The {@link QueueRetryClassifier} per {@link CallScope} — its OWN ladder, separate from the
+     * error classifiers, so a client can change what a `@PubSub` queue retries without changing what
+     * `RetryStrategy` retries (issue #1573). Below every rung sits
+     * {@link WEBPIECES_DEFAULT_QUEUE_RETRY_CLASSIFIER}. See {@link ApiRegistry.shouldQueueRetry}.
+     */
+    private static readonly queueRetryClassifiers = new CallScopeLadder<QueueRetrySlot>(
+        () => new QueueRetrySlot(),
     );
 
     /**
@@ -125,16 +143,50 @@ export class ApiRegistry {
     }
 
     /**
+     * Install a {@link QueueRetryClassifier} for one {@link CallScope}: `CallScope.all()`, one
+     * contract (`CallScope.api(XxxApi)`) or one method (`CallScope.method(XxxApi, 'method')`). The
+     * scope is REQUIRED. Read ONLY by the `@PubSub` edge; `@Rpc` routes never consult it.
+     */
+    // webpieces-disable no-function-outside-class -- static global singleton (like HeaderRegistry/LogManager); populated once at startup, never DI-injected
+    static setQueueRetryClassifier(classifier: QueueRetryClassifier, scope: CallScope): void {
+        ApiRegistry.queueRetryClassifiers.at(scope).classifier = classifier;
+    }
+
+    /**
+     * Should the QUEUE (Cloud Tasks, Cloud Scheduler, a push subscription) deliver a `@PubSub`
+     * request again after its handler threw `error`? Resolved method -> API -> ALL -> the webpieces
+     * default ({@link WEBPIECES_DEFAULT_QUEUE_RETRY_CLASSIFIER}: retry transient failures, ack bugs),
+     * ALWAYS definitive. `true` keeps the real status; `false` makes the edge answer 200.
+     *
+     * The ONE reader is `QueueCallerAnswer` (the `@PubSub` edge, and the spec helper built on it).
+     * It is deliberately NOT {@link ApiRegistry.classify}: that verdict drives `RetryStrategy` and
+     * logging for every call, and coupling the two meant a client could not change one without the
+     * other.
+     */
+    // webpieces-disable no-function-outside-class -- static global singleton (like HeaderRegistry/LogManager); populated once at startup, never DI-injected
+    static shouldQueueRetry(error: Error, methodInfo: ApiMethodInfo): boolean {
+        const rungs = ApiRegistry.queueRetryClassifiers.rungs(methodInfo.contract, methodInfo.methodName);
+        for (const slot of rungs) {
+            const verdict = slot.classifier?.shouldQueueRetry(error, methodInfo);
+            if (verdict !== undefined) {
+                return verdict;
+            }
+        }
+        return WEBPIECES_DEFAULT_QUEUE_RETRY_CLASSIFIER.shouldQueueRetry(error, methodInfo);
+    }
+
+    /**
      * Put the process-globals back to the state a fresh process starts in. For TESTS, so one spec
      * cannot leak its registrations into the next.
      *
-     * It empties every translator and classifier rung, which RESTORES the webpieces defaults:
-     * `getErrorTranslator(...)` and `classify(...)` fall through to them below every rung, so
+     * It empties every translator, classifier and queue-retry rung, which RESTORES the webpieces
+     * defaults: `getErrorTranslator(...)`, `classify(...)` and `shouldQueueRetry(...)` fall through to them below every rung, so
      * "cleared" is not a state they have.
      */
     // webpieces-disable no-function-outside-class -- static global singleton (like HeaderRegistry/LogManager); populated once at startup, never DI-injected
     static resetForTests(): void {
         ApiRegistry.errorTranslators.clear();
         ApiRegistry.errorClassifiers.clear();
+        ApiRegistry.queueRetryClassifiers.clear();
     }
 }

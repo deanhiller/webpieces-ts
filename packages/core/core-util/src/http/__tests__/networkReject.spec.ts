@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { NetworkRejectClassifier } from '../networkReject';
-import { ApiConnectionError, ApiImplementationError } from '../../errors';
+import { ApiConnectionError, ApiImplementationBugError } from '../../errors';
 
 const classifier = new NetworkRejectClassifier();
 const isNetworkRejectError = (error: Error): boolean => classifier.isNetworkRejectError(error);
@@ -108,7 +108,7 @@ describe('toNetworkError', () => {
     });
 
     it('passes a genuine bug through by identity (type/stack preserved)', () => {
-        const bug = new ApiImplementationError('boom');
+        const bug = new ApiImplementationBugError('boom');
         expect(toNetworkError(bug, 'https://x/y')).toBe(bug);
     });
 });

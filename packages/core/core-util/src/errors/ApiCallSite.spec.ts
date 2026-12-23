@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { ApiCallSite } from './ApiCallSite';
-import { ApiImplementationError } from './ApiError';
+import { ApiImplementationBugError } from './ApiError';
 import { ReportableApiFailure, RpcCallFailed } from './ReportableApiFailure';
 
 /** A stand-in for a generated client method: captures on entry, exactly as the proxies do. */
@@ -23,7 +23,7 @@ describe('ApiCallSite (#1175)', () => {
     });
 
     it('attaches NON-enumerably to the same instance; JSON and Object.keys never see it', () => {
-        const failure = new ApiImplementationError('boom');
+        const failure = new ApiImplementationBugError('boom');
         const site = appCodeThatCallsSave(new FakeClient());
         site.attachTo(failure);
 
@@ -34,7 +34,7 @@ describe('ApiCallSite (#1175)', () => {
     });
 
     it('never clobbers an existing call site — the innermost call wins', () => {
-        const failure = new ApiImplementationError('boom');
+        const failure = new ApiImplementationBugError('boom');
         const inner = appCodeThatCallsSave(new FakeClient());
         const outer = appCodeThatCallsSave(new FakeClient());
         inner.attachTo(failure);
@@ -43,7 +43,7 @@ describe('ApiCallSite (#1175)', () => {
     });
 
     it('skips a frozen error and a non-Error rejection without throwing', () => {
-        const frozen = Object.freeze(new ApiImplementationError('frozen'));
+        const frozen = Object.freeze(new ApiImplementationBugError('frozen'));
         const site = appCodeThatCallsSave(new FakeClient());
         expect(() => site.attachTo(frozen)).not.toThrow();
         expect(ApiCallSite.of(frozen)).toBeUndefined();
@@ -52,7 +52,7 @@ describe('ApiCallSite (#1175)', () => {
     });
 
     it('an error that never failed a client call carries no callSite key at all', () => {
-        const failure = new ApiImplementationError('plain');
+        const failure = new ApiImplementationBugError('plain');
         expect(failure.callSite).toBeUndefined();
         expect(Object.prototype.hasOwnProperty.call(failure, 'callSite')).toBe(false);
     });
@@ -60,7 +60,7 @@ describe('ApiCallSite (#1175)', () => {
 
 describe('ReportableApiFailure.toReportableError (#1175)', () => {
     it('wraps with the call-site stack, cause = the original, and an endpoint fingerprint', () => {
-        const failure = new ApiImplementationError('downstream said 500');
+        const failure = new ApiImplementationBugError('downstream said 500');
         appCodeThatCallsSave(new FakeClient()).attachTo(failure);
 
         const report = ReportableApiFailure.toReportableError(failure);
@@ -74,7 +74,7 @@ describe('ReportableApiFailure.toReportableError (#1175)', () => {
         const lines = (wrapper.stack ?? '').split('\n');
         expect(lines[0]).toBe('RpcCallFailed: SaveApi.save failed: downstream said 500');
         expect(lines[1]).toContain('appCodeThatCallsSave');
-        expect(report!.fingerprint).toEqual(['ApiImplementationError', 'SaveApi.save']);
+        expect(report!.fingerprint).toEqual(['ApiImplementationBugError', 'SaveApi.save']);
     });
 
     it('returns undefined for a failure no generated client touched — report it as it is', () => {

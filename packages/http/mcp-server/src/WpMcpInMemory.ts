@@ -6,7 +6,7 @@ import {
     Transport,
     TransportSendOptions,
 } from '@modelcontextprotocol/server';
-import { ApiImplementationError } from '@webpieces/core-util';
+import { ApiImplementationBugError } from '@webpieces/core-util';
 import { RequestContext } from '@webpieces/core-context';
 import { McpToolRequest, McpToolset } from './McpToolset';
 import { AuthorizedMcpTools, RegisteredMcpTool } from './McpToolRegistry';
@@ -125,7 +125,7 @@ export class WpMcpInMemory {
             },
             async (): Promise<McpToolRequest> => {
                 if (!RequestContext.isActive()) {
-                    throw new ApiImplementationError(
+                    throw new ApiImplementationBugError(
                         'WpMcpInMemory client calls must run inside the RequestContext of a verified caller; ' +
                             'the in-memory transport reads the caller from it on every request.',
                     );

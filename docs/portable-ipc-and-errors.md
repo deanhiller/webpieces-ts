@@ -12,14 +12,15 @@ An error is a business/API outcome; a transport adapter decides how to represent
 ## Taxonomy and HTTP adapter defaults
 
 `ApiError` is an abstract category and has no status mapping. An API boundary normalizes every
-unclassified throw to the concrete `ApiImplementationError`; that type maps to 500. The remaining
+unclassified throw to the concrete `ApiImplementationBugError`; that type maps to 500. The remaining
 defaults are `ApiEndUserError` 266, `ApiBadRequestError` 400, `ApiUnauthorizedError` 401,
 `ApiForbiddenError` 403, `ApiNotFoundError`/`ApiEndpointNotFoundError` 404,
 `ApiRequestTimeoutError` 408, `ApiConflictError` 409, `ApiPreconditionFailedError` 412,
 `ApiUnsupportedMediaTypeError` 415, `ApiUnprocessableError` 422, `ApiRateLimitedError` 429,
 `ApiNotImplementedError` 501, `ApiBadGatewayError`/`ApiRetriesExhaustedError` 502,
 `ApiUnavailableError`/`ApiDependencyBackoffError` 503, `ApiDependencyTimeoutError` 504, and
-`ApiDependencyError` **566**. The backoff form also emits `Retry-After`. A caller-local
+`ApiDownstreamBugError` **566** (and the deprecated `ApiDependencyError`, also 566). The backoff form
+also emits `Retry-After`. A caller-local
 `ApiConnectionError` publishes at the server boundary as `bad-gateway` (502).
 
 **The status says whose fault it is** (issue #1565): 500 = this server has a bug; 566 = a
@@ -27,9 +28,48 @@ downstream server has a bug (webpieces-owned like 266; RFC 9110 has a foreign cl
 unrecognised 5xx as 500, "do not retry"); 502/503/504 = transient. Proxies such as Cloudflare
 replace a 502 or 504 body with their own HTML, so every status a proxy may rewrite is in the
 transient family: a bodiless 502 decodes as `ApiBadGatewayError` and a bodiless 504 as
-`ApiDependencyTimeoutError`, while a bodiless 566 still decodes as `ApiDependencyError`. Until
+`ApiDependencyTimeoutError`, while a bodiless 566 still decodes as `ApiDownstreamBugError`. Until
 issue #1565 a dependency bug published 502 and arrived behind Cloudflare as a transient
 `ApiBadGatewayError`, never reported.
+
+### Which error, when (issue #1573) — HTTP and IPC alike
+
+| Situation | Error |
+|---|---|
+| This process has a bug: an invariant broke, an impossible state, any non-Api error | your app's own custom error class (preferred), or `ApiImplementationBugError` → **500** |
+| The server I called answered 500 / 566 (any 5xx but 502/503/504) | `ApiDownstreamBugError` — made by the RECEIVER, never hand-thrown → **566** |
+| The server I called is busy / down / slow / unreachable, or a gateway failed | a transient type: `ApiUnavailableError`, `ApiDependencyBackoffError`, `ApiDependencyTimeoutError`, `ApiBadGatewayError`, `ApiConnectionError` |
+| "Retry this task later" inside a `@PubSub` handler | a transient type, never a bug type |
+
+It is deliberately **asymmetric**: our `ApiImplementationBugError` goes out as 500 (it counts
+against OUR SLA) and arrives on the other end as `ApiDownstreamBugError` (the receiver records a
+DOWNSTREAM SLA hit). The `ApiXxxError` types are the wire vocabulary. **Do not catch a framework
+error and rewrap it to change its type** — that loses the transient-vs-bug distinction, and a
+`@PubSub` queue then acks (drops) what it should have retried. If you must wrap, chain the original
+as `cause`.
+
+- `ApiImplementationError` is a **deprecated alias** of `ApiImplementationBugError` — the same class,
+  so `instanceof` matches either name. Write the new name.
+- `ApiDependencyError` is **deprecated** but its behaviour is unchanged: it still publishes
+  `dependency`/566, a received `dependency` body still decodes back to it, and the transient types
+  still extend it. `ApiDownstreamBugError` is NOT a subclass of it. Throw the specific type instead.
+- An unrecognised gRPC code in `GrpcErrorMapper` is `ApiImplementationBugError`: the bug is that
+  THIS server does not understand the code.
+- An older webpieces receiver does not know the `downstream-bug` kind and decodes it as an internal
+  error; over HTTP it still sees 566 (and over IPC derives 500), so its "500 and above" rule still
+  says "the other side has a bug".
+
+**Over IPC** (`IpcConnection`, `WebpiecesDefaultIpcErrorTranslator`, the phone shell ↔ WebView link),
+each side runs the same `ReceivedApiErrorRule` on what it receives, deriving the status from the
+payload's `kind` through the same table:
+
+| What happened | The throwing side publishes | The other side receives |
+|---|---|---|
+| a bug on the OTHER side | `implementation` (500) | `ApiDownstreamBugError` — never "this side has a bug" |
+| a bug on THIS side: we sent a bad request (the peer answered a 4xx kind) | the peer's 4xx kind | `ApiImplementationBugError` (our bug) |
+| a downstream bug the peer itself received | `downstream-bug` (566) | `ApiDownstreamBugError`, passed through unchanged |
+| the link itself failed (send failed, transport closed) | nothing | the local `IpcTransportError` (neither bug type) |
+| the peer could not reach ITS dependency | `bad-gateway` (502) | `ApiBadGatewayError` (transient) |
 
 `ApiEndUserError(message, errorCode?, edgeHttpStatus?, cause?)` also carries an optional
 `edgeHttpStatus` (`EdgeHttpStatus`: 400, 404, 409 or 422). `ApiErrorCodec` keeps it across every
@@ -64,8 +104,9 @@ error controls for the streaming route. A translator still declines by delegatin
 The webpieces default preserves retry-relevant dependency semantics: received 408/504 becomes
 `ApiDependencyTimeoutError`, 429 becomes `ApiDependencyBackoffError`, 502 becomes
 `ApiBadGatewayError`, and 503 becomes `ApiUnavailableError` (or backoff when `Retry-After` is
-present). Typed Webpieces dependency errors pass through unchanged. Other received 4xx is
-`ApiImplementationError` (my bug), other 5xx is generic `ApiDependencyError` (their bug), and 266
+present). Typed Webpieces dependency errors and `ApiDownstreamBugError` pass through unchanged.
+Other received 4xx is `ApiImplementationBugError` (my bug), other 5xx (500, 501, 566 ...) is
+`ApiDownstreamBugError` (their bug), and 266
 keeps its `ApiEndUserError` verbatim. The rule is shared by node, browser, and IPC.
 
 ### One verdict per error: `ErrorClassifier` and `CallOutcome`
@@ -78,7 +119,7 @@ MCP renderer's model-visible `retry` advice — with a `CallOutcome`:
 |---|---|---|
 | `EXPECTED` | it threw, but things are WORKING | a 266; a 4xx the SERVER raised; an external client's "404 = miss" (registered) |
 | `TRANSIENT_FAILURE` | broken now, may work if repeated | unavailable, connection, timeouts, 429 / backoff, bad-gateway |
-| `FAILURE` | broken, repeating will not help | a 4xx a CLIENT received (our bug), implementation, 501, a generic dependency defect, retries exhausted |
+| `FAILURE` | broken, repeating will not help | a 4xx a CLIENT received (our bug), implementation, 501, a downstream bug, retries exhausted |
 
 Classifiers sit on the same `CallScope` ladder, keyed by the contract CLASS (never its name), and
 the scope is required: `ApiRegistry.setErrorClassifier(c, CallScope.method(VendorApi, 'method'))` for one method,
@@ -93,13 +134,37 @@ nothing is registered for that class. The classifier judges the ERROR; whether r
 `CallContext.operation`'s question (`READ` / `WRITE_IDEMPOTENT` / `WRITE`) — a transient error on a
 `WRITE` may already have happened, so `RetryStrategy` never retries one.
 
-`ApiRetriesExhaustedError` (kind `retries-exhausted`, an `ApiDependencyError`) is what a
+`ApiRetriesExhaustedError` (kind `retries-exhausted`, still a subclass of the deprecated `ApiDependencyError`) is what a
 `RetryStrategy` throws when it actually retried and ran out; `cause` is the last attempt's error. It is
 classified `FAILURE` — never transient — and published as **502** (Bad Gateway: "the thing behind me
 failed"), not 503, which generic clients and load balancers retry. A webpieces peer decodes it back as
 itself, so an upstream does not retry what a lower layer already retried: retries happen at ONE layer
 (otherwise 4 × 4 × 4 attempts across three hops is 64 calls into a struggling dependency). A Cloud
 Tasks handler returning it is still re-delivered by the queue, which is the outermost retry layer.
+
+### Queue retry on `@PubSub` routes: `QueueRetryClassifier` (issue #1573)
+
+A `@PubSub` endpoint's caller (Cloud Tasks, Cloud Scheduler, a push subscription) retries ANY
+non-2xx. Whether a failure is retried is the CLIENT's policy, on a ladder of its own —
+`ApiRegistry.setQueueRetryClassifier(c, CallScope.all() | api(XxxApi) | method(XxxApi, 'm'))`,
+resolved method → API → ALL → `WebpiecesDefaultQueueRetryClassifier` by
+`ApiRegistry.shouldQueueRetry(error, methodInfo)`. `true` keeps the real status (the queue's own
+retry config applies); `false` answers 200 (ack), the failure still logged and reported as before.
+
+It is separate from `ErrorClassifier` on purpose: `classify` also drives `RetryStrategy` and the
+logging, so reading it at the queue edge meant a client could not change queue retry without also
+changing RPC retry. ONLY the `@PubSub` edge reads `shouldQueueRetry`; `@Rpc`, `RetryStrategy`,
+`ClientRegistry` and `LogApiCall` keep using `classify`.
+
+The default retries what the webpieces built-in table calls transient (502, 503, 504, 429, 408,
+connection), keeps `ApiRetriesExhaustedError`'s 502, treats a plain error carrying gRPC code 14
+(UNAVAILABLE) or 4 (DEADLINE_EXCEEDED) as transient (Google SDK rejections; queue-only — the RPC
+classifier is unchanged), and acks everything else (500, 566, 501, 4xx). It reads the TOP-LEVEL error
+only and does not walk `cause`.
+
+Specs cannot see the edge through an in-process `createApiClient`, so assert it with
+`QueueCallerAnswer.wouldRetry(error, XxxApi, 'method')` — the same translator and the same
+`QueueCallerAnswer.answer` that `ExpressWrapper` runs.
 
 ### Who is receiving: `ClientRole` (the 401 exception)
 
@@ -115,7 +180,7 @@ rejected", and whose credential that was depends on the receiver:
 
 | who received the 401 | decodes to | why |
 |---|---|---|
-| a server calling another server (`SERVER`) | `ApiImplementationError`, a 500 to its own caller | its own credential or configuration bug; relaying 401 would log the user out for a backend misconfiguration and stop paging the owning team |
+| a server calling another server (`SERVER`) | `ApiImplementationBugError`, a 500 to its own caller | its own credential or configuration bug; relaying 401 would log the user out for a backend misconfiguration and stop paging the owning team |
 | an end-user client (`END_USER_CLIENT`): browser bundle, Expo shell, remote MCP client | `ApiUnauthorizedError` (only when the body is the webpieces `unauthorized` payload) | the credential it sent IS the user's session, so this means "log in again", not a bug |
 
 A server that rejects the INCOMING user's token throws `ApiUnauthorizedError` itself: that is a 401
@@ -128,7 +193,7 @@ both roles.
 `errorCode` `'client-too-old'` (issue #1172). It is thrown by a server gate that compares the build
 the caller declared against the minimum it still supports. It carries no user-facing copy: the
 receiving client owns its wording. Every receiver, on every hop (server-to-server and browser, HTTP
-and IPC), decodes it back into `ApiClientTooOldError` instead of `ApiImplementationError`, and should
+and IPC), decodes it back into `ApiClientTooOldError` instead of `ApiImplementationBugError`, and should
 treat it as an upgrade (reload, install the new build), never as a bug. It is the server's half of
 the upgrade story; `allowUpgradeInFlight` on an endpoint is the client's half (which calls an upgrade
 may cut off). Why 426 and not 266: a 266 message is shown verbatim as a user instruction, which a
@@ -174,10 +239,10 @@ retaining its local deadline and call context. Its `userMessage` is end-user tex
 `message` stays the developer text. `ApiConnectionError` remains available for actual
 offline classification; IPC disconnection uses the local `IpcTransportError`.
 
-`ApiErrorCodec` uses a fixed allowlist of semantic kinds, not a remote JavaScript class name. End-user messages and explicitly safe `callerMessage` validation text are bounded; implementation messages become generic. Semantic causes cross the boundary up to three levels deep using the same safe field policy; cycles are bounded. Stack traces and arbitrary error object properties never cross the boundary. A locally constructed `ApiImplementationError` has `serverError === false`; a remote decoder sets it to `true`. Browser and native global reporters can therefore distinguish server failures from local website/mobile code failures without trusting a wire flag.
+`ApiErrorCodec` uses a fixed allowlist of semantic kinds, not a remote JavaScript class name. End-user messages and explicitly safe `callerMessage` validation text are bounded; implementation messages become generic. Semantic causes cross the boundary up to three levels deep using the same safe field policy; cycles are bounded. Stack traces and arbitrary error object properties never cross the boundary. A locally constructed `ApiImplementationBugError` has `serverError === false`; a remote decoder sets it to `true`. Browser and native global reporters can therefore distinguish server failures from local website/mobile code failures without trusting a wire flag.
 
 ```typescript
-if (error instanceof ApiImplementationError) {
+if (error instanceof ApiImplementationBugError) {
     const category = error.serverError
         ? 'Server Error'
         : runtime === 'native' ? 'Mobile App Code Error' : 'Website Code Error';

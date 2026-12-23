@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
     ApiCallSite,
-    ApiDependencyError,
+    ApiDownstreamBugError,
     ApiPath,
     AuthorizationType,
     ClientRegistry,
@@ -110,8 +110,8 @@ describe('browser api clients capture the caller stack on a failed call (#1175)'
 
         const failure = await onSaveButtonClicked(client);
 
-        expect(failure).toBeInstanceOf(ApiDependencyError);
-        const callSite = (failure as ApiDependencyError).callSite;
+        expect(failure).toBeInstanceOf(ApiDownstreamBugError);
+        const callSite = (failure as ApiDownstreamBugError).callSite;
         expect(callSite).toBeInstanceOf(ApiCallSite);
         expect(callSite!.label).toBe('SaveApi.save');
         const frames = (callSite!.stack ?? '').split('\n').slice(1);
@@ -122,7 +122,7 @@ describe('browser api clients capture the caller stack on a failed call (#1175)'
         expect(Object.keys(failure as object)).not.toContain('callSite');
 
         const report = ReportableApiFailure.toReportableError(failure);
-        expect(report!.fingerprint).toEqual(['ApiDependencyError', 'SaveApi.save']);
+        expect(report!.fingerprint).toEqual(['ApiDownstreamBugError', 'SaveApi.save']);
         expect(report!.error.cause).toBe(failure);
     });
 

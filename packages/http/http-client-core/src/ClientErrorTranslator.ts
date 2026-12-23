@@ -1,5 +1,5 @@
 import {
-    ApiImplementationError,
+    ApiImplementationBugError,
     ClientRole,
     HttpResponseDto,
     RouteMetadata,
@@ -53,7 +53,7 @@ export class ClientErrorTranslator {
     // webpieces-disable no-function-outside-class -- pure stateless mapping shared by browser and node
     static throwFailure(response: HttpResponseDto, role: ClientRole, route: RouteMetadata): never {
         ClientErrorTranslator.throwIfFailure(response, role, route);
-        throw new ApiImplementationError(
+        throw new ApiImplementationBugError(
             `ClientErrorTranslator.throwFailure was called for HTTP ${response.status.code}, ` +
                 `which is an ordinary success. Only a non-2xx (or a 266) response reaches here; ` +
                 `use throwIfFailure for a response that may legitimately pass.`,

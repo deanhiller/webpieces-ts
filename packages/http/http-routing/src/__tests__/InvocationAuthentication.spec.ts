@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { RequestContext } from '@webpieces/core-context';
-import { ApiForbiddenError, ApiImplementationError, AuthorizationType, READ, RouteMetadata, WebpiecesCoreHeaders } from '@webpieces/core-util';
+import { ApiForbiddenError, ApiImplementationBugError, AuthorizationType, READ, RouteMetadata, WebpiecesCoreHeaders } from '@webpieces/core-util';
 import { AuthenticatedCaller } from '../AuthConfig';
 import { AuthenticatedCallerContext } from '../AuthenticatedCallerContext';
 import { AuthorizationService, VERIFIED_MACHINE_CALLER, VerifiedMachineCaller } from '../AuthorizationHook';
@@ -19,7 +19,7 @@ describe('local invocation proof lifetime', () => {
     it('rejects ambient user identity without completed verified ingress', () => {
         RequestContext.run(() => {
             RequestContext.putTrusted(WebpiecesCoreHeaders.USER_ID, 'alice');
-            expect(() => new InvocationAuthentication(TargetApi,'read')).toThrow(ApiImplementationError);
+            expect(() => new InvocationAuthentication(TargetApi,'read')).toThrow(ApiImplementationBugError);
         });
     });
 
@@ -30,8 +30,8 @@ describe('local invocation proof lifetime', () => {
             ingress.reconcileWireTrust(false);
             const proof = new InvocationAuthentication(TargetApi,'read');
             expect(() => proof.assertTarget(target())).not.toThrow();
-            expect(() => proof.assertTarget(target(OtherApi))).toThrow(ApiImplementationError);
-            expect(() => proof.assertTarget(target(TargetApi,'write'))).toThrow(ApiImplementationError);
+            expect(() => proof.assertTarget(target(OtherApi))).toThrow(ApiImplementationBugError);
+            expect(() => proof.assertTarget(target(TargetApi,'write'))).toThrow(ApiImplementationBugError);
         });
     });
 
@@ -46,13 +46,13 @@ describe('local invocation proof lifetime', () => {
                 expect(RequestContext.getTrusted(WebpiecesCoreHeaders.USER_ID)).toBe('alice');
                 // Successful public-route reconciliation cannot promote a copied principal.
                 new AuthenticatedCallerContext().reconcileWireTrust(false);
-                expect(() => proof.assertTarget(target())).toThrow(ApiImplementationError);
-                expect(() => new InvocationAuthentication(TargetApi,'read')).toThrow(ApiImplementationError);
+                expect(() => proof.assertTarget(target())).toThrow(ApiImplementationBugError);
+                expect(() => new InvocationAuthentication(TargetApi,'read')).toThrow(ApiImplementationBugError);
             });
             expect(() => proof.assertTarget(target())).not.toThrow();
             RequestContext.restoreContext(captured);
             new AuthenticatedCallerContext().reconcileWireTrust(false);
-            expect(() => proof.assertTarget(target())).toThrow(ApiImplementationError);
+            expect(() => proof.assertTarget(target())).toThrow(ApiImplementationBugError);
         });
     });
 

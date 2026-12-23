@@ -51,7 +51,7 @@ import { CallOutcome, ErrorClassifier } from './ErrorClassifier';
  *   `ApiCallTimeoutError`), bad-gateway (502 proxy), unavailable (503), rate-limited (429),
  *   dependency-backoff, connection, and an ApiCodedError of 408/429.
  * - FAILURE: everything else — a received 4xx (our bug), implementation, not-implemented (501), a
- *   generic dependency defect, and {@link ApiRetriesExhaustedError}, which is checked FIRST: it is an
+ *   downstream bug (`ApiDownstreamBugError`, and the deprecated `ApiDependencyError`), and {@link ApiRetriesExhaustedError}, which is checked FIRST: it is an
  *   `ApiDependencyError`, and classifying it transient would let every layer above retry again.
  */
 export class WebpiecesDefaultErrorClassifier implements ErrorClassifier {

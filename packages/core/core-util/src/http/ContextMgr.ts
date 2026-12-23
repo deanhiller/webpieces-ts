@@ -1,5 +1,5 @@
 import { ContextKey } from '../ContextKey';
-import { ApiImplementationError } from '../errors/ApiError';
+import { ApiImplementationBugError } from '../errors/ApiError';
 import { ContextStore } from './ContextWriter';
 import { DestinationTrust } from './DestinationTrust';
 import { HeaderRegistry } from './HeaderRegistry';
@@ -71,7 +71,7 @@ export class ContextMgr {
             if (value !== undefined && value !== null && value !== '') {
                 outbound.set(key.httpHeader!, value);
             } else if (listed !== undefined) {
-                throw new ApiImplementationError(
+                throw new ApiImplementationBugError(
                     `Context key '${key.name}' (header ${key.httpHeader}) is listed in @ExternalContextKeys for this ` +
                         `outbound call but has no value in the context store. Set it before calling — nothing was sent.`,
                 );

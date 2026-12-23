@@ -10,7 +10,7 @@ const res = await server2.fetchValue(req);          // inside a RequestContext
 ```
 
 - `ClientRole` is REQUIRED, with no default: `ClientRole.SERVER` for a server calling a server (a
-  401 it receives is its own credential bug, `ApiImplementationError`), `ClientRole.END_USER_CLIENT`
+  401 it receives is its own credential bug, `ApiImplementationBugError`), `ClientRole.END_USER_CLIENT`
   for a node process acting for a person, such as a remote MCP client (a 401 is
   `ApiUnauthorizedError`, "log in again"). See `docs/portable-ipc-and-errors.md`.
 - `svcName` becomes a URL through `ClientRegistry.resolve` — ONE chain, the same one the browser

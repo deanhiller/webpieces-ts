@@ -3,7 +3,7 @@ import {
     ApiClientTooOldError,
     ApiCodedError,
     ApiEndUserError,
-    ApiImplementationError,
+    ApiImplementationBugError,
     ApiUnauthorizedError,
 } from './ApiError';
 import { ApiErrorCodec } from './ApiErrorCodec';
@@ -114,7 +114,7 @@ describe('#1172 ApiClientTooOldError (HTTP 426, client-too-old)', () => {
                 const received = protocol.receive(new ApiClientTooOldError('too old'), role);
 
                 expect(received).toBeInstanceOf(ApiClientTooOldError);
-                expect(received).not.toBeInstanceOf(ApiImplementationError);
+                expect(received).not.toBeInstanceOf(ApiImplementationBugError);
                 const coded = received as ApiClientTooOldError;
                 expect(coded.statusCode).toBe(426);
                 expect(coded.errorCode).toBe(ApiClientTooOldError.CODE);
@@ -149,7 +149,7 @@ describe('#1172 ApiClientTooOldError (HTTP 426, client-too-old)', () => {
         );
 
         expect(receivedHttp(foreign, ClientRole.END_USER_CLIENT)).toBeInstanceOf(
-            ApiImplementationError,
+            ApiImplementationBugError,
         );
     });
 });
@@ -166,13 +166,13 @@ describe('#1173 a received 401 depends on WHO received it', () => {
             expect((received as ApiUnauthorizedError).subType).toBe('wronglogin');
         });
 
-        it(`${protocol.name}: a SERVER keeps it as ApiImplementationError (its own credential)`, () => {
+        it(`${protocol.name}: a SERVER keeps it as ApiImplementationBugError (its own credential)`, () => {
             const received = protocol.receive(
                 new ApiUnauthorizedError('bad service token'),
                 ClientRole.SERVER,
             );
 
-            expect(received).toBeInstanceOf(ApiImplementationError);
+            expect(received).toBeInstanceOf(ApiImplementationBugError);
             expect(received).not.toBeInstanceOf(ApiUnauthorizedError);
         });
     }
@@ -187,7 +187,7 @@ describe('#1173 a received 401 depends on WHO received it', () => {
         const foreign = new HttpResponseDto(new HttpResponseStatus(401, 'Unauthorized'), [], 'no');
 
         expect(receivedHttp(foreign, ClientRole.END_USER_CLIENT)).toBeInstanceOf(
-            ApiImplementationError,
+            ApiImplementationBugError,
         );
     });
 });
@@ -253,8 +253,8 @@ describe('#1173 EndUserErrorRegistry: the receiving side rebuilds the SUBCLASS',
     it('refuses a code with a ":" (the grammar is <code>[:<detail>]) and an empty code', () => {
         const factory = (message: string): ApiEndUserError => new ApiEndUserError(message);
 
-        expect(() => EndUserErrorRegistry.register('a:b', factory)).toThrow(ApiImplementationError);
-        expect(() => EndUserErrorRegistry.register('', factory)).toThrow(ApiImplementationError);
+        expect(() => EndUserErrorRegistry.register('a:b', factory)).toThrow(ApiImplementationBugError);
+        expect(() => EndUserErrorRegistry.register('', factory)).toThrow(ApiImplementationBugError);
     });
 
     it('refuses a second registration of one code, including a webpieces built-in', () => {

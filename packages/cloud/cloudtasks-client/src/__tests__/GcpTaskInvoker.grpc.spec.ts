@@ -7,6 +7,7 @@ import type { CallOptions } from 'google-gax';
 import {
     ApiCallTimeoutError,
     ApiPath,
+    ApiImplementationBugError,
     ApiRetriesExhaustedError,
     ApiUnavailableError,
     ClientRegistry,
@@ -207,6 +208,16 @@ describe('GcpTaskInvoker over a real gRPC channel — Path A (webpieces owns tim
         const fails = linesWith('[API-client-resp-FAIL]');
         expect(fails).toHaveLength(1);
         expect(fails[0]).toContain('errorType=ApiRetriesExhaustedError');
+    }, 20_000);
+
+    it('an unrecognised gRPC code is THIS server\'s bug: ApiImplementationBugError, never retried (#1573)', async () => {
+        server.script = [FakeBehavior.INVALID_ARGUMENT];
+
+        const error = await sendAndCatch();
+
+        expect(error?.constructor).toBe(ApiImplementationBugError);
+        expect(error?.message).toContain('gRPC 3');
+        expect(server.received).toHaveLength(1);
     }, 20_000);
 
     it('silent server: the per-attempt deadline cancels the RPC, and the retry lands', async () => {

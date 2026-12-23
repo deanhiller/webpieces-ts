@@ -1,4 +1,4 @@
-import { ApiEndpointNotFoundError, ApiImplementationError } from '@webpieces/core-util/errors';
+import { ApiEndpointNotFoundError, ApiImplementationBugError } from '@webpieces/core-util/errors';
 import {
     IpcCallContext,
     IpcApiType,
@@ -44,7 +44,7 @@ export class IpcServerFactory {
     ): void {
         const apiId = assertInternalApi(apiClass);
         if (this.registrations.has(apiId))
-            throw new ApiImplementationError(`Duplicate IPC API registration: ${apiId}`);
+            throw new ApiImplementationBugError(`Duplicate IPC API registration: ${apiId}`);
         const methods = new Map<string, IpcRegistration>();
         for (const [key, methodId] of Object.entries(getIpcEndpoints(apiClass))) {
             methods.set(
@@ -62,13 +62,13 @@ export class IpcServerFactory {
                         request.body,
                         async () => {
                             if (request.body === null || request.body === undefined)
-                                throw new ApiImplementationError(
+                                throw new ApiImplementationBugError(
                                     'IPC requests require one non-null DTO',
                                 );
                             const instance = controller(request.context);
                             const invoke = instance[key as keyof T];
                             if (typeof invoke !== 'function')
-                                throw new ApiImplementationError(
+                                throw new ApiImplementationBugError(
                                     `IPC implementation is missing ${apiId}.${methodId}`,
                                 );
                             const result =

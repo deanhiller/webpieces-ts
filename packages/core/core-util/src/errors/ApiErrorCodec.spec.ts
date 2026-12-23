@@ -10,7 +10,7 @@ import {
     ApiEndpointNotFoundError,
     ApiRequestTimeoutError,
     ApiRateLimitedError,
-    ApiImplementationError,
+    ApiImplementationBugError,
     ApiDependencyError,
     ApiBadGatewayError,
     ApiUnavailableError,
@@ -35,7 +35,7 @@ const categories = [
     ApiEndpointNotFoundError,
     ApiRequestTimeoutError,
     ApiRateLimitedError,
-    ApiImplementationError,
+    ApiImplementationBugError,
     ApiDependencyError,
     ApiBadGatewayError,
     ApiUnavailableError,
@@ -57,7 +57,7 @@ describe('canonical error codec', () => {
         expect(decoded).toBeInstanceOf(Constructor);
         expect(decoded).toBeInstanceOf(ApiError);
         expect(decoded).not.toHaveProperty('code');
-        if (decoded instanceof ApiImplementationError) expect(decoded.serverError).toBe(true);
+        if (decoded instanceof ApiImplementationBugError) expect(decoded.serverError).toBe(true);
     });
     it('preserves safe structured fields and omits sensitive diagnostics', () => {
         const user = new ApiEndUserError(
@@ -104,7 +104,7 @@ describe('canonical error codec', () => {
             { kind: 'eval', message: 'remote executable' },
             { kind: '__proto__' },
         ]) {
-            expect(ApiErrorCodec.decode(value)).toBeInstanceOf(ApiImplementationError);
+            expect(ApiErrorCodec.decode(value)).toBeInstanceOf(ApiImplementationBugError);
         }
         // `encode` takes an `Error` now, so a bare thrown value narrows with `toError` first —
         // exactly what every catch in the framework already does — and still discloses nothing.
@@ -153,7 +153,7 @@ describe('canonical error codec', () => {
     });
     it('retains only safe bounded semantic causes, including cyclic and hostile wire graphs', () => {
         const cause = new ApiEndUserError('Correct this input', 'input');
-        const original = new ApiImplementationError('secret connection details', cause);
+        const original = new ApiImplementationBugError('secret connection details', cause);
         const decoded = ApiErrorCodec.decode(
             JSON.parse(JSON.stringify(ApiErrorCodec.encode(original))),
         );
@@ -166,7 +166,7 @@ describe('canonical error codec', () => {
         const wire = { kind: 'implementation', cause: {} };
         wire.cause = wire;
         const bounded = ApiErrorCodec.decode(wire);
-        expect((bounded.cause as Error).cause).toBeInstanceOf(ApiImplementationError);
+        expect((bounded.cause as Error).cause).toBeInstanceOf(ApiImplementationBugError);
         expect((((bounded.cause as Error).cause as Error).cause as Error).cause).toBeUndefined();
         expect(
             ApiErrorCodec.decode({
@@ -199,8 +199,8 @@ describe('canonical error codec', () => {
     it('normalizes a coded payload with an illegal statusCode to a remote implementation failure', () => {
         for (const statusCode of [undefined, 99, 600, 404.5, '404', Number.NaN]) {
             const decoded = ApiErrorCodec.decode({ kind: 'coded', statusCode });
-            expect(decoded).toBeInstanceOf(ApiImplementationError);
-            expect((decoded as ApiImplementationError).serverError).toBe(true);
+            expect(decoded).toBeInstanceOf(ApiImplementationBugError);
+            expect((decoded as ApiImplementationBugError).serverError).toBe(true);
         }
     });
     it('ApiCodedError.isStatusCode accepts integers 100-599 only', () => {
@@ -209,10 +209,10 @@ describe('canonical error codec', () => {
             expect(ApiCodedError.isStatusCode(bad)).toBe(false);
     });
     it('marks only remotely decoded implementation failures as server errors', () => {
-        const local = new ApiImplementationError('local bug');
+        const local = new ApiImplementationBugError('local bug');
         const remote = ApiErrorCodec.decode(ApiErrorCodec.encode(local));
         expect(local.serverError).toBe(false);
-        expect(remote).toBeInstanceOf(ApiImplementationError);
-        expect((remote as ApiImplementationError).serverError).toBe(true);
+        expect(remote).toBeInstanceOf(ApiImplementationBugError);
+        expect((remote as ApiImplementationBugError).serverError).toBe(true);
     });
 });

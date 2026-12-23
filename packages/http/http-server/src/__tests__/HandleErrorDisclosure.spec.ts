@@ -12,7 +12,7 @@ import {
     ApiRequestTimeoutError,
     ApiUnauthorizedError,
     ApiForbiddenError,
-    ApiImplementationError,
+    ApiImplementationBugError,
     ApiDependencyError,
     ApiUnavailableError,
     ApiDependencyTimeoutError,
@@ -253,8 +253,8 @@ describe('handleError — only ApiEndUserError message reaches the wire', () => 
             'Rate Limited',
         ],
         [
-            'ApiImplementationError',
-            new ApiImplementationError('ECONNREFUSED 10.4.0.9:5432'),
+            'ApiImplementationBugError',
+            new ApiImplementationBugError('ECONNREFUSED 10.4.0.9:5432'),
             500,
             'Internal Error',
         ],
@@ -369,7 +369,7 @@ describe('handleError — the PR #709 downstream-diagnostic leak', () => {
         'from the webpieces server. body="<pre>Cannot POST /db-stores/fetch-stores</pre>"';
 
     it('sends none of it to the caller', () => {
-        const res = harness.send(new ApiImplementationError(diagnostic));
+        const res = harness.send(new ApiImplementationBugError(diagnostic));
 
         expect(res.statusCode).toBe(500);
         expect(harness.bodyOf(res).message).toBe('Internal Error');
@@ -383,7 +383,7 @@ describe('handleError — the PR #709 downstream-diagnostic leak', () => {
 
     it('not even through the cause chain, which is encoded but generically', () => {
         const cause = new ApiNotFoundError('<pre>Cannot POST /db-stores/fetch-stores</pre>');
-        const res = harness.send(new ApiImplementationError('downstream call failed', cause));
+        const res = harness.send(new ApiImplementationBugError('downstream call failed', cause));
 
         expect(res.body).not.toContain('Cannot POST /db-stores/fetch-stores');
         expect(harness.bodyOf(res).cause).toMatchObject({ kind: 'not-found' });
@@ -464,7 +464,7 @@ describe('handleError — what still goes out on purpose', () => {
      * `LogApiCall.spec.ts` pins the line that DOES carry the operator text.
      */
     it('writes NO log line of its own: the operator line belongs to LogApiCall above it', () => {
-        harness.send(new ApiImplementationError('ECONNREFUSED 10.4.0.9:5432'));
+        harness.send(new ApiImplementationBugError('ECONNREFUSED 10.4.0.9:5432'));
         harness.send(new ApiBadRequestError('column users.ssn failed CHECK'));
         harness.send(new LangPassageLockedError('passage 7 locked'));
 
@@ -526,7 +526,7 @@ describe('the exact wire bytes, so the client half can be pinned against them', 
         ['404', new ApiNotFoundError('internal detail'), 404, 'Not Found'],
         ['408', new ApiRequestTimeoutError('internal detail'), 408, 'Request Timeout'],
         ['429', new ApiRateLimitedError('internal detail'), 429, 'Rate Limited'],
-        ['500', new ApiImplementationError('internal detail'), 500, 'Internal Error'],
+        ['500', new ApiImplementationBugError('internal detail'), 500, 'Internal Error'],
         ['566', new ApiDependencyError('internal detail'), 566, 'Dependency Error'],
         ['503', new ApiUnavailableError('internal detail'), 503, 'Service Unavailable'],
         ['504', new ApiDependencyTimeoutError('internal detail'), 504, 'Dependency Timeout'],
@@ -632,7 +632,7 @@ describe('ApiEndUserError.edgeHttpStatus — GUI edge vs API edge', () => {
 
     it('edge mode changes ONLY end-user errors; every other kind keeps its mapping', () => {
         expect(harness.send(new ApiNotFoundError('row missing'), 'public-api').statusCode).toBe(404);
-        expect(harness.send(new ApiImplementationError('bug'), 'public-api').statusCode).toBe(500);
+        expect(harness.send(new ApiImplementationBugError('bug'), 'public-api').statusCode).toBe(500);
         expect(harness.send(new ApiUnauthorizedError('jwt'), 'public-api').statusCode).toBe(401);
         const bad = harness.send(new ApiBadRequestError('zod', 'email', 'Enter an email'), 'public-api');
         expect(bad.statusCode).toBe(400);

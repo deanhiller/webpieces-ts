@@ -13,7 +13,7 @@ import { Express, json, NextFunction, Request, Response } from 'express';
 import {
     ApiBadRequestError,
     ApiForbiddenError,
-    ApiImplementationError,
+    ApiImplementationBugError,
     DtoValue,
     LogManager,
     toError,
@@ -308,7 +308,7 @@ export class WpMcpServer {
         const serve = this.hasProgressToken(req.body)
             ? this.streamingNodeHandler
             : this.nodeHandler;
-        if (!serve) throw new ApiImplementationError('MCP Node handlers are not initialized.');
+        if (!serve) throw new ApiImplementationBugError('MCP Node handlers are not initialized.');
         await serve(request, res, req.body);
     }
 
@@ -357,7 +357,7 @@ export class WpMcpServer {
         // factory call without it is a wiring mistake, never a client's doing.
         const authentication = context.authInfo?.extra?.['webpiecesAuthentication'];
         if (!(authentication instanceof McpPostAuthentication)) {
-            throw new ApiImplementationError(
+            throw new ApiImplementationBugError(
                 'WpMcpServer serves only MCP requests authenticated by its bind boundary.',
             );
         }

@@ -18,6 +18,7 @@ export type ApiErrorKind =
     | 'coded'
     | 'implementation'
     | 'dependency'
+    | 'downstream-bug'
     | 'bad-gateway'
     | 'unavailable'
     | 'dependency-timeout'
@@ -56,8 +57,62 @@ export abstract class ApiError extends Error {
 export class ApiNotFoundError extends ApiError {
     override readonly kind: ApiErrorKind = 'not-found';
 }
+/**
+ * @deprecated Ambiguous: authors threw it for "busy", "retry later", "not configured", "unreachable"
+ * AND "the server I called has a bug" alike, and since #1567 it publishes 566 — "a downstream server
+ * has a BUG" — so most of those uses are wrong on the wire (issue #1573). Pick the specific type:
+ *
+ * - the server I called has a bug -> {@link ApiDownstreamBugError} (566). The RECEIVER makes it
+ *   from a received 500/566; app code should almost never construct it by hand.
+ * - the server I called is busy / down / slow / unreachable, or a gateway failed -> a transient type:
+ *   {@link ApiUnavailableError}, {@link ApiDependencyBackoffError}, {@link ApiDependencyTimeoutError},
+ *   {@link ApiBadGatewayError}, {@link ApiConnectionError}.
+ * - "retry this task later" inside a `@PubSub` handler -> a transient type, never a bug type.
+ * - THIS process has a bug -> your own custom error class, or {@link ApiImplementationBugError}.
+ *
+ * Kept (not deleted, not abstract) by an explicit human decision on #1573, because too much consumer
+ * code uses it today. Its behaviour is UNCHANGED: it still publishes `kind: 'dependency'` / 566 and a
+ * received `dependency` body still decodes back to this class, and the transient types still extend
+ * it. The framework itself no longer constructs it except when decoding an incoming `dependency`.
+ */
 export class ApiDependencyError extends ApiError {
     override readonly kind: ApiErrorKind = 'dependency';
+}
+
+/**
+ * The server THIS process called has a BUG: it answered 500 (its `ApiImplementationBugError`), 566,
+ * or any 5xx other than the transient 502/503/504 family. Wire kind `downstream-bug`, HTTP **566**
+ * (issue #1573).
+ *
+ * WHO MAKES IT: the RECEIVER — `ReceivedApiErrorRule.adapt`, over HTTP and IPC alike. Application code
+ * should essentially never construct it by hand; if your own code has a bug, throw your own error
+ * class (or {@link ApiImplementationBugError}). It passes through every further hop AS-IS, so a chain
+ * of services keeps attributing the bug to the one that actually broke.
+ *
+ * WHY IT IS ASYMMETRIC: the server with the bug answers 500, which counts against ITS SLA; every
+ * receiver records 566, a hit on its DOWNSTREAM's SLA, so its own failure metrics stay clean.
+ *
+ * It extends {@link ApiError} DIRECTLY and is NOT an {@link ApiDependencyError}: `instanceof
+ * ApiDependencyError` does not match it. An older webpieces receiver that does not know the
+ * `downstream-bug` kind decodes it as an internal error, but over HTTP still sees status 566 (and
+ * over IPC derives 500 from that internal error), so its rule for 500 and above still produces
+ * "the other side has a bug".
+ *
+ * Classified `CallOutcome.FAILURE` (repeating will not fix a bug) and, on a `@PubSub` route, acked
+ * with 200 by the default queue-retry verdict so Cloud Tasks / Scheduler do not replay it.
+ *
+ * | Situation | Error |
+ * |---|---|
+ * | This process has a bug | your own error class (preferred), or {@link ApiImplementationBugError} -> 500 |
+ * | The server I called answered 500 / 566 | `ApiDownstreamBugError` (made by the receiver) -> 566 |
+ * | The server I called is busy / down / slow / unreachable, or a gateway failed | a transient type |
+ * | "Retry this task later" in a `@PubSub` handler | a transient type, never a bug type |
+ *
+ * Do not catch a framework error just to change its type — that loses the transient-vs-bug
+ * distinction. If you must wrap, chain the original as `cause`.
+ */
+export class ApiDownstreamBugError extends ApiError {
+    override readonly kind = 'downstream-bug' as const;
 }
 /** A retry-eligible HTTP 502/proxy failure, distinct from a generic dependency defect. */
 export class ApiBadGatewayError extends ApiDependencyError {
@@ -106,7 +161,7 @@ export class ApiDependencyTimeoutError extends ApiDependencyError {
  * a bug, #1568), so the GCP queue's or scheduler's own retry policy decides whether to try again.
  *
  * 502 puts it in the TRANSIENT family on the wire, NOT beside a downstream bug: a dependency BUG
- * publishes 566 (`ApiDependencyError`), and 502 is a status a proxy may rewrite (issue #1565). What
+ * publishes 566 (`ApiDownstreamBugError`), and 502 is a status a proxy may rewrite (issue #1565). What
  * failed underneath WAS transient; only the "do not retry again" instruction is carried by the body.
  * A webpieces peer decodes `kind: 'retries-exhausted'` back into this class (see
  * {@link ApiRetriesExhaustedError.received}), so the upstream classifies it FAILURE and does not
@@ -130,14 +185,43 @@ export class ApiRetriesExhaustedError extends ApiDependencyError {
      */
     // webpieces-disable no-function-outside-class -- wire-decode factory owned by this error
     static received(message: string): ApiRetriesExhaustedError {
-        const error = new ApiRetriesExhaustedError(0, new ApiDependencyError(message));
+        // A plain Error, not a bug type: what the peer exhausted was a TRANSIENT failure, and the
+        // peer did not say which one.
+        const error = new ApiRetriesExhaustedError(0, new Error(message));
         error.message = message;
         return error;
     }
 }
 
-/** A bug or invalid implementation state. Local errors become server errors only after a remote decode. */
-export class ApiImplementationError extends ApiError {
+/**
+ * THIS process has a BUG: an invariant broke, an impossible state was reached, or a non-Api error
+ * escaped. Wire kind `implementation`, HTTP **500** — which counts against THIS server's SLA.
+ * (Renamed from `ApiImplementationError` on issue #1573 so the name says "bug", like
+ * {@link ApiDownstreamBugError}.)
+ *
+ * Prefer your app's OWN custom error class for a bug; any non-Api error is published exactly like
+ * this one. This class is the framework's spelling of the same verdict.
+ *
+ * DELIBERATELY ASYMMETRIC across a hop: it goes OUT as 500 and arrives on the other end as
+ * {@link ApiDownstreamBugError} (566) — the receiver did not have the bug, its downstream did. Over
+ * IPC the same rule applies: a bug on the PEER arrives here as `ApiDownstreamBugError`, never as this
+ * class. A receiver holds THIS class only when the bug is its own: it sent a bad request (a received
+ * 4xx), a server's own credential was refused (a received 401), or it got a gRPC code it does not
+ * understand.
+ *
+ * | Situation | Error |
+ * |---|---|
+ * | This process has a bug | your own error class (preferred), or `ApiImplementationBugError` -> 500 |
+ * | The server I called answered 500 / 566 | {@link ApiDownstreamBugError} (made by the receiver) -> 566 |
+ * | The server I called is busy / down / slow / unreachable, or a gateway failed | a transient type |
+ * | "Retry this task later" in a `@PubSub` handler | a transient type, never a bug type |
+ *
+ * Do not catch a framework error just to rewrap it as this class — that turns a transient failure
+ * into a bug and the queue stops retrying it. If you must wrap, chain the original as `cause`.
+ *
+ * `serverError` is true only on an error DECODED from a peer's `implementation` payload.
+ */
+export class ApiImplementationBugError extends ApiError {
     override readonly kind = 'implementation' as const;
 
     constructor(
@@ -148,6 +232,15 @@ export class ApiImplementationError extends ApiError {
         super(message, cause);
     }
 }
+
+/**
+ * @deprecated Renamed to {@link ApiImplementationBugError} (issue #1573). This is the SAME class
+ * under its old name — `instanceof` matches with either spelling — kept by an explicit human decision
+ * because too much consumer code uses it. New code writes `ApiImplementationBugError`.
+ */
+export const ApiImplementationError = ApiImplementationBugError;
+/** @deprecated Renamed to {@link ApiImplementationBugError} (issue #1573). */
+export type ApiImplementationError = ApiImplementationBugError;
 
 export class ApiRateLimitedError extends ApiError {
     override readonly kind = 'rate-limited' as const;
@@ -160,7 +253,7 @@ export class ApiRequestTimeoutError extends ApiError {
 }
 
 /**
- * A caller-local connection failure. HTTP servers normalize this to ApiImplementationError.
+ * A caller-local connection failure. HTTP servers normalize this to ApiImplementationBugError.
  *
  * `message` is the developer text (it names the url and the transport's own reason); `userMessage`
  * is the stable text an app renders verbatim to an end user, matching `ApiCallTimeoutError.userMessage`
@@ -342,7 +435,7 @@ export class ApiCodedError extends ApiError {
  * instruction. A non-266 status reaches every bundle already in the field as a non-user failure.
  *
  * WHAT RECEIVERS DO: `ReceivedApiErrorRule` decodes it back into THIS type on every hop
- * (server-to-server and browser, HTTP and IPC) instead of the `ApiImplementationError` an ordinary
+ * (server-to-server and browser, HTTP and IPC) instead of the `ApiImplementationBugError` an ordinary
  * received 4xx becomes. A client treats it as "reload / install the new build", never as a red bug
  * dialog. It pairs with `allowUpgradeInFlight` (`HttpEndpointOptions`), which declares which calls
  * an upgrade may cut off: that flag is the client deciding WHEN it may upgrade, this error is the

@@ -5,7 +5,7 @@ import {
     HttpResponseDto,
     HttpResponseStatus,
     RouteMetadata,
-    ApiImplementationError,
+    ApiImplementationBugError,
     toError,
     WebpiecesCoreHeaders,
     ApiErrorCodec,
@@ -14,10 +14,7 @@ import {
     WEBPIECES_DEFAULT_ERROR_TRANSLATOR,
     verbCarriesBody,
     ApiRegistry,
-    ApiMethodInfo,
-    ApiRetriesExhaustedError,
-    CallOutcome,
-    getApiKind,
+    QueueCallerAnswer,
 } from '@webpieces/core-util';
 import {
     RequestContext,
@@ -184,7 +181,7 @@ export class ExpressWrapper {
     private sendResult(res: Response, result: unknown): void {
         if (this.routeMeta?.responseType === 'full') {
             if (!(result instanceof HttpResponseDto)) {
-                throw new ApiImplementationError(
+                throw new ApiImplementationBugError(
                     `${this.routeMeta.apiName}.${this.routeMeta.methodName} declares responseType:'full' ` +
                         `but returned ${result instanceof Object ? result.constructor.name : typeof result}; ` +
                         `return HttpResponseDto.`,
@@ -199,7 +196,7 @@ export class ExpressWrapper {
             return;
         }
         if (result instanceof HttpResponseDto) {
-            throw new ApiImplementationError(
+            throw new ApiImplementationBugError(
                 `${this.routeMeta?.apiName ?? 'API'}.${this.routeMeta?.methodName ?? 'method'} returned ` +
                     `HttpResponseDto but its @Endpoint does not declare responseType:'full'.`,
             );
@@ -395,9 +392,10 @@ export class ExpressWrapper {
      * envelope AND its own `Retry-After` / `WWW-Authenticate` / trace header / cookie.
      *
      * Two adjustments happen here AFTER the translator, and only to the status: the caller-surface
-     * republish ({@link publishedForCallerSurface}), and on a `@PubSub` route a NON-transient error's
-     * status becomes 200 ({@link ackedForQueueCaller}, #1568) so Cloud Tasks / Cloud Scheduler do not
-     * retry a bug; a transient one keeps its 502 / 503 / 504. For the translated statuses themselves,
+     * republish ({@link publishedForCallerSurface}), and on a `@PubSub` route an error the client's
+     * queue-retry verdict says not to retry gets status 200 ({@link ackedForQueueCaller}, #1568,
+     * #1573) so Cloud Tasks / Cloud Scheduler do not retry a bug; by default a transient one keeps
+     * its 502 / 503 / 504. For the translated statuses themselves,
      * read `WebpiecesDefaultErrorTranslator`, which must stay in step with its own `fromWire`.
      */
     // webpieces-disable no-any-unknown -- a thrown value is genuinely unknown until toError narrows it
@@ -415,42 +413,29 @@ export class ExpressWrapper {
     }
 
     /**
-     * On a `@PubSub` contract, answer a NON-transient failure with 200 so the queue does not retry
-     * it (issue #1566). We retry transient failures, never bugs.
+     * On a `@PubSub` contract, answer 200 for an error the queue should NOT retry (issue #1566), so
+     * Cloud Tasks / Cloud Scheduler do not replay a bug. The verdict is the CLIENT's policy:
+     * `ApiRegistry.shouldQueueRetry`, its own `QueueRetryClassifier` ladder per `CallScope` (issue
+     * #1573), whose webpieces default retries transient failures (keeping 502 / 503 / 504, and
+     * `ApiRetriesExhaustedError`'s 502) and acks bugs.
      *
      * Every caller of a `@PubSub` endpoint (Cloud Tasks, Cloud Scheduler, a push subscription — the
-     * `CLOUDTASKS` / `CRON` / `EXTERNAL_INBOUND` endpoint kinds) retries ANY non-2xx answer. Retrying
-     * a bug (500 implementation, 566 dependency, 501, any 4xx) replays the same failure until the
-     * queue gives up, so it is acked instead. It is still a failure everywhere else: the controller
-     * threw, so `LogApiFilter` has already written its `[API-server-resp-FAIL]` record and the error
-     * report goes out exactly as before — only the status sent back changes. The body is kept.
+     * `CLOUDTASKS` / `CRON` / `EXTERNAL_INBOUND` endpoint kinds) retries ANY non-2xx answer. An acked
+     * error is still a failure everywhere else: the controller threw, so `LogApiFilter` has already
+     * written its `[API-server-resp-FAIL]` record and the error report goes out exactly as before —
+     * only the status sent back changes. The body is kept.
      *
-     * "Transient" is the framework's ONE classifier, `ApiRegistry.classify` (the verdict
-     * `RetryStrategy` retries on); a TRANSIENT failure keeps its real status (502 / 503 / 504) so the
-     * caller's own GCP retry configuration applies. The one addition is
-     * {@link ApiRetriesExhaustedError}: the classifier calls it FAILURE only so that in-process layers
-     * above do not retry AGAIN, but what was exhausted was a transient failure, and whether the queue
-     * tries it again later is the caller's GCP retry configuration to decide.
-     *
-     * Keyed on the API KIND (`@PubSub`), never on request headers: an `@Rpc` contract — whose caller
-     * reads the error — is untouched.
+     * The rule lives in core-util's `QueueCallerAnswer`, so specs assert the same answer with
+     * `QueueCallerAnswer.wouldRetry(...)`. Keyed on the API KIND (`@PubSub`), never on request
+     * headers: an `@Rpc` contract — whose caller reads the error — is untouched.
      */
     private ackedForQueueCaller(error: Error, response: HttpResponseDto): HttpResponseDto {
-        const route = this.routeMeta;
-        if (route?.apiClass === undefined || getApiKind(route.apiClass) !== 'pubsub') {
-            return response;
-        }
-        if (response.status.code >= 200 && response.status.code < 300) {
-            return response;
-        }
-        const methodInfo = new ApiMethodInfo('server', route.apiClass.name, route.methodName, route.apiClass);
-        const transient =
-            error instanceof ApiRetriesExhaustedError ||
-            ApiRegistry.classify(error, methodInfo) === CallOutcome.TRANSIENT_FAILURE;
-        if (transient) {
-            return response;
-        }
-        return new HttpResponseDto(new HttpResponseStatus(200, 'OK'), response.headers, response.body);
+        return QueueCallerAnswer.answer(
+            error,
+            this.routeMeta?.apiClass,
+            this.routeMeta?.methodName,
+            response,
+        );
     }
 
     /**

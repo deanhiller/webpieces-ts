@@ -11,7 +11,7 @@ import {
     ApiForbiddenError,
     ApiNotFoundError,
     ApiRequestTimeoutError,
-    ApiImplementationError,
+    ApiImplementationBugError,
     ApiEndUserError,
     ApiRateLimitedError,
     ApiDependencyError,
@@ -101,7 +101,7 @@ describe('WebpiecesDefaultErrorClassifier — TRANSIENT_FAILURE vs FAILURE', () 
 
     it('implementation, 501, a generic dependency defect and a 5xx coded error are FAILURE', () => {
         for (const error of [
-            new ApiImplementationError('x'),
+            new ApiImplementationBugError('x'),
             new ApiNotImplementedError('x'),
             new ApiDependencyError('x'),
             new ApiCodedError('x', 500),

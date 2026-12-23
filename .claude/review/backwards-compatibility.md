@@ -81,6 +81,24 @@ callers fail to compile.
 If the intent is genuinely "this is going away later", that is still a deletion — do it now, and put
 the migration in the error text. `grep -n '@deprecated'` over the diff is the whole check.
 
+### The ONE named exception to shapes 1 and 2: `ApiDependencyError` and `ApiImplementationError` (#1573)
+
+Dean, the repo owner, explicitly authorized deprecating — not deleting — exactly these two error
+classes on 2026-12-23: *"deprecate!!!!! we have toomuch code using teh old ones and using them
+wrong!!!!1"* ([issue #1573](https://github.com/deanhiller/webpieces-ts/issues/1573),
+[design comment](https://github.com/deanhiller/webpieces-ts/issues/1573#issuecomment-7991203119)).
+So, and ONLY for these two symbols, do NOT go red on:
+
+- a `@deprecated` tag on `ApiDependencyError` (its behaviour unchanged: `dependency`/566, decodes back
+  to itself, the transient types still extend it) pointing at `ApiDownstreamBugError` and the
+  transient types;
+- `ApiImplementationError` kept as a `@deprecated` alias of `ApiImplementationBugError` (the SAME
+  class, so `instanceof` matches both), and exported from the barrels.
+
+Still 🔴 inside that diff: framework code that constructs either old name (it must use
+`ApiDownstreamBugError` / `ApiImplementationBugError` / a transient type), and ANY other new
+`@deprecated`, alias or fallback. The exception names two symbols; it is not a precedent.
+
 ### 3. A config fallback that accepts the old shape
 
 For `webpieces.config.json` (see the `.claude/rules/no-backwards-compat.md` section

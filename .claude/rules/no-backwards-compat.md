@@ -67,6 +67,18 @@ Deleting it turned every such call site into a compile error.
    by which that footgun spread. Every message, docstring, `README.md` and `responsibilities.md` naming a
    removed symbol is updated in the SAME diff.
 
+**The ONE named, human-authorized exception (issue #1573): `ApiDependencyError` and
+`ApiImplementationError`.** Dean, the repo owner, overrode shapes 1 and 2 for exactly these two error
+classes on 2026-12-23: *"deprecate!!!!! we have toomuch code using teh old ones and using them
+wrong!!!!1"* ([issue #1573](https://github.com/deanhiller/webpieces-ts/issues/1573),
+[design comment](https://github.com/deanhiller/webpieces-ts/issues/1573#issuecomment-7991203119)).
+So `ApiDependencyError` keeps its behaviour behind a `@deprecated` tag pointing at
+`ApiDownstreamBugError` and the transient types, and `ApiImplementationError` stays a `@deprecated`
+alias of `ApiImplementationBugError` (the same class). Everything else in that diff obeys the rule —
+framework code constructs only the new names. This exception covers those two symbols and nothing
+else: it is not precedent for any other `@deprecated`, alias or fallback, and deleting them later
+needs no further permission.
+
 **Enforcement:** `backwards-compat-reviewer` is a REQUIRED review checklist
 (`commands.pr-gate.checklists` in `webpieces.config.json`) on every PR touching `packages/**`,
 `libraries/apis/**`, any `*Api.ts`, or the config. A red verdict from it blocks the PR, and its `output`

@@ -1,6 +1,6 @@
 import { HttpRequest } from '@webpieces/core-context';
 import {
-    ApiImplementationError,
+    ApiImplementationBugError,
     ApiKeyCredential,
     ApiUnauthorizedError,
     AuthMeta,
@@ -499,7 +499,7 @@ export class McpDoorAuthenticator {
                     modes.push(new ApiKeyDoorMode(method.regime, method.credentials, verifiers));
                     break;
                 case 'vendorAuth':
-                    throw new ApiImplementationError(
+                    throw new ApiImplementationBugError(
                         'vendorAuth was refused before door modes are built.',
                     );
             }

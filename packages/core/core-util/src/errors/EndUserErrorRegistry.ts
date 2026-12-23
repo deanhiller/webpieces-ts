@@ -1,4 +1,4 @@
-import { ApiEndUserError, ApiImplementationError, EdgeHttpStatus } from './ApiError';
+import { ApiEndUserError, ApiImplementationBugError, EdgeHttpStatus } from './ApiError';
 import { EndUserErrorCode } from './EndUserErrorCode';
 import {
     ApiEndUserBadRequestError,
@@ -61,14 +61,14 @@ export class EndUserErrorRegistry {
     // webpieces-disable no-function-outside-class -- static global singleton (like ClientRegistry/HeaderRegistry); populated once at startup, never DI-injected
     static register(code: string, factory: EndUserErrorFactory): void {
         if (code.length === 0 || code.includes(EndUserErrorCode.SEPARATOR)) {
-            throw new ApiImplementationError(
+            throw new ApiImplementationBugError(
                 `EndUserErrorRegistry.register('${code}'): a code must be non-empty and must not ` +
                     `contain '${EndUserErrorCode.SEPARATOR}'. The errorCode grammar is ` +
                     `<code>[:<detail>]; register the bare <code>, normally the subclass's static CODE.`,
             );
         }
         if (EndUserErrorRegistry.factories.has(code)) {
-            throw new ApiImplementationError(
+            throw new ApiImplementationBugError(
                 `EndUserErrorRegistry.register('${code}'): that code is already registered. Two ` +
                     `ApiEndUserError subclasses cannot share one errorCode; rename one of them. ` +
                     `(Tests: call EndUserErrorRegistry.resetForTests() between specs.)`,

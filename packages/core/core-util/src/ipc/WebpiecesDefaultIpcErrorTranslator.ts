@@ -18,8 +18,11 @@ import { IpcReply } from './IpcProtocol';
  * `ApiErrorCodec.decode(reply.error)` verbatim, which handed the caller the PEER's error type as if
  * this process had produced it. IPC now applies the SAME {@link ReceivedApiErrorRule} as HTTP: a
  * caller-error kind coming back means I sent a bad IPC request (MY bug ->
- * `ApiImplementationError`), a server-side kind means the peer broke (NOT my bug ->
- * `ApiDependencyError`), an incoming `ApiDependencyError` is already attributed and rethrows as-is,
+ * `ApiImplementationBugError`), a bug kind from the peer (`implementation`, `not-implemented`, any
+ * 500-class status) means the PEER has a bug (NOT my bug -> `ApiDownstreamBugError`, never "this side
+ * has a bug", issue #1573), a transient kind keeps its transient type, an incoming
+ * `ApiDownstreamBugError` (or an older peer's deprecated `ApiDependencyError`) is already attributed
+ * and rethrows as-is, the local link failing is the transport's own `IpcTransportError`,
  * an `ApiEndUserError` is the actor's own answer and passes through (as its registered subclass), an
  * `ApiClientTooOldError` passes through on every hop, and an `unauthorized` reply depends on the
  * receiving {@link ClientRole}.

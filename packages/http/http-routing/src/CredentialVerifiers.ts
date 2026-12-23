@@ -2,7 +2,7 @@ import { inject, optional } from 'inversify';
 import { timingSafeEqual } from 'crypto';
 import { HttpRequest, provideFrameworkSingleton } from '@webpieces/core-context';
 import {
-    ApiImplementationError,
+    ApiImplementationBugError,
     ApiUnauthorizedError,
     AuthMethod,
     OidcAuthMethods,
@@ -107,7 +107,7 @@ export class CredentialVerifiers {
     /** `jwt()`: the app's {@link JwtHook}. Throws `ApiUnauthorizedError` to deny. */
     async verifyJwt(token: string): Promise<AuthenticatedCaller> {
         if (!this.jwtHook)
-            throw new ApiImplementationError('jwt() was accepted with no JwtHook bound.');
+            throw new ApiImplementationBugError('jwt() was accepted with no JwtHook bound.');
         return this.jwtHook.parseJwt(token);
     }
 
@@ -120,7 +120,7 @@ export class CredentialVerifiers {
             ? await this.oidcHook.verifyOidc(token, methods)
             : await this.oidcVerifier.verify(token, methods);
         if (!identity)
-            throw new ApiImplementationError(
+            throw new ApiImplementationBugError(
                 'OIDC verifier must return its verified machine identity.',
             );
         return identity;
@@ -139,7 +139,7 @@ export class CredentialVerifiers {
     verifySharedSecret(provided: string, secretKey: string): void {
         const accepted = this.authConfig?.sharedSecrets[secretKey];
         if (!accepted)
-            throw new ApiImplementationError(
+            throw new ApiImplementationBugError(
                 `sharedSecret('${secretKey}') was accepted with no AuthConfig value bound.`,
             );
         if (!SharedSecretComparison.matchesEither(provided, accepted)) {
@@ -152,7 +152,7 @@ export class CredentialVerifiers {
     /** `apiKey(regime, credentials)`: the app's {@link ApiKeyHook}, over the whole inbound request. */
     async verifyApiKey(regime: string, request: HttpRequest): Promise<AuthenticatedCaller> {
         if (!this.apiKeyHook)
-            throw new ApiImplementationError('apiKey(...) was accepted with no ApiKeyHook bound.');
+            throw new ApiImplementationBugError('apiKey(...) was accepted with no ApiKeyHook bound.');
         return this.apiKeyHook.verifyApiKey(regime, request);
     }
 }

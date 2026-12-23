@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { ApiBadRequestError, ApiImplementationError } from '../errors';
+import { ApiBadRequestError, ApiImplementationBugError } from '../errors';
 import { getMaskSpec, METADATA_KEYS } from '../http/decorators';
 import { MaskSpec } from '../http/LogFieldMask';
 import { IpcIdentity } from './IpcIdentity';
@@ -26,13 +26,13 @@ export function WpInternal(apiId: string): ClassDecorator {
             Reflect.hasMetadata(METADATA_KEYS.API_PATH, target) ||
             Reflect.hasMetadata(METADATA_KEYS.ENDPOINTS, target)
         ) {
-            throw new ApiImplementationError(
+            throw new ApiImplementationBugError(
                 `Internal API ${className} cannot use @ApiPath or @Endpoint.`,
             );
         }
         const authMethods: string[] = Reflect.getMetadata(METADATA_KEYS.AUTH_METHODS, target) || [];
         if (authMethods.length > 0 || Reflect.hasMetadata(METADATA_KEYS.AUTH_META, target)) {
-            throw new ApiImplementationError(
+            throw new ApiImplementationBugError(
                 `Internal API ${className} cannot use HTTP authorization decorators.`,
             );
         }
@@ -98,19 +98,19 @@ export function getIpcMaskSpec(apiClass: Function, methodName: string): MaskSpec
 export function assertInternalApi(apiClass: Function): string {
     const apiId = getIpcApiId(apiClass);
     if (!apiId)
-        throw new ApiImplementationError(
+        throw new ApiImplementationBugError(
             `Class ${apiClass.name || 'Unknown'} must be decorated with @WpInternal(apiId).`,
         );
     if (
         Reflect.hasMetadata(METADATA_KEYS.API_PATH, apiClass) ||
         Reflect.hasMetadata(METADATA_KEYS.ENDPOINTS, apiClass)
     ) {
-        throw new ApiImplementationError(
+        throw new ApiImplementationBugError(
             `Internal API ${apiClass.name || 'Unknown'} cannot use @ApiPath or @Endpoint.`,
         );
     }
     if (Object.keys(getIpcEndpoints(apiClass)).length === 0) {
-        throw new ApiImplementationError(
+        throw new ApiImplementationBugError(
             `Internal API ${apiClass.name || 'Unknown'} must declare at least one @WpIpcEndpoint.`,
         );
     }
@@ -120,7 +120,7 @@ export function assertInternalApi(apiClass: Function): string {
 // webpieces-disable no-function-outside-class -- IPC decorator or immutable reflection metadata helper
 export function assertNotInternalApi(apiClass: Function, transport: string): void {
     if (isInternalApi(apiClass)) {
-        throw new ApiImplementationError(
+        throw new ApiImplementationBugError(
             `${transport} cannot use @WpInternal API ${apiClass.name || 'Unknown'}; use the IPC factories.`,
         );
     }

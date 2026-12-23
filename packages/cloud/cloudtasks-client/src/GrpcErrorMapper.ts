@@ -1,7 +1,7 @@
 import {
     ApiDependencyBackoffError,
-    ApiDependencyError,
     ApiDependencyTimeoutError,
+    ApiImplementationBugError,
     ApiUnavailableError,
 } from '@webpieces/core-util';
 import { TaskAlreadyExistsError } from './TaskAlreadyExistsError';
@@ -17,7 +17,12 @@ import { TaskAlreadyExistsError } from './TaskAlreadyExistsError';
  * | 4 DEADLINE_EXCEEDED | `ApiDependencyTimeoutError` | transient |
  * | 8 RESOURCE_EXHAUSTED (quota, throttling) | `ApiDependencyBackoffError` | transient |
  * | 6 ALREADY_EXISTS | `TaskAlreadyExistsError` | success, see that class |
- * | anything else | `ApiDependencyError` | failure |
+ * | anything else | `ApiImplementationBugError` | failure |
+ *
+ * Why an unrecognised code is OUR bug (issue #1573): the codes Cloud Tasks can answer are a closed,
+ * documented set, and the ones that mean "try again" are mapped above. A code this mapper does not
+ * map is a code THIS server does not understand — the defect is here, so it is
+ * `ApiImplementationBugError` (500, our SLA), not a downstream bug.
  *
  * The original gRPC error is kept as `cause`. An error with no numeric gRPC `code` (a local failure
  * before any RPC was sent) is returned unchanged.
@@ -48,7 +53,7 @@ export class GrpcErrorMapper {
             case GrpcErrorMapper.ALREADY_EXISTS:
                 return new TaskAlreadyExistsError(taskName ?? 'unknown', error);
             default:
-                return new ApiDependencyError(message, error);
+                return new ApiImplementationBugError(message, error);
         }
     }
 }

@@ -25,7 +25,7 @@ const SNIPPET_CHARS = 200;
  *   maps by STATUS — 502 → `ApiBadGatewayError`, 503 → `ApiUnavailableError`, 504 →
  *   `ApiDependencyTimeoutError` — so a caller can decide "the server is waking, retry". A proxy
  *   (Cloudflare) replaces a 502/504 body with HTML, which is why a webpieces downstream BUG
- *   publishes 566, never 502: a bodiless 566 still maps to `ApiDependencyError` (issue #1565);
+ *   publishes 566, never 502: a bodiless 566 still maps to `ApiDownstreamBugError` (issues #1565, #1573);
  * - a `SyntaxError` from `JSON.parse` goes back to meaning what it should: a response that SAID it
  *   was JSON and was malformed. That is a real bug, and it is exactly the signal the old
  *   parse-everything path destroyed.

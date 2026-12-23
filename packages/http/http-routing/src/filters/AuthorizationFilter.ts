@@ -1,5 +1,5 @@
 import { provideFrameworkSingleton, RequestContext } from '@webpieces/core-context';
-import { ApiBadRequestError, ApiImplementationError, Filter, Service } from '@webpieces/core-util';
+import { ApiBadRequestError, ApiImplementationBugError, Filter, Service } from '@webpieces/core-util';
 import { AuthorizationService } from '../AuthorizationHook';
 import { MethodMeta } from '../MethodMeta';
 import { WpResponse } from '../WpResponse';
@@ -15,7 +15,7 @@ export class AuthorizationFilter extends Filter<MethodMeta, WpResponse<unknown>>
     // webpieces-disable no-any-unknown -- framework filters accept any endpoint's response DTO
     override async filter(meta: MethodMeta, next: Service<MethodMeta, WpResponse<unknown>>): Promise<WpResponse<unknown>> {
         const policy = meta.routeMeta.authorization;
-        if (!policy) throw new ApiImplementationError(`Endpoint ${meta.routeMeta.path} requires @WpAuthorization.`);
+        if (!policy) throw new ApiImplementationBugError(`Endpoint ${meta.routeMeta.path} requires @WpAuthorization.`);
         await this.authorization.authorize(policy);
         const parseError = RequestContext.getRequest()?.raw?.bodyParseError;
         if (parseError) throw new ApiBadRequestError('Request body is not valid JSON', undefined, undefined, parseError);

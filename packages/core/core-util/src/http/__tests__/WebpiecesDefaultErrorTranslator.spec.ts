@@ -5,10 +5,11 @@ import {
     ApiBadRequestError,
     ApiCodedError,
     ApiDependencyError,
+    ApiDownstreamBugError,
     ApiDependencyBackoffError,
     ApiDependencyTimeoutError,
     ApiEndUserError,
-    ApiImplementationError,
+    ApiImplementationBugError,
     ApiNotFoundError,
     ApiUnavailableError,
 } from '../../errors/ApiError';
@@ -50,17 +51,18 @@ const caught = (dto: HttpResponseDto): Error => {
  * bug. So node and browser share one class and one rule.
  */
 describe('WebpiecesDefaultErrorTranslator.fromWire — the uniform received-status rule', () => {
-    it('4xx received -> ApiImplementationError: I sent a bad request, MY bug', () => {
+    it('4xx received -> ApiImplementationBugError: I sent a bad request, MY bug', () => {
         for (const code of [400, 401, 403, 404, 409, 415, 422]) {
             const error = caught(response(code, undefined, 'Nope'));
-            expect(error, `HTTP ${code}`).toBeInstanceOf(ApiImplementationError);
+            expect(error, `HTTP ${code}`).toBeInstanceOf(ApiImplementationBugError);
         }
     });
 
-    it('5xx received -> ApiDependencyError: THEY broke, so this service keeps clean metrics', () => {
+    it('5xx received -> ApiDownstreamBugError: THEY have a bug, so this service keeps clean metrics', () => {
         for (const code of [500, 501, 566]) {
             const error = caught(response(code, undefined, 'Boom'));
-            expect(error, `HTTP ${code}`).toBeInstanceOf(ApiDependencyError);
+            expect(error, `HTTP ${code}`).toBeInstanceOf(ApiDownstreamBugError);
+            expect(error, `HTTP ${code}`).not.toBeInstanceOf(ApiDependencyError);
         }
     });
 
@@ -130,7 +132,7 @@ describe('WebpiecesDefaultErrorTranslator.fromWire — the uniform received-stat
     it('a peer ApiNotFoundError does NOT come back as ApiNotFoundError — 404 is 4xx, so it is MY bug', () => {
         const error = caught(wireOf(new ApiNotFoundError('no such order')));
 
-        expect(error).toBeInstanceOf(ApiImplementationError);
+        expect(error).toBeInstanceOf(ApiImplementationBugError);
         // The operator text did not cross the wire at all — `ApiErrorBoundary` publishes only the
         // generic reason for a non-end-user error — but the STATUS is carried into the message, which
         // is the part that tells this service which of its own calls was wrong.
@@ -141,14 +143,14 @@ describe('WebpiecesDefaultErrorTranslator.fromWire — the uniform received-stat
     it('a 4xx ApiCodedError is still MY bug, and its own status is carried in the message', () => {
         const error = caught(wireOf(new ApiCodedError('contract suspended', 460)));
 
-        expect(error).toBeInstanceOf(ApiImplementationError);
+        expect(error).toBeInstanceOf(ApiImplementationBugError);
         expect(error.message).toContain('460');
     });
 
     it('a foreign responder with no webpieces payload is classified on the status alone', () => {
         const error = caught(response(418, 'I am a teapot', "I'm a teapot"));
 
-        expect(error).toBeInstanceOf(ApiImplementationError);
+        expect(error).toBeInstanceOf(ApiImplementationBugError);
         expect(error.message).toContain("I'm a teapot");
     });
 
@@ -156,8 +158,8 @@ describe('WebpiecesDefaultErrorTranslator.fromWire — the uniform received-stat
         const payload = new ApiErrorPayload('not-found', 'claims 404');
         const error = caught(response(500, payload));
 
-        // The body says not-found (404), the status says 500. 500 wins -> the peer broke.
-        expect(error).toBeInstanceOf(ApiDependencyError);
+        // The body says not-found (404), the status says 500. 500 wins -> the peer has a bug.
+        expect(error).toBeInstanceOf(ApiDownstreamBugError);
     });
 });
 

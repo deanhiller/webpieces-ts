@@ -218,7 +218,7 @@ its live bridge remains available. The adapter must:
   separate from HTTP responses: native connection rejection must become the fetch-compatible network
   rejection, deadline/cancel must retain their semantics, and unexpected implementation errors must
   remain errors. Generic IPC RPC error translation attributes a peer's local connection failure to
-  the peer (`ApiDependencyError`); wrapping native fetch in such an RPC without a transport-specific
+  the peer (`ApiBadGatewayError`); wrapping native fetch in such an RPC without a transport-specific
   outcome codec loses `ApiConnectionError`. Verify the adapter through real JSON serialization.
 - Explicitly reject unsupported bodies/responses. `HttpFetchInit` sends an optional serialized string
   body and abort signal; buffered JSON RPC is the initial proven use case. A `Response` facade does
