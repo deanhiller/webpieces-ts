@@ -33,10 +33,10 @@ export class ApiErrorHttpStatus {
      * 502 and 504 body with its own HTML page, so a receiver may only ever see the bare status:
      *
      * - 500 = THIS server has a bug (`implementation`).
-     * - 566 = a DOWNSTREAM server has a bug (`dependency`). webpieces-owned, like 266. RFC 9110 makes
-     *   a client treat an unrecognised 5xx as 500, so a foreign client reads "server error, do not
-     *   retry" — the right verdict — and a bodiless 566 still decodes as `ApiDependencyError` through
-     *   `ReceivedApiErrorRule`'s >= 500 fallback.
+     * - 566 = a DOWNSTREAM server has a bug (`downstream-bug`, and the deprecated `dependency`).
+     *   webpieces-owned, like 266. RFC 9110 makes a client treat an unrecognised 5xx as 500, so a
+     *   foreign client reads "server error, do not retry" — the right verdict — and a bodiless 566
+     *   still decodes as `ApiDownstreamBugError` through `ReceivedApiErrorRule`'s >= 500 fallback.
      * - 502 / 503 / 504 = the TRANSIENT family. Losing the body of one of these is harmless: a
      *   bodiless 502 decodes as `ApiBadGatewayError`, which is what a 502 sender means anyway.
      */
@@ -75,6 +75,7 @@ export class ApiErrorHttpStatus {
                 // this adapter, not a status it may invent.
                 return statusCode ?? 500;
             case 'dependency':
+            case 'downstream-bug':
                 // NOT 502: a proxy may rewrite a 502, and a downstream BUG must never arrive as the
                 // transient `ApiBadGatewayError` a bodiless 502 decodes to (#1565).
                 return 566;

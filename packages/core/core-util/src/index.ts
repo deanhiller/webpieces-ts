@@ -356,6 +356,14 @@ export {
     WebpiecesDefaultErrorClassifier,
     WEBPIECES_DEFAULT_ERROR_CLASSIFIER,
 } from './http/WebpiecesDefaultErrorClassifier';
+// Whether a @PubSub endpoint's QUEUE should deliver a failed request again (#1573) — its own
+// CallScope ladder on ApiRegistry, read ONLY by the @PubSub edge through QueueCallerAnswer.
+export type { QueueRetryClassifier } from './http/QueueRetryClassifier';
+export {
+    WebpiecesDefaultQueueRetryClassifier,
+    WEBPIECES_DEFAULT_QUEUE_RETRY_CLASSIFIER,
+} from './http/WebpiecesDefaultQueueRetryClassifier';
+export { QueueCallerAnswer } from './http/QueueCallerAnswer';
 export { templateDeriver } from './http/templateDeriver';
 export { WebpiecesCoreHeaders } from './http/WebpiecesCoreHeaders';
 export { ContextReader } from './http/ContextReader';
@@ -421,9 +429,11 @@ export {
     ApiError,
     ApiNotFoundError,
     ApiDependencyError,
+    ApiDownstreamBugError,
     ApiBadGatewayError,
     ApiUnavailableError,
     ApiDependencyTimeoutError,
+    ApiImplementationBugError,
     ApiImplementationError,
     ApiRateLimitedError,
     ApiForbiddenError,

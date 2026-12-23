@@ -13,6 +13,8 @@ export enum FakeBehavior {
     ALREADY_EXISTS = 'already-exists',
     /** Never answer: only the client's deadline can end the call. */
     SILENT = 'silent',
+    /** INVALID_ARGUMENT (3) — a code `GrpcErrorMapper` does not map. */
+    INVALID_ARGUMENT = 'invalid-argument',
 }
 
 /** One createTask the fake server received, as it arrived on the wire. */
@@ -125,6 +127,9 @@ export class FakeCloudTasksServer {
                 callback({ code: grpc.status.ALREADY_EXISTS, details: 'The task cannot be created because a task with this name existed too recently.' });
                 return;
             case FakeBehavior.SILENT:
+                return;
+            case FakeBehavior.INVALID_ARGUMENT:
+                callback({ code: grpc.status.INVALID_ARGUMENT, details: 'Task.httpRequest is malformed' });
                 return;
         }
     }

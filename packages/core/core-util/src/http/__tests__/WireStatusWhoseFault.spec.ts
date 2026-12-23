@@ -6,7 +6,8 @@ import {
     ApiDependencyBackoffError,
     ApiDependencyError,
     ApiDependencyTimeoutError,
-    ApiImplementationError,
+    ApiDownstreamBugError,
+    ApiImplementationBugError,
     ApiNotImplementedError,
     ApiRetriesExhaustedError,
     ApiUnavailableError,
@@ -40,16 +41,23 @@ const translator = new WebpiecesDefaultErrorTranslator();
 const ROLES: ReadonlyArray<ClientRole> = [ClientRole.SERVER, ClientRole.END_USER_CLIENT];
 
 const SENDING: ReadonlyArray<SendingRow> = [
-    new SendingRow('a plain Error', new Error('pg password in here'), 'implementation', 500, ApiDependencyError),
+    new SendingRow('a plain Error', new Error('pg password in here'), 'implementation', 500, ApiDownstreamBugError),
     new SendingRow(
-        'ApiImplementationError',
-        new ApiImplementationError('my bug'),
+        'ApiImplementationBugError',
+        new ApiImplementationBugError('my bug'),
         'implementation',
         500,
-        ApiDependencyError,
+        ApiDownstreamBugError,
     ),
     new SendingRow(
-        'ApiDependencyError',
+        'ApiDownstreamBugError',
+        new ApiDownstreamBugError('the server behind me has a bug'),
+        'downstream-bug',
+        566,
+        ApiDownstreamBugError,
+    ),
+    new SendingRow(
+        'ApiDependencyError (deprecated, behaviour unchanged)',
         new ApiDependencyError('the server behind me has a bug'),
         'dependency',
         566,
@@ -109,7 +117,7 @@ const SENDING: ReadonlyArray<SendingRow> = [
         new ApiNotImplementedError('later'),
         'not-implemented',
         501,
-        ApiDependencyError,
+        ApiDownstreamBugError,
     ),
 ];
 
@@ -169,6 +177,11 @@ describe('the sending table round-trips through toWire -> fromWire', () => {
 
     it('566 has its own reason phrase', () => {
         expect(translator.toWire(new ApiDependencyError('x')).status.reason).toBe('Dependency Error');
+        expect(translator.toWire(new ApiDownstreamBugError('x')).status.reason).toBe('Dependency Error');
+    });
+
+    it('ApiDownstreamBugError is NOT an ApiDependencyError: the two are separate classes (#1573)', () => {
+        expect(new ApiDownstreamBugError('x')).not.toBeInstanceOf(ApiDependencyError);
     });
 });
 
@@ -184,10 +197,10 @@ describe('a proxy rewrote the body: the bare status still says whose fault it is
             );
         });
 
-        it(`a bodiless 566 is still a downstream BUG, ApiDependencyError (${role})`, () => {
+        it(`a bodiless 566 is still a downstream BUG, ApiDownstreamBugError (${role})`, () => {
             const error = harness.caught(harness.bodiless(566), role);
 
-            expect(error.constructor).toBe(ApiDependencyError);
+            expect(error.constructor).toBe(ApiDownstreamBugError);
             expect(error.message).toContain('566');
         });
     }
@@ -199,7 +212,7 @@ describe('a proxy rewrote the body: the bare status still says whose fault it is
             new ApiErrorPayload('not-found', 'claims 404'),
         );
 
-        expect(harness.caught(mismatched, ClientRole.SERVER).constructor).toBe(ApiDependencyError);
+        expect(harness.caught(mismatched, ClientRole.SERVER).constructor).toBe(ApiDownstreamBugError);
     });
 });
 
@@ -207,13 +220,14 @@ describe('an OLDER webpieces receiver, whose table still says dependency -> 502'
     /**
      * An older `decodeBody` computes `codeFor('dependency') === 502`, sees 566 on the wire, and drops
      * the body for disagreeing. What it then hands the shared rule is the bare status with no decoded
-     * error — exactly this call. It must still land on ApiDependencyError, never on a 4xx or 502 path.
+     * error — exactly this call. It must land on the downstream-BUG verdict (ApiDownstreamBugError
+     * since #1573), never on a 4xx or 502 path.
      */
     for (const role of ROLES) {
-        it(`decodes a 566 dependency response as ApiDependencyError (${role})`, () => {
+        it(`decodes a bare 566 as a downstream bug, ApiDownstreamBugError (${role})`, () => {
             const error = ReceivedApiErrorRule.adapt(role, 566, 'Dependency Error', undefined);
 
-            expect(error.constructor).toBe(ApiDependencyError);
+            expect(error.constructor).toBe(ApiDownstreamBugError);
         });
     }
 });

@@ -299,7 +299,7 @@ describe('WpMcpServer error boundary (WpMcpErrorTranslator)', () => {
         expect(lines[0].message).toContain('errorType=ApiConnectionError');
         expect(logs.fromLogger('McpToolset', 'ECONNREFUSED private-host:8443')).toHaveLength(0);
         expect(logs.containing('ECONNREFUSED private-host:8443')).toHaveLength(1);
-        expect(logs.containing('name=ApiImplementationError')).toHaveLength(0);
+        expect(logs.containing('name=ApiImplementationBugError')).toHaveLength(0);
     });
 
     it('rejects unknown tools and caller-injected fields before dispatch', async () => {
@@ -385,7 +385,7 @@ describe('WpMcpServer error boundary (WpMcpErrorTranslator)', () => {
         expect(
             modelErrorOf(await callTool('account_search', { query: 'dependency' })),
         ).toMatchObject({
-            kind: 'dependency',
+            kind: 'downstream-bug',
             category: 'dependency',
             retry: 'never',
         });

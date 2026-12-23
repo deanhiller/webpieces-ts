@@ -1,5 +1,5 @@
 import { PendingWireTrust, PendingTrustedValue, RequestContext } from '@webpieces/core-context';
-import { ApiUnauthorizedError, ApiImplementationError, LogManager, WebpiecesCoreHeaders } from '@webpieces/core-util';
+import { ApiUnauthorizedError, ApiImplementationBugError, LogManager, WebpiecesCoreHeaders } from '@webpieces/core-util';
 import { VERIFIED_MACHINE_CALLER, VerifiedMachineCaller } from './AuthorizationHook';
 import { AuthenticatedCaller, AuthenticatedMachineIdentity, AUTHENTICATED_CALLER_KEY } from './AuthConfig';
 
@@ -48,17 +48,17 @@ export class AuthenticatedCallerContext {
     private validateCanonicalIdentity(caller: AuthenticatedCaller): void {
         if ((caller.userId !== undefined && (typeof caller.userId !== 'string' || !caller.userId.trim())) ||
             (caller.userId === undefined && !caller.machine)) {
-            throw new ApiImplementationError('Verified caller must contain a nonempty user ID or verified machine identity.');
+            throw new ApiImplementationBugError('Verified caller must contain a nonempty user ID or verified machine identity.');
         }
         // Roles belong to a verified CALLER: a user, or a machine (a service / AI agent with no user id).
         // The first check above already guarantees one of the two is present.
         if (!Array.isArray(caller.roles) || !caller.roles.every((role: string) => typeof role === 'string' && role.trim().length > 0)) {
-            throw new ApiImplementationError('Verified caller roles must be nonempty strings.');
+            throw new ApiImplementationBugError('Verified caller roles must be nonempty strings.');
         }
         for (const entry of caller.entries) {
             if ((entry.key.name === WebpiecesCoreHeaders.USER_ID.name && entry.value !== caller.userId) ||
                 (entry.key.name === WebpiecesCoreHeaders.USER_ROLES.name && entry.value !== JSON.stringify(caller.roles))) {
-                throw new ApiImplementationError('Canonical user ID/roles entries disagree with the verified caller.');
+                throw new ApiImplementationBugError('Canonical user ID/roles entries disagree with the verified caller.');
             }
         }
     }

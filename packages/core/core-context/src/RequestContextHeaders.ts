@@ -1,6 +1,6 @@
 import {
     AnyContextKey,
-    ApiImplementationError,
+    ApiImplementationBugError,
     DestinationTrust,
     HeaderRegistry,
     RecorderKeys,
@@ -71,7 +71,7 @@ export class RequestContextHeaders {
             if (typeof value === 'string' && value !== '') {
                 headers.set(key.httpHeader!, value);
             } else if (listed !== undefined) {
-                throw new ApiImplementationError(
+                throw new ApiImplementationBugError(
                     `Context key '${key.name}' (header ${key.httpHeader}) is listed in @ExternalContextKeys for this ` +
                         `outbound call but has no value in the RequestContext. Put it in the context before calling — ` +
                         `nothing was sent.`,

@@ -2,9 +2,10 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import {
     ClientRole,
     ApiDependencyError,
+    ApiDownstreamBugError,
     ApiEndUserError,
     ApiErrorPayload,
-    ApiImplementationError,
+    ApiImplementationBugError,
     ClientRegistry,
     ErrorTranslator,
     HttpResponseDto,
@@ -143,7 +144,7 @@ describe('ClientErrorTranslator', () => {
     it('with nothing registered, applies the webpieces default: 4xx is MY bug', () => {
         expect(() =>
             ClientErrorTranslator.throwIfFailure(fakeResponse(404), ClientRole.SERVER, SAVE_ROUTE),
-        ).toThrow(ApiImplementationError);
+        ).toThrow(ApiImplementationBugError);
     });
 
     it('with nothing registered, 5xx is the PEER bug, not ours', () => {
@@ -176,7 +177,7 @@ describe('ClientErrorTranslator', () => {
 
         expect(() =>
             ClientErrorTranslator.throwIfFailure(fakeResponse(403), ClientRole.SERVER, SAVE_ROUTE),
-        ).toThrow(ApiImplementationError);
+        ).toThrow(ApiImplementationBugError);
     });
 
     it('registering a translator that only delegates is identical to registering nothing', () => {
@@ -233,10 +234,10 @@ describe('ClientErrorTranslator', () => {
 
             expect(() =>
                 ClientErrorTranslator.throwIfFailure(fakeResponse(404), ClientRole.SERVER, SAVE_ROUTE),
-            ).toThrow(ApiImplementationError);
+            ).toThrow(ApiImplementationBugError);
             expect(() =>
                 ClientErrorTranslator.throwIfFailure(fakeResponse(500), ClientRole.SERVER, SAVE_ROUTE),
-            ).toThrow(ApiDependencyError);
+            ).toThrow(ApiDownstreamBugError);
         });
 
         it('throwFailure is typed never, and is a loud framework bug if handed a plain 2xx', () => {
@@ -293,7 +294,7 @@ describe('ClientErrorTranslator — the translator is resolved per ROUTE on the 
             ),
         );
         // The webpieces default: a received 4xx is OUR bug, never the vendor's typed not-found.
-        expect(error).toBeInstanceOf(ApiImplementationError);
+        expect(error).toBeInstanceOf(ApiImplementationBugError);
         expect(error.message).not.toContain('vendor:');
     });
 
@@ -309,6 +310,6 @@ describe('ClientErrorTranslator — the translator is resolved per ROUTE on the 
             catchOf(() =>
                 ClientErrorTranslator.throwIfFailure(fault, ClientRole.SERVER, routeOf(VendorApi, 'other')),
             ),
-        ).toBeInstanceOf(ApiImplementationError);
+        ).toBeInstanceOf(ApiImplementationBugError);
     });
 });

@@ -776,7 +776,7 @@ class LangMcpErrorTranslator implements McpErrorTranslator {
 A remote binding's generated client preserves typed dependency gateway, unavailable, timeout, and
 backoff failures. Foreign/bodyless responses are classified by status: 408/504 timeout, 429 backoff,
 502 bad gateway, and 503 unavailable (or backoff when `Retry-After` is present). Other 4xx remains
-the caller service's `ApiImplementationError`; other 5xx remains generic `ApiDependencyError`.
+the caller service's `ApiImplementationBugError`; other 5xx (500, 501, 566 ...) is `ApiDownstreamBugError`.
 
 ### Why there is no `fromWire` on `McpErrorTranslator`
 

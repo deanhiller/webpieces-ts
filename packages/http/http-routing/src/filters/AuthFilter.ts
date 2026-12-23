@@ -13,7 +13,7 @@ import {
     OidcAuthMethods,
     ApiEndpointNotFoundError,
     ApiUnauthorizedError,
-    ApiImplementationError,
+    ApiImplementationBugError,
     LogManager,
     RouteMetadata,
     RuntimeLocality,
@@ -136,7 +136,7 @@ export class AuthFilter extends Filter<MethodMeta, WpResponse<unknown>> {
     assertRouteVerifiable(routeMeta: RouteMetadata): void {
         const auth = routeMeta.authMeta;
         if (!auth)
-            throw new ApiImplementationError('Every endpoint requires @WpAuth or @WpAuthPublic.');
+            throw new ApiImplementationBugError('Every endpoint requires @WpAuth or @WpAuthPublic.');
         for (const method of auth.methods) {
             switch (method.kind) {
                 case 'jwt':
@@ -263,7 +263,7 @@ export class AuthFilter extends Filter<MethodMeta, WpResponse<unknown>> {
     ): Promise<WpResponse<unknown>> {
         const auth = meta.routeMeta.authMeta;
         if (!auth)
-            throw new ApiImplementationError('Every endpoint requires @WpAuth or @WpAuthPublic.');
+            throw new ApiImplementationBugError('Every endpoint requires @WpAuth or @WpAuthPublic.');
         if (meta.routeMeta.localOnly) this.enforceLocalOnly(meta);
         if (meta.invocationAuthentication) {
             meta.invocationAuthentication.assertTarget(meta.routeMeta);
@@ -354,7 +354,7 @@ export class AuthFilter extends Filter<MethodMeta, WpResponse<unknown>> {
                 await this.enforceApiKey(mode.regime, meta);
                 return;
             case 'public':
-                throw new ApiImplementationError('Public is not a protected auth alternative.');
+                throw new ApiImplementationBugError('Public is not a protected auth alternative.');
         }
     }
 
@@ -586,7 +586,7 @@ export class AuthFilter extends Filter<MethodMeta, WpResponse<unknown>> {
             ? await this.oidcHook.verifyOidc(token, methods)
             : await this.oidcVerifier.verify(token, methods);
         if (!identity)
-            throw new ApiImplementationError(
+            throw new ApiImplementationBugError(
                 'OIDC verifier must return its verified machine identity.',
             );
         await this.callerContext.publishVerifiedService(

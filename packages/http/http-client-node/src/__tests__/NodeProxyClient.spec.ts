@@ -10,9 +10,10 @@ import {
     HttpResponseDto,
     ApiBadGatewayError,
     ApiDependencyError,
+    ApiDownstreamBugError,
     ApiEndUserError,
     WebpiecesDefaultErrorTranslator,
-    ApiImplementationError,
+    ApiImplementationBugError,
     ApiNotFoundError,
     ApiUnavailableError,
     ApiDependencyBackoffError,
@@ -215,12 +216,12 @@ afterEach(() => {
  * server that actually had the bug.
  */
 describe("NodeProxyClient turns a downstream 4xx into THIS server's own 500", () => {
-    it('a 404 from a dependency is ApiImplementationError, NOT ApiNotFoundError', async () => {
+    it('a 404 from a dependency is ApiImplementationBugError, NOT ApiNotFoundError', async () => {
         stubApiErrorPayload(404, 'no route');
 
         const error = await callAndCatch();
 
-        expect(error).toBeInstanceOf(ApiImplementationError);
+        expect(error).toBeInstanceOf(ApiImplementationBugError);
         expect(error).not.toBeInstanceOf(ApiNotFoundError);
         expect(error).not.toHaveProperty('code');
     });
@@ -230,7 +231,7 @@ describe("NodeProxyClient turns a downstream 4xx into THIS server's own 500", ()
 
         const error = await callAndCatch();
 
-        expect(error).toBeInstanceOf(ApiImplementationError);
+        expect(error).toBeInstanceOf(ApiImplementationBugError);
         expect(error).not.toHaveProperty('code');
 
         // The 500's own message names the call and the status it is answering FOR, and quotes the
@@ -249,7 +250,7 @@ describe("NodeProxyClient turns a downstream 4xx into THIS server's own 500", ()
             const error = await callAndCatch();
 
             expect(error).not.toHaveProperty('code');
-            expect(error).toBeInstanceOf(ApiImplementationError);
+            expect(error).toBeInstanceOf(ApiImplementationBugError);
             expect((error as Error).message).toContain(String(status));
             // The peer's DECODED error travels as the cause, so the original type is still readable.
             expect(((error as Error).cause as Error).message).toBe(`downstream said ${status}`);
@@ -267,7 +268,7 @@ describe("NodeProxyClient turns a downstream 4xx into THIS server's own 500", ()
 
         const error = await callAndCatch();
 
-        expect(error).toBeInstanceOf(ApiImplementationError);
+        expect(error).toBeInstanceOf(ApiImplementationBugError);
         expect(((error as Error).cause as Error).message).toBe('store 1234 does not exist');
     });
 });
@@ -324,12 +325,12 @@ describe('NodeProxyClient reports a 5xx as the DEPENDENCY failing, not as its ow
         expect((error as Error).constructor).toBe(ApiBadGatewayError);
     });
 
-    it('a downstream 500 is the PEER broken, so THIS hop reports a dependency failure', async () => {
+    it('a downstream 500 is the PEER broken, so THIS hop reports a downstream bug', async () => {
         stubApiErrorPayload(500, 'dependency blew up');
 
         const error = await callAndCatch();
 
-        expect(error).toBeInstanceOf(ApiDependencyError);
+        expect((error as Error).constructor).toBe(ApiDownstreamBugError);
         expect((error as Error).message).toContain('dependency blew up');
         expect(((error as Error).cause as Error).message).toBe('dependency blew up');
     });
@@ -416,7 +417,7 @@ describe('NodeProxyClient and ApiEndUserError.edgeHttpStatus', () => {
 
         const error = await callAndCatch();
 
-        expect(error).toBeInstanceOf(ApiImplementationError);
+        expect(error).toBeInstanceOf(ApiImplementationBugError);
         expect(error).not.toBeInstanceOf(ApiEndUserError);
     });
 });
@@ -452,7 +453,7 @@ describe('an app-installed fromWire WINS over the uniform rule', () => {
         const error = await callAndCatch();
 
         expect(error).toBeInstanceOf(ApiNotFoundError);
-        expect(error).not.toBeInstanceOf(ApiImplementationError);
+        expect(error).not.toBeInstanceOf(ApiImplementationBugError);
         expect((error as Error).message).toBe('no such store');
     });
 
@@ -462,7 +463,7 @@ describe('an app-installed fromWire WINS over the uniform rule', () => {
 
         const error = await callAndCatch();
 
-        expect(error).toBeInstanceOf(ApiImplementationError);
+        expect(error).toBeInstanceOf(ApiImplementationBugError);
         expect(((error as Error).cause as Error).message).toBe(
             'our service account is not on the allow-list',
         );

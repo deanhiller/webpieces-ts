@@ -4,9 +4,10 @@ import {
     ApiDependencyBackoffError,
     ApiDependencyError,
     ApiDependencyTimeoutError,
+    ApiDownstreamBugError,
     ApiEndUserError,
     ApiError,
-    ApiImplementationError,
+    ApiImplementationBugError,
     ApiUnauthorizedError,
     ApiUnavailableError,
 } from './ApiError';
@@ -19,23 +20,27 @@ import { ClientRole } from './ClientRole';
  * A status a peer answered describes OUR request to it. It is never, by itself, an answer for our
  * own caller, and the two ways it can be wrong have OPPOSITE owners:
  *
- * - **ordinary caller-error status (4xx-equivalent) -> {@link ApiImplementationError}.** WE sent a bad request,
+ * - **ordinary caller-error status (4xx-equivalent) -> {@link ApiImplementationBugError}.** WE sent a bad request,
  *   called a path that does not exist, or presented the wrong credentials. MY bug. The peer that
  *   answered 404 is correct.
- * - **ordinary server-error status (5xx-equivalent) -> {@link ApiDependencyError}.** THEY broke. Not my bug,
- *   so this process's failure metrics stay clean and page the right team.
- * - **566 / `dependency` -> {@link ApiDependencyError}, rethrown AS-IS (see next bullet).** 566 is
- *   the webpieces status for "a server further downstream has a BUG" (issue #1565). A bodiless 566
- *   — a foreign hop that kept the status and dropped the body, or a body whose kind disagrees with
- *   the status — lands on the ordinary >= 500 rule below and is still an {@link ApiDependencyError}:
- *   the same verdict, without the cause chain. 566 never lands on the 502 rule, which is the point —
- *   a proxy may rewrite a 502, never a 566.
- * - **an {@link ApiDependencyError} coming back -> rethrown AS-IS.** The fault is already attributed,
- *   somewhere further downstream; this hop adds nothing by re-wrapping it, and re-wrapping would bury
- *   the original message one `cause` deeper on every hop of a chain. That includes
- *   `ApiRetriesExhaustedError` (502, `kind: 'retries-exhausted'`): it IS an `ApiDependencyError`, so it
- *   passes through as itself, is classified `CallOutcome.FAILURE`, and the upstream does not retry a
- *   dependency that a lower layer already retried.
+ * - **ordinary server-error status (500, 566, any 5xx other than 502/503/504) ->
+ *   {@link ApiDownstreamBugError}.** THEY have a bug. Not my bug, so this process's failure metrics
+ *   stay clean and page the right team. This is deliberately ASYMMETRIC: the peer's own
+ *   `ApiImplementationBugError` went out as 500 (its SLA), and arrives here as a 566-class
+ *   `ApiDownstreamBugError` (my downstream's SLA), never as "this side has a bug" (issue #1573).
+ * - **566 / `downstream-bug` -> {@link ApiDownstreamBugError}, rethrown AS-IS (see next bullet).** 566
+ *   is the webpieces status for "a server further downstream has a BUG" (issues #1565, #1573). A
+ *   bodiless 566 — a foreign hop that kept the status and dropped the body, or a body whose kind
+ *   disagrees with the status — lands on the ordinary >= 500 rule below and is still an
+ *   {@link ApiDownstreamBugError}: the same verdict, without the cause chain. 566 never lands on the
+ *   502 rule, which is the point — a proxy may rewrite a 502, never a 566.
+ * - **an {@link ApiDownstreamBugError}, or a dependency failure, coming back -> rethrown AS-IS.** The
+ *   fault is already attributed, somewhere further downstream; this hop adds nothing by re-wrapping
+ *   it, and re-wrapping would bury the original message one `cause` deeper on every hop of a chain.
+ *   That includes an older peer's deprecated `ApiDependencyError` (`dependency`, 566), which still
+ *   decodes as itself, and `ApiRetriesExhaustedError` (502, `kind: 'retries-exhausted'`): it IS an
+ *   `ApiDependencyError`, so it passes through as itself, is classified `CallOutcome.FAILURE`, and the
+ *   upstream does not retry a dependency that a lower layer already retried.
  * - **408/429/502/503/504 preserve retry-relevant semantics.** Timeout, backoff, bad-gateway and
  *   unavailable must not collapse into the generic non-retryable dependency bucket. 502 and 504 are
  *   statuses a proxy may rewrite (Cloudflare replaces the body with HTML), so a bodiless 502 is
@@ -54,8 +59,8 @@ import { ClientRole } from './ClientRole';
  * "the browser IS the user's agent, so a 404 is the user's answer". That is wrong. If a browser
  * received a 404 the browser called the wrong path — that is the BROWSER's bug, and the code that
  * catches it wants to know that, not to show a user a spinner. Read in a browser this reads exactly
- * as intended: `ApiImplementationError` means the client has a bug, `ApiDependencyError` means the
- * server has one.
+ * as intended: `ApiImplementationBugError` means the client has a bug, `ApiDownstreamBugError` means
+ * the server has one.
  *
  * **401 is the exception, and it is why the rule takes a {@link ClientRole}.** A received 401 means
  * "the credential I presented was rejected", and WHOSE credential that was depends on who I am:
@@ -65,7 +70,7 @@ import { ClientRole } from './ClientRole';
  *   {@link ApiUnauthorizedError}: "log in again" (and, for a remote MCP client, "go find the
  *   authorization server"), not a bug.
  * - a {@link ClientRole.SERVER} presented ITS OWN credential, so a 401 stays
- *   {@link ApiImplementationError} -> a 500 to its own caller. Relaying it as 401 would tell the
+ *   {@link ApiImplementationBugError} -> a 500 to its own caller. Relaying it as 401 would tell the
  *   browser "your session expired" and log the user out for a backend misconfiguration, and it would
  *   stop paging the team whose credential is broken.
  *
@@ -131,13 +136,13 @@ export class ReceivedApiErrorRule {
             );
         }
         if (statusCode >= 500) {
-            return new ApiDependencyError(
-                `dependency answered ${statusCode} — it is broken, not this service. ` +
+            return new ApiDownstreamBugError(
+                `dependency answered ${statusCode} — it has a bug, not this service. ` +
                     `Downstream said: ${message}`,
                 decoded,
             );
         }
-        return new ApiImplementationError(
+        return new ApiImplementationBugError(
             `dependency answered ${statusCode}. That status describes OUR request to it, not an ` +
                 `answer for our caller, so this service owns it — check the path, the base URL, ` +
                 `whether the dependency is deployed, and our service credentials. ` +
@@ -152,8 +157,9 @@ export class ReceivedApiErrorRule {
      * - {@link ApiClientTooOldError}: an upgrade, never a bug, on every hop and for every role.
      * - a 401 {@link ApiUnauthorizedError} received by an END-USER client: the credential it sent IS
      *   the user's session, so this is "log in again". A SERVER's 401 is its own bug and falls through.
-     * - a dependency failure: already attributed further downstream (including a peer's
-     *   `ApiRetriesExhaustedError`, a subclass of `ApiDependencyError`).
+     * - a downstream bug or dependency failure: already attributed further downstream — an
+     *   {@link ApiDownstreamBugError}, an older peer's deprecated `ApiDependencyError`, a transient
+     *   type, or a peer's `ApiRetriesExhaustedError` (a subclass of `ApiDependencyError`).
      */
     // webpieces-disable no-function-outside-class -- stateless shared rule, called by both protocol translators
     private static passesThrough(role: ClientRole, statusCode: number, decoded: Error): boolean {
@@ -162,6 +168,7 @@ export class ReceivedApiErrorRule {
             return role === ClientRole.END_USER_CLIENT;
         }
         return (
+            decoded instanceof ApiDownstreamBugError ||
             decoded instanceof ApiDependencyError ||
             decoded instanceof ApiBadGatewayError ||
             decoded instanceof ApiUnavailableError ||

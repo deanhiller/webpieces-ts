@@ -9,6 +9,13 @@ import {
     ApiConnectionError,
     ApiDependencyError,
     ApiDependencyTimeoutError,
+    ApiDownstreamBugError,
+    ApiImplementationBugError,
+    ApiMethodInfo,
+    ApiRegistry,
+    CallScope,
+    QueueCallerAnswer,
+    QueueRetryClassifier,
     ApiNotImplementedError,
     ApiPath,
     ApiRetriesExhaustedError,
@@ -155,7 +162,24 @@ beforeAll(async () => {
 afterAll(async () => app.close());
 beforeEach(() => {
     capturing.lines.length = 0;
+    ApiRegistry.resetForTests();
 });
+
+/** A client policy (issue #1573): the queue retries one error type, defers on everything else. */
+class RetryThisType implements QueueRetryClassifier {
+    // webpieces-disable no-any-unknown -- an error CLASS used only for an instanceof test
+    constructor(private readonly type: abstract new (...args: never[]) => Error) {}
+    shouldQueueRetry(error: Error, _methodInfo: ApiMethodInfo): boolean | undefined {
+        return error instanceof this.type ? true : undefined;
+    }
+}
+
+/** A client policy that never lets the queue retry. */
+class AckEverything implements QueueRetryClassifier {
+    shouldQueueRetry(_error: Error, _methodInfo: ApiMethodInfo): boolean {
+        return false;
+    }
+}
 
 describe('@PubSub CLOUDTASKS endpoint: bugs are acked, transient failures keep their status', () => {
     it('a plain Error (implementation bug) answers 200 and is still logged as a failure', async () => {
@@ -166,6 +190,11 @@ describe('@PubSub CLOUDTASKS endpoint: bugs are acked, transient failures keep t
     it('a downstream dependency defect (566) answers 200 and is still logged as a failure', async () => {
         expect(await app.statusFor('/tasks/work', new ApiDependencyError('downstream broke'))).toBe(200);
         expect(capturing.failLine()).toBeDefined();
+    });
+
+    it('a downstream bug (ApiDownstreamBugError, 566) and our own bug (500) answer 200', async () => {
+        expect(await app.statusFor('/tasks/work', new ApiDownstreamBugError('peer bug'))).toBe(200);
+        expect(await app.statusFor('/tasks/work', new ApiImplementationBugError('our bug'))).toBe(200);
     });
 
     it('a 501 and a 400 validation failure answer 200', async () => {
@@ -196,6 +225,45 @@ describe('@PubSub CRON endpoint behaves exactly like CLOUDTASKS', () => {
         expect(await app.statusFor('/tasks/nightly', new Error('cron bug'))).toBe(200);
         expect(capturing.failLine()).toContain('cron bug');
         expect(await app.statusFor('/tasks/nightly', new ApiUnavailableError('down'))).toBe(503);
+    });
+});
+
+describe('the queue-retry verdict is the client\'s, on its own ladder (#1573)', () => {
+    it('a client registering a QueueRetryClassifier makes the queue retry an error the default acks', async () => {
+        ApiRegistry.setQueueRetryClassifier(
+            new RetryThisType(ApiDependencyError),
+            CallScope.method(WorkTaskApi, 'work'),
+        );
+        expect(await app.statusFor('/tasks/work', new ApiDependencyError('busy, retry later'))).toBe(566);
+        // Scoped to that method: the CRON method still acks it.
+        expect(await app.statusFor('/tasks/nightly', new ApiDependencyError('busy'))).toBe(200);
+    });
+
+    it('QueueCallerAnswer.wouldRetry gives specs the same answer the real edge sends', async () => {
+        const cases: Error[] = [
+            new Error('bug'),
+            new ApiDownstreamBugError('peer bug'),
+            new ApiUnavailableError('down'),
+            new ApiRetriesExhaustedError(2, new ApiUnavailableError('down')),
+            new ApiBadRequestError('bad field'),
+        ];
+        for (const failure of cases) {
+            const status = await app.statusFor('/tasks/work', failure);
+            const queueRetries = status < 200 || status >= 300;
+            expect(QueueCallerAnswer.wouldRetry(failure, WorkTaskApi, 'work'), failure.name).toBe(
+                queueRetries,
+            );
+        }
+    });
+
+    it('an @Rpc route never consults the queue-retry ladder', async () => {
+        ApiRegistry.setQueueRetryClassifier(new AckEverything(), CallScope.all());
+        // The same policy acks a transient failure on the @PubSub route ...
+        expect(await app.statusFor('/tasks/work', new ApiUnavailableError('down'))).toBe(200);
+        // ... and the @Rpc route keeps every real status.
+        expect(await app.statusFor('/rpc/work', new ApiUnavailableError('down'))).toBe(503);
+        expect(await app.statusFor('/rpc/work', new ApiBadRequestError('bad field'))).toBe(400);
+        expect(await app.statusFor('/rpc/work', new ApiDownstreamBugError('peer bug'))).toBe(566);
     });
 });
 

@@ -2,7 +2,7 @@ import { toError } from '../lib/errorUtils';
 import { ApiCallTimeoutError } from '../http/ApiCallTimeoutError';
 import { CallContext } from '../http/CallStrategy';
 import { WRITE } from '../http/HttpEndpointOptions';
-import { ApiEndpointNotFoundError, ApiImplementationError } from '../errors';
+import { ApiEndpointNotFoundError, ApiImplementationBugError } from '../errors';
 import { IpcRegistry } from './IpcRegistry';
 import {
     IpcCallContext,
@@ -55,7 +55,7 @@ export class IpcConnectionOptions {
             !Number.isSafeInteger(settlementHistoryLimit) ||
             settlementHistoryLimit < 1
         ) {
-            throw new ApiImplementationError('IPC timeout and message limit must be positive');
+            throw new ApiImplementationBugError('IPC timeout and message limit must be positive');
         }
     }
 }
@@ -102,7 +102,7 @@ export class IpcConnection {
     /** Install exactly one factory dispatcher BEFORE exposing this connection to the peer. */
     setHandler(handler: (request: IpcRequest) => Promise<IpcReply>): void {
         if (this.handler)
-            throw new ApiImplementationError('An IPC connection already has a dispatcher');
+            throw new ApiImplementationBugError('An IPC connection already has a dispatcher');
         if (this.closed) throw this.closed;
         this.handler = handler;
     }
@@ -110,7 +110,7 @@ export class IpcConnection {
     newContext(parent?: IpcCallContext): IpcCallContext {
         const id = this.options.nextId();
         if (this.usedIds.has(id))
-            throw new ApiImplementationError('IPC identity generator reused a call ID');
+            throw new ApiImplementationBugError('IPC identity generator reused a call ID');
         this.usedIds.add(id);
         return new IpcCallContext(parent?.txId ?? id, id, parent?.callId);
     }
@@ -124,7 +124,7 @@ export class IpcConnection {
     request(request: IpcRequest, contract: Function): Promise<IpcReply> {
         if (this.closed) return Promise.reject(this.closed);
         if (this.pending.has(request.context.callId))
-            return Promise.reject(new ApiImplementationError('Duplicate pending IPC call'));
+            return Promise.reject(new ApiImplementationBugError('Duplicate pending IPC call'));
         return new Promise<IpcReply>((resolve, reject) => {
             const pending = new PendingCall(request.context, resolve, reject);
             this.pending.set(request.context.callId, pending);
@@ -161,7 +161,7 @@ export class IpcConnection {
         if (this.closed) throw this.closed;
         const json = JSON.stringify(message);
         if (json.length > this.options.maxMessageCharacters)
-            throw new ApiImplementationError('IPC message exceeds configured limit');
+            throw new ApiImplementationBugError('IPC message exceeds configured limit');
         await this.transport.send(json);
     }
 
@@ -170,11 +170,11 @@ export class IpcConnection {
         // eslint-disable-next-line @webpieces/no-unmanaged-exceptions -- transport boundary rejects pending calls or encodes a failure that the client throws
         try {
             if (json.length > this.options.maxMessageCharacters)
-                throw new ApiImplementationError('IPC message exceeds configured limit');
+                throw new ApiImplementationBugError('IPC message exceeds configured limit');
             const message = IpcProtocol.parse(json);
             if (message.type === 'request') {
                 if (this.activeRequests.has(message.context.callId))
-                    throw new ApiImplementationError('Duplicate active IPC request');
+                    throw new ApiImplementationBugError('Duplicate active IPC request');
                 this.activeRequests.add(message.context.callId);
                 void this.dispatch(message).catch((error) => this.fail(IpcErrors.normalize(error)));
                 return;
@@ -205,7 +205,7 @@ export class IpcConnection {
                 throw new ApiEndpointNotFoundError('IPC dispatcher is not installed');
             reply = await this.handler(request);
             if (!IpcProtocol.sameContext(request.context, reply.context))
-                throw new ApiImplementationError('IPC handler reply correlation mismatch');
+                throw new ApiImplementationBugError('IPC handler reply correlation mismatch');
             // webpieces-disable catch-must-propagate -- the error is encoded whole by the IPC error translator and sent to the peer as its failure reply
         } catch (err: unknown) {
             const error = toError(err);
@@ -239,7 +239,7 @@ export class IpcConnection {
         }
     }
 
-    private lateReplyError(reply: IpcReply): ApiImplementationError {
+    private lateReplyError(reply: IpcReply): ApiImplementationBugError {
         const previous = this.settlements.get(reply.context.callId);
         let classification = 'unknown';
         if (previous) {
@@ -252,13 +252,13 @@ export class IpcConnection {
         const settlement = previous
             ? ` terminal=${previous.reason} ageMs=${String(Math.max(0, Date.now() - previous.settledAt))}`
             : '';
-        return new ApiImplementationError(
+        return new ApiImplementationBugError(
             `Late or unknown IPC reply classification=${classification}${settlement} ${this.correlationFields(reply.context)}`,
         );
     }
 
-    private correlationError(reply: IpcReply, expected: IpcCallContext): ApiImplementationError {
-        return new ApiImplementationError(
+    private correlationError(reply: IpcReply, expected: IpcCallContext): ApiImplementationBugError {
+        return new ApiImplementationBugError(
             `IPC reply correlation mismatch classification=correlation-mismatched ` +
                 `${this.correlationFields(reply.context)} expectedTxId=${JSON.stringify(expected.txId)}`,
         );
@@ -285,6 +285,6 @@ export class IpcErrors {
     static normalize(value: unknown): Error {
         return value instanceof Error
             ? value
-            : new ApiImplementationError('IPC failed with a non-Error value');
+            : new ApiImplementationBugError('IPC failed with a non-Error value');
     }
 }

@@ -5,10 +5,11 @@ import {
     ApiBadRequestError,
     ApiConnectionError,
     ApiDependencyError,
+    ApiDownstreamBugError,
     ApiEndUserError,
     ApiError,
     ApiErrorPayload,
-    ApiImplementationError,
+    ApiImplementationBugError,
     ApiNotFoundError,
     ApiUnavailableError,
 } from '@webpieces/core-util/errors';
@@ -107,22 +108,26 @@ describe('WebpiecesDefaultIpcErrorTranslator.toWire keeps the ApiErrorBoundary p
  * verbatim, handing the caller the PEER's error type as if this process had produced it.
  */
 describe('WebpiecesDefaultIpcErrorTranslator.fromWire applies the uniform rule', () => {
-    it('a caller-error kind coming back -> ApiImplementationError: I sent a bad IPC request', () => {
+    it('a caller-error kind coming back -> ApiImplementationBugError: I sent a bad IPC request', () => {
         for (const error of [
             new ApiBadRequestError('missing field'),
             new ApiNotFoundError('no such row'),
         ]) {
-            expect(caught(failureOf(error)), error.name).toBeInstanceOf(ApiImplementationError);
+            expect(caught(failureOf(error)), error.name).toBeInstanceOf(ApiImplementationBugError);
         }
     });
 
-    it('a server-side kind coming back -> ApiDependencyError: the PEER broke', () => {
-        for (const error of [
-            new ApiUnavailableError('still booting'),
-            new ApiImplementationError('peer bug'),
-        ]) {
-            expect(caught(failureOf(error)), error.name).toBeInstanceOf(ApiDependencyError);
-        }
+    it('a transient server-side kind coming back keeps its transient type: the PEER is down', () => {
+        expect(caught(failureOf(new ApiUnavailableError('still booting')))).toBeInstanceOf(
+            ApiUnavailableError,
+        );
+    });
+
+    it('a bug on the PEER arrives as ApiDownstreamBugError, never as this side having a bug (#1573)', () => {
+        const error = caught(failureOf(new ApiImplementationBugError('peer bug')));
+
+        expect(error.constructor).toBe(ApiDownstreamBugError);
+        expect(error).not.toBeInstanceOf(ApiImplementationBugError);
     });
 
     it('an incoming ApiDependencyError is rethrown AS-IS — already attributed further downstream', () => {

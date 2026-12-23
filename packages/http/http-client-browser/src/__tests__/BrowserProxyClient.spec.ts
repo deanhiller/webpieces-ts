@@ -1,7 +1,7 @@
 import { ClientRole, WpAuthorization, AuthorizationType, WpAuth, oidcSameProject, sharedSecret as sharedSecretAuth, apiKey as apiKeyAuth } from '@webpieces/core-util';
 import 'reflect-metadata';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { ApiPath, ClientRegistry, ContextKey, Endpoint, HeaderRegistry, ApiBadGatewayError, ApiDependencyError, ApiEndUserError, ApiImplementationError, ApiUnauthorizedError, LogManager, ApiConnectionError, WpAuthPublic, Rpc, WebpiecesCoreHeaders, POST, READ, RPC, WRITE } from '@webpieces/core-util';
+import { ApiPath, ClientRegistry, ContextKey, Endpoint, HeaderRegistry, ApiBadGatewayError, ApiDependencyError, ApiEndUserError, ApiImplementationBugError, ApiUnauthorizedError, LogManager, ApiConnectionError, WpAuthPublic, Rpc, WebpiecesCoreHeaders, POST, READ, RPC, WRITE } from '@webpieces/core-util';
 import type { ApiCallInfo, Logger, LoggerFactory } from '@webpieces/core-util';
 import { BrowserApiCallContext } from '../BrowserApiCallContext';
 import { RouteMetadata } from '@webpieces/core-util';
@@ -453,14 +453,14 @@ describe('BrowserProxyClient gives the caller a STATUS-typed error for an infra 
  *
  * So node and browser now share ONE class and ONE rule (`WebpiecesDefaultErrorTranslator`), and
  * `ProxyClient.adaptDownstreamFailure` — the seam that existed only to hold the two apart — is
- * deleted. Read in a browser it says exactly what it should: `ApiImplementationError` means the
+ * deleted. Read in a browser it says exactly what it should: `ApiImplementationBugError` means the
  * client has a bug, `ApiDependencyError` means the server does.
  *
  * An app that genuinely wants a status relayed as its own type says so, greppably, in its registered
  * translator's `fromWire`.
  */
 describe('BrowserProxyClient applies the SAME received-status rule as node', () => {
-    it('404 becomes ApiImplementationError — this client called a path that does not exist', async () => {
+    it('404 becomes ApiImplementationBugError — this client called a path that does not exist', async () => {
         stubFetchApiErrorPayload(404, 'no such order');
 
         // webpieces-disable no-unmanaged-exceptions -- asserting the type of the rejection IS the test
@@ -468,7 +468,7 @@ describe('BrowserProxyClient applies the SAME received-status rule as node', () 
             .save(new SaveRequest('q'))
             .catch((err: unknown) => err);
 
-        expect(error).toBeInstanceOf(ApiImplementationError);
+        expect(error).toBeInstanceOf(ApiImplementationBugError);
         expect((error as Error).message).toContain('404');
     });
 
@@ -479,7 +479,7 @@ describe('BrowserProxyClient applies the SAME received-status rule as node', () 
             const error = await client()
                 .save(new SaveRequest('q'))
                 .catch((err: unknown) => err);
-            expect(error, `HTTP ${status}`).toBeInstanceOf(ApiImplementationError);
+            expect(error, `HTTP ${status}`).toBeInstanceOf(ApiImplementationBugError);
         }
     });
 
@@ -500,7 +500,7 @@ describe('BrowserProxyClient applies the SAME received-status rule as node', () 
             .save(new SaveRequest('q'))
             .catch((err: unknown) => err);
 
-        expect(error).toBeInstanceOf(ApiImplementationError);
+        expect(error).toBeInstanceOf(ApiImplementationBugError);
         expect((error as Error).message).toContain('PublicApi.save');
         expect((error as Error).message).toContain('text/html');
     });

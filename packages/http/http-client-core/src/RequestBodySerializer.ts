@@ -1,4 +1,4 @@
-import { ApiImplementationError, RouteMetadata, verbCarriesBody } from '@webpieces/core-util';
+import { ApiImplementationBugError, RouteMetadata, verbCarriesBody } from '@webpieces/core-util';
 
 /**
  * ONE outbound request DTO -> the bytes on the wire, in exactly the encoding the endpoint DECLARED.
@@ -49,7 +49,7 @@ export class RequestBodySerializer {
     // webpieces-disable no-any-unknown -- form DTO fields are contract-owned and heterogeneous
     private serializeForm(apiName: string, requestDto: unknown, route: RouteMetadata): string {
         if (requestDto === null || typeof requestDto !== 'object' || Array.isArray(requestDto)) {
-            throw new ApiImplementationError(
+            throw new ApiImplementationBugError(
                 `${apiName}.${route.methodName} declares formPost:true, so its body must be a flat object.`,
             );
         }

@@ -8,12 +8,13 @@ import {
     ApiDependencyBackoffError,
     ApiDependencyError,
     ApiDependencyTimeoutError,
+    ApiDownstreamBugError,
     ApiEndpointNotFoundError,
     ApiEndUserError,
     ApiError,
     ApiErrorKind,
     ApiForbiddenError,
-    ApiImplementationError,
+    ApiImplementationBugError,
     ApiNotFoundError,
     ApiNotImplementedError,
     ApiPreconditionFailedError,
@@ -171,8 +172,10 @@ export class ApiErrorCodec {
                 return new ApiNotImplementedError(message);
             case 'coded':
                 return this.coded(message, field('statusCode'), field('errorCode'));
-            case 'dependency':
+            case 'dependency': // deprecated, but decodes to itself unchanged (#1573)
                 return new ApiDependencyError(message);
+            case 'downstream-bug':
+                return new ApiDownstreamBugError(message);
             case 'bad-gateway':
                 return new ApiBadGatewayError(message);
             case 'unavailable':
@@ -189,7 +192,7 @@ export class ApiErrorCodec {
             case 'connection':
                 return new ApiConnectionError(message);
             case 'implementation':
-                return new ApiImplementationError(message, undefined, true);
+                return new ApiImplementationBugError(message, undefined, true);
             default:
                 return this.remoteImplementationError();
         }
@@ -207,8 +210,8 @@ export class ApiErrorCodec {
     }
 
     // webpieces-disable no-function-outside-class -- concrete normalization for malformed remote errors
-    private static remoteImplementationError(): ApiImplementationError {
-        return new ApiImplementationError('Internal Error', undefined, true);
+    private static remoteImplementationError(): ApiImplementationBugError {
+        return new ApiImplementationBugError('Internal Error', undefined, true);
     }
 
     // webpieces-disable no-function-outside-class -- caller-safe message selection
@@ -268,6 +271,8 @@ export class ApiErrorCodec {
                 return 'Request Failed';
             case 'dependency':
                 return 'Dependency Error';
+            case 'downstream-bug':
+                return 'Downstream Bug';
             case 'bad-gateway':
                 return 'Bad Gateway';
             case 'unavailable':
@@ -302,6 +307,7 @@ export class ApiErrorCodec {
         'coded',
         'implementation',
         'dependency',
+        'downstream-bug',
         'bad-gateway',
         'unavailable',
         'dependency-timeout',

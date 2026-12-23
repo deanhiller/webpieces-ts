@@ -13,10 +13,12 @@ import {
     ApiError,
     ApiBadGatewayError,
     ApiConnectionError,
+    ApiBadRequestError,
     ApiDependencyError,
+    ApiDownstreamBugError,
     ApiUnavailableError,
     ApiEndpointNotFoundError,
-    ApiImplementationError,
+    ApiImplementationBugError,
     ApiEndUserError,
 } from '@webpieces/core-util/errors';
 import {
@@ -117,7 +119,11 @@ class Pair {
     readonly reverse: IpcServerFactory;
     readonly clients: IpcClientFactory;
     private serial = 0;
-    constructor(controller: TestApi = new EchoController(), settlementHistoryLimit = 100) {
+    constructor(
+        controller: TestApi = new EchoController(),
+        settlementHistoryLimit = 100,
+        reverseController: TestApi = new EchoController(),
+    ) {
         this.a.peer = this.b;
         this.b.peer = this.a;
         const options = new IpcConnectionOptions(
@@ -139,7 +145,7 @@ class Pair {
         this.server = new IpcServerFactory(this.logging);
         this.reverse = new IpcServerFactory(this.logging);
         this.server.create(TestApi, controller);
-        this.reverse.create(TestApi, new EchoController());
+        this.reverse.create(TestApi, reverseController);
         this.right.setHandler(this.server.handle);
         this.left.setHandler(this.reverse.handle);
         this.clients = new IpcClientFactory(this.left, this.logging, ClientRole.END_USER_CLIENT);
@@ -278,6 +284,79 @@ describe('portable IPC JSON boundary', () => {
         expect((unreachableFailure as Error).constructor).toBe(ApiBadGatewayError);
         expect(JSON.parse(unreachable.b.sends[0]!).error.kind).toBe('bad-gateway');
         expect(unreachable.b.sends.join('')).not.toContain('private-host');
+    });
+    it('a bug on the OTHER side arrives as ApiDownstreamBugError, in BOTH directions (#1573)', async () => {
+        /** Throws whatever the test primes it with, on either side of the link. */
+        class Throws extends EchoController {
+            constructor(private readonly failure: Error) {
+                super();
+            }
+            override async echo(_request: Value): Promise<Value> {
+                throw this.failure;
+            }
+        }
+        const failureOf = async (client: TestApi): Promise<Error> =>
+            client.echo(new Value('x')).then(
+                () => new Error('the call was expected to fail'),
+                (error: unknown) => error as Error,
+            );
+
+        // Left (e.g. the phone shell) calls right (e.g. the WebView), whose handler has a bug.
+        const peerBug = new Pair(new Throws(new ApiImplementationBugError('webview invariant broke')));
+        const leftSees = await failureOf(peerBug.clients.createClient(TestApi));
+        expect(leftSees.constructor).toBe(ApiDownstreamBugError);
+        expect(leftSees).not.toBeInstanceOf(ApiImplementationBugError);
+        expect(JSON.parse(peerBug.b.sends[0]!).error.kind).toBe('implementation');
+
+        // A plain Error on the peer is the same: the peer's bug, never ours.
+        const plain = new Pair(new Throws(new Error('private stack detail')));
+        expect((await failureOf(plain.clients.createClient(TestApi))).constructor).toBe(
+            ApiDownstreamBugError,
+        );
+        expect(plain.b.sends.join('')).not.toContain('private stack detail');
+
+        // The reverse direction: right calls left, whose handler has the bug.
+        const reverseBug = new Pair(
+            new EchoController(),
+            100,
+            new Throws(new ApiImplementationBugError('shell invariant broke')),
+        );
+        const rightClient = new IpcClientFactory(
+            reverseBug.right,
+            reverseBug.logging,
+            ClientRole.SERVER,
+        ).createClient(TestApi);
+        expect((await failureOf(rightClient)).constructor).toBe(ApiDownstreamBugError);
+
+        // A downstream bug the peer itself received passes through unchanged, never re-wrapped.
+        const relayed = new Pair(new Throws(new ApiDownstreamBugError('the db behind the peer')));
+        expect((await failureOf(relayed.clients.createClient(TestApi))).constructor).toBe(
+            ApiDownstreamBugError,
+        );
+        expect(JSON.parse(relayed.b.sends[0]!).error.kind).toBe('downstream-bug');
+    });
+    it('a bug on THIS side (a bad request we sent) is ApiImplementationBugError, and a connection failure is neither', async () => {
+        class RejectsInput extends EchoController {
+            override async echo(_request: Value): Promise<Value> {
+                throw new ApiBadRequestError('value is required');
+            }
+        }
+        const ours = new Pair(new RejectsInput());
+        const oursFailure = await ours.clients
+            .createClient(TestApi)
+            .echo(new Value('x'))
+            .catch((error: unknown) => error);
+        expect((oursFailure as Error).constructor).toBe(ApiImplementationBugError);
+
+        const down = new Pair();
+        down.a.sendError = new Error('native bridge disconnected');
+        const downFailure = await down.clients
+            .createClient(TestApi)
+            .echo(new Value('x'))
+            .catch((error: unknown) => error);
+        expect(downFailure).toBeInstanceOf(IpcTransportError);
+        expect(downFailure).not.toBeInstanceOf(ApiImplementationBugError);
+        expect(downFailure).not.toBeInstanceOf(ApiDownstreamBugError);
     });
     it('distinguishes local transport failure from a remote unavailable implementation', async () => {
         class Unavailable extends EchoController {
@@ -456,6 +535,6 @@ describe('portable IPC JSON boundary', () => {
                 body: new Value('x'),
             }),
         );
-        await expect(promise).rejects.toBeInstanceOf(ApiImplementationError);
+        await expect(promise).rejects.toBeInstanceOf(ApiImplementationBugError);
     });
 });

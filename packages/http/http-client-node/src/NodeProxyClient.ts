@@ -7,7 +7,7 @@ import {
     AuthMode,
     ClientRegistry,
     DestinationTrust,
-    ApiImplementationError,
+    ApiImplementationBugError,
     RecordedEndpoint,
     RecordedError,
     LogApiCallImpl,

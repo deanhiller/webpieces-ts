@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
     ApiCallSite,
-    ApiDependencyError,
+    ApiDownstreamBugError,
     ApiPath,
     AuthorizationType,
     ClientRegistry,
@@ -114,15 +114,15 @@ describe('node api clients capture the caller stack on a failed call (#1175)', (
         const api = client();
         const failure = await RequestContext.run(() => loadStoresForReport(api));
 
-        expect(failure).toBeInstanceOf(ApiDependencyError);
-        const callSite = (failure as ApiDependencyError).callSite;
+        expect(failure).toBeInstanceOf(ApiDownstreamBugError);
+        const callSite = (failure as ApiDownstreamBugError).callSite;
         expect(callSite).toBeInstanceOf(ApiCallSite);
         expect(callSite!.label).toBe('DbStoresApi.fetchStores');
         const frames = (callSite!.stack ?? '').split('\n').slice(1);
         expect(frames[0]).toContain('loadStoresForReport');
         expect(frames.join('\n')).not.toContain('ProxyClient');
         expect(ReportableApiFailure.toReportableError(failure)!.fingerprint).toEqual([
-            'ApiDependencyError',
+            'ApiDownstreamBugError',
             'DbStoresApi.fetchStores',
         ]);
     });

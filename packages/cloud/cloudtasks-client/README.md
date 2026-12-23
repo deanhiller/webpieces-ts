@@ -46,7 +46,9 @@ The `createTask` gRPC call is retried by webpieces' shared `RetryStrategy` — t
 `ClientRegistry.execute` the RPC clients use, with the enqueue transport default
 `RetryStrategy(5_000, 3, 500, 2, 4_000)`: 5 s per attempt, 3 retries, backoff 500 ms ×2 capped at
 4 s. Only a transient failure is retried (gRPC UNAVAILABLE, DEADLINE_EXCEEDED, RESOURCE_EXHAUSTED →
-`GrpcErrorMapper`); giving up throws a 502 `ApiRetriesExhaustedError`. Each retried attempt logs
+`GrpcErrorMapper`); giving up throws a 502 `ApiRetriesExhaustedError`. Any gRPC code the mapper
+does not recognise becomes `ApiImplementationBugError` (500, never retried): the bug is that THIS
+server does not understand the code (#1573). Each retried attempt logs
 `WARN [API-client-attempt-TRANSIENT]`. Delivery retries (Cloud Tasks re-POSTing the target) are the
 queue's `retryConfig` and are out of scope here.
 

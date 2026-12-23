@@ -1,5 +1,5 @@
 import { Request } from 'express';
-import { ApiBadRequestError, ApiImplementationError } from '@webpieces/core-util';
+import { ApiBadRequestError, ApiImplementationBugError } from '@webpieces/core-util';
 import { RequestBodyReader } from './RequestBodyReader';
 
 /**
@@ -15,7 +15,7 @@ export class StreamBodyReader implements RequestBodyReader {
     read(req: Request, maxBodyBytes: number): Promise<Buffer> {
         if (this.isConsumed(req)) {
             return Promise.reject(
-                new ApiImplementationError(
+                new ApiImplementationBugError(
                     'The request body stream was already consumed before webpieces could read it ' +
                         '(a body parser or the hosting platform read it first), and reading it again ' +
                         'would hang forever. Fix: call ' +

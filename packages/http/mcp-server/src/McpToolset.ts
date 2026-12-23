@@ -16,7 +16,7 @@ import {
 } from '@modelcontextprotocol/server';
 import {
     ApiErrorBoundary,
-    ApiImplementationError,
+    ApiImplementationBugError,
     ApiJsonSchema,
     ApiJsonSchemaValidator,
     ApiMethodInfo,
@@ -398,7 +398,7 @@ export class McpToolset {
         );
         const outputFailure = this.outputSchemas.validate(tool.outputSchema, value);
         if (outputFailure) {
-            throw new ApiImplementationError(
+            throw new ApiImplementationBugError(
                 `MCP output schema violation for ${tool.apiClass.name}.${tool.methodName}: ${outputFailure.message}`,
             );
         }
@@ -415,7 +415,7 @@ export class McpToolset {
      * service deploys on its own schedule, so a key this build does not know is its NEWER contract,
      * not a bug here — refusing it made the remote's additive change an outage of this tool. A
      * LOCAL binding's result is returned untouched: an undeclared key there is this server's own
-     * bug and stays an `ApiImplementationError` (#1055).
+     * bug and stays an `ApiImplementationBugError` (#1055).
      *
      * Each dropped path is logged ONCE per process per `Api.method` — this is the normal state for
      * the hours a release is rolling out, so a line per call would only be noise.
@@ -513,7 +513,7 @@ export class McpToolset {
     private record(value: DtoValue): Record<string, DtoValue> {
         const jsonValue = JSON.stringify(value);
         if (jsonValue === undefined) {
-            throw new ApiImplementationError('MCP structured content is not JSON serializable.');
+            throw new ApiImplementationBugError('MCP structured content is not JSON serializable.');
         }
         const parsed = JSON.parse(jsonValue) as DtoValue;
         if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {

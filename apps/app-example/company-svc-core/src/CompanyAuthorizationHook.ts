@@ -1,6 +1,6 @@
 import { injectable } from 'inversify';
 import { RequestContext } from '@webpieces/core-context';
-import { ApiForbiddenError, ApiImplementationError, WebpiecesCoreHeaders } from '@webpieces/core-util';
+import { ApiForbiddenError, ApiImplementationBugError, WebpiecesCoreHeaders } from '@webpieces/core-util';
 import { AuthorizationHook, CanonicalUserRoles, VERIFIED_MACHINE_CALLER, VerifiedMachineCaller } from '@webpieces/http-routing';
 
 export class CompanyOrganizationPolicy {
@@ -23,7 +23,7 @@ export class CompanyAuthorizationHook extends AuthorizationHook<CompanyOrganizat
             }
         }
         if (!value || typeof value !== 'object' || !('inOrg' in value) || value.inOrg !== true || Object.keys(value).length !== 1) {
-            throw new ApiImplementationError('Company CUSTOM policy requires appPolicy: {inOrg: true}.');
+            throw new ApiImplementationBugError('Company CUSTOM policy requires appPolicy: {inOrg: true}.');
         }
         return new CompanyOrganizationPolicy(true);
     }
