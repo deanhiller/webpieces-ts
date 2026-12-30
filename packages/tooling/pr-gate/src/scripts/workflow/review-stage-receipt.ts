@@ -17,6 +17,13 @@ export class ReviewStageReceipt {
     reviewPolicies: Record<string, ReviewPolicy> | undefined = {};
     authorIdentities: string[] = [];
     reviewerAgentCap = 0;
+    /**
+     * Set only when `commands.pr-gate.reviewerAgents` is size tiers (issue #1579): the measured diff, the tier
+     * it chose, and the bundle of checklists each reviewer agent was assigned. `wp-write-review` and
+     * `wp-finish-upsert-pr` refuse a verdict written by an agent that already wrote one from another bundle.
+     * Absent for the number form, which keeps today's free grouping.
+     */
+    reviewerSizing?: import('./reviewer-sizing').ReviewerSizing;
     evidenceContracts: Record<string, string> | undefined = {};
     headSha: string; // historical SHA the fixed roster was briefed on
     buildHeadSha: string; // current SHA the merge validation and build evidence apply to
@@ -169,6 +176,9 @@ export class ReviewStageReceiptService {
                 : [];
             receipt.reviewerAgentCap =
                 typeof raw['reviewerAgentCap'] === 'number' ? raw['reviewerAgentCap'] : 0;
+            receipt.reviewerSizing = raw['reviewerSizing'] as
+                | import('./reviewer-sizing').ReviewerSizing
+                | undefined;
             receipt.optionalBriefed = Array.isArray(raw['optionalBriefed'])
                 ? (raw['optionalBriefed'] as string[]).filter(
                       (id: string): boolean => typeof id === 'string',

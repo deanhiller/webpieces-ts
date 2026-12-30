@@ -298,6 +298,7 @@ export {
 export {
     ChecklistDefinition,
     ReviewerAgentPolicy,
+    ReviewerAgentTier,
     REVIEWER_AGENTS_PLACEHOLDER,
     DEFAULT_REVIEWER_AGENT_NAME,
     toChecklist,

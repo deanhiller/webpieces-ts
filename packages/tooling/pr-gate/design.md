@@ -139,6 +139,7 @@ graph TD
     ReviewerBriefingBuilder["ReviewerBriefingBuilder"]
     ReviewerIdentityResolver["ReviewerIdentityResolver"]
     ReviewerInstructionsService["ReviewerInstructionsService"]
+    ReviewerSizer["ReviewerSizer"]
     ReviewerVerdictGate["ReviewerVerdictGate"]
     RunUpdate["RunUpdate"]
     SquashSettingsEnforcer["SquashSettingsEnforcer"]
@@ -545,10 +546,13 @@ graph TD
     ReviewUpsertPrCommand --> ReviewStageReceiptService
     ReviewUpsertPrCommand --> ReviewerBriefingBuilder
     ReviewUpsertPrCommand --> ReviewerInstructionsService
+    ReviewUpsertPrCommand --> ReviewerSizer
     ReviewUpsertPrCommand --> StageOutputLog
     ReviewerBriefingBuilder --> ReviewJsonService
     ReviewerIdentityResolver --> ReviewIdentityStampService
     ReviewerInstructionsService --> ReviewJsonService
+    ReviewerSizer --> GeneratedArtifactRegistry
+    ReviewerSizer --> GitExec
     ReviewerVerdictGate --> ChecklistInstructionsService
     ReviewerVerdictGate --> ReviewJsonService
     RunUpdate --> AiBranchName

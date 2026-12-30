@@ -247,6 +247,11 @@ export class ReviewPolicyGate {
         const reader = new ReviewContractSelection();
         for (const activeRound of new Set(records.map((entry): number => entry.round))) {
             const snapshot = reader.receipt(anchor, activeRound);
+            this.assertBundles(
+                snapshot,
+                activeRound,
+                records.filter((entry): boolean => entry.round === activeRound),
+            );
             if (snapshot['reviewPolicyVersion'] !== 1) continue;
             const pools = new ReviewPoolContract().read(snapshot['pools']);
             if (pools) {
@@ -266,6 +271,45 @@ export class ReviewPolicyGate {
             if (cap > 0 && actors.size > cap)
                 throw new InformAiError(
                     `Review round ${activeRound} uses ${actors.size} actual reviewer contexts above frozen reviewerAgents ${cap}.`,
+                );
+        }
+    }
+
+    /**
+     * Tiered `reviewerAgents` (issue #1579): the round's checklists were split into bundles, one per agent, and
+     * the split was recorded in the receipt. A reviewer context may write verdicts for ONE bundle only — a
+     * context that already submitted for agent 1's bundle and now submits for agent 2's is the wrong agent.
+     * Only identified reviewer contexts are judged (a human at a terminal has no agent id to compare), and a
+     * respawned agent finishing its own bundle is fine; the frozen cap still bounds how many contexts ran.
+     */
+    // webpieces-disable no-any-unknown -- the persisted receipt snapshot, narrowed field by field below
+    private assertBundles(snapshot: Record<string, unknown>, round: number, records: ActorVerdict[]): void {
+        const sizing = snapshot['reviewerSizing'];
+        const bundles = typeof sizing === 'object' && sizing !== null ? Reflect.get(sizing, 'bundles') : undefined;
+        if (!Array.isArray(bundles)) return;
+        const bundleOf = new Map<string, number>();
+        for (const bundle of bundles) {
+            const ids = Reflect.get(bundle, 'checklistIds');
+            const agent = Reflect.get(bundle, 'agent');
+            if (Array.isArray(ids) && typeof agent === 'number')
+                for (const id of ids) if (typeof id === 'string') bundleOf.set(id, agent);
+        }
+        const firstSeen = new Map<string, ActorVerdict>();
+        for (const record of records) {
+            const agent = bundleOf.get(record.id);
+            if (agent === undefined || record.actor.agentId === '') continue;
+            const earlier = firstSeen.get(record.actor.key());
+            if (earlier === undefined) {
+                firstSeen.set(record.actor.key(), record);
+                continue;
+            }
+            const earlierAgent = bundleOf.get(earlier.id);
+            if (earlierAgent !== agent)
+                throw new InformAiError(
+                    `Review round ${round}: "${record.id}" was assigned to reviewer agent ${agent}, but this verdict comes from the ` +
+                        `context that already submitted "${earlier.id}" for reviewer agent ${earlierAgent}. Each agent submits only ` +
+                        'its own bundle (commands.pr-gate.reviewerAgents tiers). Have the agent assigned this bundle — the one ' +
+                        'wp-review-upsert-pr named for it — review and submit it.',
                 );
         }
     }

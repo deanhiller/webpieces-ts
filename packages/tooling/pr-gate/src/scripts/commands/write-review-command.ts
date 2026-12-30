@@ -171,6 +171,7 @@ export class WriteReviewCommand {
         new ReviewContractSelection().selected(place.anchorPath, id, receipt.round);
         if (
             receipt.pools !== undefined ||
+            receipt.reviewerSizing !== undefined ||
             new ReviewContractSelection().policy(place.anchorPath, id, receipt.round)
                 .reviewerAssignment === 'dedicated'
         ) {

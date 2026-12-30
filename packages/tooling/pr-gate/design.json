@@ -1025,6 +1025,14 @@
                     "level": 3
                 },
                 {
+                    "id": "ReviewerSizer",
+                    "className": "ReviewerSizer",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/pr-gate/src/scripts/workflow/reviewer-sizing.ts",
+                    "level": 2
+                },
+                {
                     "id": "ReviewerVerdictGate",
                     "className": "ReviewerVerdictGate",
                     "kind": "class",
@@ -4654,6 +4662,15 @@
                 },
                 {
                     "from": "ReviewUpsertPrCommand",
+                    "to": "ReviewerSizer",
+                    "injection": "type",
+                    "token": "ReviewerSizer",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/reviewer-sizing.ts#ReviewerSizer",
+                    "paramName": "sizer",
+                    "paramType": "ReviewerSizer"
+                },
+                {
+                    "from": "ReviewUpsertPrCommand",
                     "to": "StageOutputLog",
                     "injection": "type",
                     "token": "StageOutputLog",
@@ -4687,6 +4704,24 @@
                     "tokenKey": "class:packages/tooling/rules-config/src/review-json.ts#ReviewJsonService",
                     "paramName": "reviewJsonService",
                     "paramType": "ReviewJsonService"
+                },
+                {
+                    "from": "ReviewerSizer",
+                    "to": "GeneratedArtifactRegistry",
+                    "injection": "type",
+                    "token": "GeneratedArtifactRegistry",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/generated-artifact-registry.ts#GeneratedArtifactRegistry",
+                    "paramName": "registry",
+                    "paramType": "GeneratedArtifactRegistry"
+                },
+                {
+                    "from": "ReviewerSizer",
+                    "to": "GitExec",
+                    "injection": "type",
+                    "token": "GitExec",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/git-exec.ts#GitExec",
+                    "paramName": "gitExec",
+                    "paramType": "GitExec"
                 },
                 {
                     "from": "ReviewerVerdictGate",

@@ -6,6 +6,7 @@ import {
     RawChecklistItem,
     REVIEWER_AGENTS_PLACEHOLDER,
     ReviewerAgentPolicy,
+    ReviewerAgentTier,
     toChecklist,
 } from './checklist-config';
 
@@ -249,6 +250,14 @@ export class PrGateConfig {
      */
     reviewDiffExclude: string[] = [];
     /**
+     * Globs naming GENERATED files that must not count toward the changed-line size that picks a reviewer
+     * tier (issue #1579). REQUIRED when `reviewerAgents` is a tier array and REJECTED when it is a number,
+     * so the [] here is only ever what a number-form config (which never measures) carries. They ADD to the
+     * built-in floor — design.json/.md/.html, the architecture artifacts, lockfiles, `reviewDiffExclude` —
+     * which no config can switch off, so one regenerated artifact cannot push a 20-line fix into the top tier.
+     */
+    generatedPatterns: string[] = [];
+    /**
      * Repo-specific places a reviewer would otherwise hunt for, as `{label, path}` — e.g.
      * `{"label":"Cloud Tasks queue names","path":"terraform/services/"}`. Resolved to absolute paths in each
      * generated instructions file; a configured-but-missing path is printed as missing, never dropped.
@@ -339,7 +348,9 @@ interface RawPrGateSection {
     reviewerAgentName?: string;
     // webpieces-disable no-any-unknown -- optional client JSON validated before building its explicit UX config
     uxReview?: unknown;
-    reviewerAgents?: number;
+    // A number, or (issue #1579) an array of size tiers. validateReviewerAgentKeys has narrowed it already.
+    reviewerAgents?: number | RawReviewerAgentTier[];
+    generatedPatterns?: string[];
     maxReviewerRounds?: number;
     gateSalt?: string;
     checklistComments?: boolean;
@@ -349,6 +360,12 @@ interface RawPrGateSection {
     reviewContextPackages?: string[];
     requireDiffEvidence?: boolean;
     devDeploy?: RawDevDeploy;
+}
+
+interface RawReviewerAgentTier {
+    maxChangedLines?: number;
+    maxChangedFiles?: number;
+    agents?: number;
 }
 
 interface RawDevDeploy {
@@ -402,12 +419,7 @@ export function buildPrGateConfig(section: unknown): PrGateConfig {
         raw.overrideReviewerAgent === true
             ? (raw.reviewerAgentName ?? '').trim()
             : DEFAULT_REVIEWER_AGENT_NAME;
-    // `reviewerAgents` is REQUIRED and validated as a nonnegative integer before this runs, so the fallback is
-    // unreachable in a loaded config and exists only to keep this total for a structure-only caller.
-    const reviewer = new ReviewerAgentPolicy(
-        agentName,
-        typeof raw.reviewerAgents === 'number' ? raw.reviewerAgents : REVIEWER_AGENTS_PLACEHOLDER,
-    );
+    const reviewer = buildReviewerAgentPolicy(agentName, raw.reviewerAgents);
     const checklists = Array.isArray(raw.checklists)
         ? raw.checklists.map(
               (item: RawChecklistItem): ChecklistDefinition => toChecklist(item, reviewer),
@@ -437,6 +449,8 @@ export function buildPrGateConfig(section: unknown): PrGateConfig {
     built.reviewDiffExclude = Array.isArray(raw.reviewDiffExclude)
         ? raw.reviewDiffExclude
         : defaults.reviewDiffExclude;
+    // Required with tiers and rejected without them (validateReviewerAgentKeys), so nothing is defaulted here.
+    built.generatedPatterns = Array.isArray(raw.generatedPatterns) ? raw.generatedPatterns : [];
     built.reviewContextPackages = Array.isArray(raw.reviewContextPackages)
         ? raw.reviewContextPackages
         : defaults.reviewContextPackages;
@@ -449,6 +463,31 @@ export function buildPrGateConfig(section: unknown): PrGateConfig {
     built.requireDiffEvidence = raw.requireDiffEvidence ?? defaults.requireDiffEvidence;
     built.devDeploy = buildDevDeployConfig(raw.devDeploy);
     return built;
+}
+
+/**
+ * The reviewer policy from `reviewerAgents`. It is REQUIRED and validated (a nonnegative integer, or tiers) before
+ * this runs, so the placeholder is unreachable in a loaded config and exists only to keep this total for a
+ * structure-only caller. The TIER form (issue #1579) holds the largest tier's count until wp-review-upsert-pr
+ * measures the diff.
+ */
+// webpieces-disable no-function-outside-class -- module-level config transform, matches buildPrGateConfig above
+function buildReviewerAgentPolicy(agentName: string, raw: number | RawReviewerAgentTier[] | undefined): ReviewerAgentPolicy {
+    const tiers = Array.isArray(raw)
+        ? raw.map(
+              (t: RawReviewerAgentTier): ReviewerAgentTier =>
+                  new ReviewerAgentTier(t.agents as number, t.maxChangedLines, t.maxChangedFiles),
+          )
+        : [];
+    const max =
+        tiers.length > 0
+            ? Math.max(...tiers.map((t: ReviewerAgentTier): number => t.agents))
+            : typeof raw === 'number'
+              ? raw
+              : REVIEWER_AGENTS_PLACEHOLDER;
+    const reviewer = new ReviewerAgentPolicy(agentName, max);
+    reviewer.tiers = tiers;
+    return reviewer;
 }
 
 /**
