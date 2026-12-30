@@ -184,7 +184,9 @@ export function writeDesignFiles(projectRootAbs: string, projectRoot: string, gr
         ['design.html', generateDesignHTML(graph, architectureBackHref(projectRoot))],
     ]);
     const warnings: string[] = [];
-    for (const [name, content] of contents) {
+    for (const entry of contents.entries()) {
+        const name = entry[0];
+        const content = entry[1];
         fs.writeFileSync(path.join(projectRootAbs, name), content);
         const bytes = Buffer.byteLength(content, 'utf-8');
         if (bytes > DESIGN_FILE_WARN_BYTES) {

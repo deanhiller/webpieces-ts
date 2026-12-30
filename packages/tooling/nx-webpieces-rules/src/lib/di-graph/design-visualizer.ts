@@ -198,6 +198,7 @@ function graphLiteral(graph: DiGraph): string {
  * same wpRootTree / wpDesignDot code node runs (design-graph-script.ts) — the page never carries one
  * pre-rendered DOT digraph per root, which repeated every shared service once per root (#1576).
  */
+// webpieces-disable no-function-outside-class -- pure emitter helper, matching every sibling in this file
 function renderScript(graph: DiGraph): string {
     return `
         const designGraph = ${graphLiteral(graph)};
