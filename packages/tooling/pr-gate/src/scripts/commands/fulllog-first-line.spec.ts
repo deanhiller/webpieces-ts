@@ -99,7 +99,7 @@ describe('wp-build names its FullLog first, inside the worktree (issue #1393)', 
         });
 
         output = CapturedOutput.start();
-        await feature.container.get(BuildCommand).run(new BuildOptions(QueuePriority.NORMAL, new WorkTicket('gh', '1491')));
+        await feature.container.get(BuildCommand).run(new BuildOptions(QueuePriority.NORMAL, new WorkTicket('gh', '1491'), []));
         output.stop();
 
         expect(firstLineWhileRunning).toBe(`FullLog : ${expected}`);

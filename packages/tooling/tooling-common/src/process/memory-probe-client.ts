@@ -46,7 +46,9 @@ const UNKNOWN_RATES = new SwapRates(null, null);
  *   • Linux — `cat /proc/meminfo /proc/pressure/memory`: MemTotal, MemAvailable, SwapTotal, SwapFree, and
  *     the PSI averages when the kernel has them (an older kernel without PSI is pressure UNKNOWN).
  *   • anything else, or any answer that does not parse — null. A broken probe never fails a build.
- *   • the whole process table (#1495) — `ps -A -o pid=,ppid=,rss=,etime=,args=` on both, see `processes`.
+ *   • the whole process table (#1495) — `ps -A -o pid=,ppid=,rss=,etime=,args=` on both, see `processes`;
+ *     on macOS each row's memory is then replaced by its phys_footprint from ONE `top -l 1 -stats pid,mem`
+ *     (#1578), so compressed memory counts. A row `top` did not report, or a `top` that failed, keeps RSS.
  *   • (#1527) swap RATES — the cumulative `Swapouts:` / `Swapins:` pages of the same `vm_stat` (and its
  *     "Pages occupied by compressor"), or Linux's `pswpout` / `pswpin` from `/proc/vmstat` with the page
  *     size `getconf PAGESIZE` prints, read once. The rate is the delta since the PREVIOUS reading over the
@@ -71,18 +73,51 @@ export class MemoryProbeClient extends MemoryProbeApi {
      * is `[[dd-]hh:]mm:ss`, and `args` comes last because it holds spaces). A few milliseconds — cheap enough
      * for the build daemon's 10 s tick (#1495), which reads every build's tree from this one answer.
      */
-    override async processes(): Promise<ProcessRowDto[] | null> {
+    override processes(): Promise<ProcessRowDto[] | null> {
+        return this.processesOn(process.platform);
+    }
+
+    /** The process table for one platform — `processes()` passes the running one. */
+    async processesOn(platform: NodeJS.Platform): Promise<ProcessRowDto[] | null> {
         const ps = await this.native.run('ps', ['-A', '-o', 'pid=,ppid=,rss=,etime=,args=']);
         if (!ps.ok) return null;
+        const footprint = platform === 'darwin' ? await this.darwinFootprints() : new Map<number, number>();
         const rows: ProcessRowDto[] = [];
         for (const line of ps.stdout.split('\n')) {
             const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/.exec(line);
             if (match === null) continue;
+            const pid = Number.parseInt(match[1], 10);
+            const rssMb = Math.round(Number.parseInt(match[3], 10) / 1024);
             rows.push(new ProcessRowDto(
-                Number.parseInt(match[1], 10), Number.parseInt(match[2], 10),
-                Math.round(Number.parseInt(match[3], 10) / 1024), this.elapsedSeconds(match[4]), match[5].trim()));
+                pid, Number.parseInt(match[2], 10), footprint.get(pid) ?? rssMb, this.elapsedSeconds(match[4]), match[5].trim()));
         }
         return rows.length === 0 ? null : rows;
+    }
+
+    /**
+     * (#1578) Every process's phys_footprint in MB, from ONE `top -l 1 -stats pid,mem` — the MEM column is the
+     * footprint (compressed memory included), printed as `512M`, `1024K`, `2G`, sometimes with a trailing
+     * `+`/`-`. Empty when `top` fails: the rows then keep RSS, never a guess.
+     */
+    private async darwinFootprints(): Promise<Map<number, number>> {
+        const footprints = new Map<number, number>();
+        const top = await this.native.run('top', ['-l', '1', '-stats', 'pid,mem']);
+        if (!top.ok) return footprints;
+        for (const line of top.stdout.split('\n')) {
+            const match = /^\s*(\d+)\s+([\d.]+)([BKMGT])[+-]?\s*$/.exec(line);
+            if (match === null) continue;
+            footprints.set(Number.parseInt(match[1], 10), Math.round(Number.parseFloat(match[2]) * this.unitMb(match[3])));
+        }
+        return footprints;
+    }
+
+    // `top`'s MEM unit suffix as MB.
+    private unitMb(unit: string): number {
+        if (unit === 'T') return 1024 * 1024;
+        if (unit === 'G') return 1024;
+        if (unit === 'M') return 1;
+        if (unit === 'K') return 1 / 1024;
+        return 1 / BYTES_PER_MB;
     }
 
     // `ps`'s etime: `mm:ss`, `hh:mm:ss` or `dd-hh:mm:ss`. 0 for anything else.

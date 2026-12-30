@@ -619,10 +619,11 @@ describe('runBash end-to-end — a RESIDENT agent in a skewed worktree (the meas
         expect(runBash('pnpm build', dirs.resident, 'guards', 'claude-code')).toBeNull();
         // NOT `pnpm test`: at a workspace root that is the whole suite, so on a machine that has opted
         // into whole-repo-build-guard it would be refused for its SCOPE — which has nothing to do with
-        // skew and would make this test pass or fail by reading someone's ~/.webpieces/config.json. A
-        // narrowed run is the honest probe, and it is allowed either way.
+        // skew and would make this test pass or fail by reading someone's ~/.webpieces/config.json. ONE
+        // spec file is the honest probe: a directory run is refused for bypassing the build daemon
+        // (unqueued-build-guard, #1577), which is likewise about scope and not about skew.
         expect(
-            runBash('pnpm exec vitest run packages/core', dirs.resident, 'guards', 'claude-code'),
+            runBash('pnpm exec vitest run packages/core/src/a.spec.ts', dirs.resident, 'guards', 'claude-code'),
         ).toBeNull();
     });
 

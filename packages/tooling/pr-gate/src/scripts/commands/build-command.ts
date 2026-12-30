@@ -3,6 +3,7 @@ import { injectable, bindingScopeValues } from 'inversify';
 
 import { QueuePriority } from '../buildd/build-daemon-protocol';
 import { BuildAffected, BuildGateOptions, QUEUE_PLACE_FIFO } from '../workflow/build-affected';
+import { ScopedBuildCommand } from '../workflow/scoped-build-command';
 import { BUILD_STAGE } from '../workflow/build-gate-log';
 import { WorkTicket } from '../workflow/work-ticket';
 
@@ -19,18 +20,25 @@ import { WorkTicket } from '../workflow/work-ticket';
  * not touch the command, and it must never grow a field that does: `wp-build` runs
  * `commands.pr-gate.buildCommand` verbatim, and a flag that changed the command would make it a different build
  * from the one the PR gate runs — which is the exact drift this bin exists to delete.
+ *
+ * `scopedCommand` (#1577) is everything after `--` in `wp-build <tracker> <number> -- <command>`: an nx or
+ * vitest command to run INSTEAD of `commands.pr-gate.buildCommand`, verbatim, through the same gate. [] runs
+ * the configured build. It is a different build from the PR gate's on purpose, and it is never recorded as
+ * gate verification (wp-build records none at all — only stage ② does).
  */
 export class BuildOptions {
     priority: QueuePriority;
     ticket: WorkTicket;
+    scopedCommand: string[];
 
     // REQUIRED, no default. A defaulted parameter would keep a call site compiling unchanged if this class ever
     // grew another field — silently meaning "NORMAL" at a call site that was never revisited. That is the same
     // argument HomeConfig's constructor makes about its own required parameters; a defaulted parameter is
     // exactly the shim this repo does not ship.
-    constructor(priority: QueuePriority, ticket: WorkTicket) {
+    constructor(priority: QueuePriority, ticket: WorkTicket, scopedCommand: string[]) {
         this.priority = priority;
         this.ticket = ticket;
+        this.scopedCommand = scopedCommand;
     }
 }
 
@@ -75,6 +83,7 @@ export class BuildCommand {
     constructor(
         private readonly buildAffected: BuildAffected,
         private readonly repoRootFinder: RepoRootFinder,
+        private readonly scopedBuildCommand: ScopedBuildCommand,
     ) {}
 
     run(opts: BuildOptions): Promise<void> {
@@ -90,6 +99,7 @@ export class BuildCommand {
     // admit it inside runBuildGate. The old "too many concurrent builds" refusal is gone with the file queue.
     private runGate(opts: BuildOptions, stream: boolean): Promise<void> {
         const repoRoot = this.repoRootFinder.resolveRepoRoot(process.cwd());
+        if (opts.scopedCommand.length > 0) return this.runScoped(repoRoot, opts);
         // runBuildGate announces the resolved command, runs it, and throws CliExitError on failure so
         // runMain owns the exit — the same three things it does for stage ② and stage ③. It also writes
         // this build's START/DONE pair to the ledger.
@@ -105,5 +115,24 @@ export class BuildCommand {
         return stream
             ? this.buildAffected.runBuildGateStreaming(repoRoot, gateOptions)
             : this.buildAffected.runBuildGate(repoRoot, gateOptions);
+    }
+
+    /**
+     * `wp-build <tracker> <number> -- <command>` (#1577): the caller's nx/vitest command through the SAME gate
+     * and the SAME stage, so it waits for the build daemon, carries the `wp-<tracker>-<number>` process name and
+     * ledger rows, and writes the same `build.log` (the previous run kept as `build.log.bak`).
+     */
+    private async runScoped(repoRoot: string, opts: BuildOptions): Promise<void> {
+        const scoped = this.scopedBuildCommand.resolve(repoRoot, opts.scopedCommand, opts.ticket.args);
+        const gateOptions = new BuildGateOptions(
+            '🛠️  wp-build (your command, verbatim)',
+            `pnpm wp-build ${opts.ticket.args} -- ${scoped.typed}`,
+            'Build failed.',
+            BUILD_STAGE,
+            QUEUE_PLACE_FIFO,
+            opts.ticket,
+            opts.priority,
+        );
+        return this.buildAffected.runScopedBuildGate(repoRoot, scoped.command, scoped.notice, gateOptions);
     }
 }

@@ -142,6 +142,7 @@ graph TD
     ReviewerSizer["ReviewerSizer"]
     ReviewerVerdictGate["ReviewerVerdictGate"]
     RunUpdate["RunUpdate"]
+    ScopedBuildCommand["ScopedBuildCommand"]
     SquashSettingsEnforcer["SquashSettingsEnforcer"]
     StageOutputLog["StageOutputLog"]
     StartPushDevCommand["StartPushDevCommand"]
@@ -200,6 +201,7 @@ graph TD
     BuildArtifactGate --> GitExec
     BuildCommand --> BuildAffected
     BuildCommand --> RepoRootFinder
+    BuildCommand --> ScopedBuildCommand
     BuildDaemonClient --> BuildDaemonHostApi
     BuildDaemonClient --> BuildDaemonVersion
     BuildDaemonClient --> DotWebpieces
@@ -559,6 +561,8 @@ graph TD
     RunUpdate --> MergeEnd
     RunUpdate --> MergeStart
     RunUpdate --> MergeState
+    ScopedBuildCommand --> BuildAffected
+    ScopedBuildCommand --> GitProcessApi
     SquashSettingsEnforcer --> NativeProcessApi
     StageOutputLog --> GateLogFile
     StartPushDevCommand --> AiBranchName

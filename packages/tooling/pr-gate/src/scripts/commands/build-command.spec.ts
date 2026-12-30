@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { RepoRootFinder } from '@webpieces/rules-config';
 
 import { BuildCommand, BuildOptions } from './build-command';
+import { ScopedBuildCommand } from '../workflow/scoped-build-command';
 import { QueuePriority } from '../buildd/build-daemon-protocol';
 import { BuildAffected, BuildGateOptions, QUEUE_PLACE_FIFO } from '../workflow/build-affected';
 import { BUILD_STAGE, REVIEW_STAGE, FINISH_STAGE } from '../workflow/build-gate-log';
@@ -41,7 +42,9 @@ function harness(): Harness {
     } as unknown as BuildAffected;
     // webpieces-disable no-any-unknown -- ditto; only resolveRepoRoot is exercised
     const roots = { resolveRepoRoot: (): string => '/repo' } as unknown as RepoRootFinder;
-    return new Harness(new BuildCommand(gate, roots), gate, calls);
+    // webpieces-disable no-any-unknown -- ditto; a configured (unscoped) build never reaches the scoped resolver
+    const scoped = {} as unknown as ScopedBuildCommand;
+    return new Harness(new BuildCommand(gate, roots, scoped), gate, calls);
 }
 
 /**
@@ -49,7 +52,7 @@ function harness(): Harness {
  * there is no bare `new BuildOptions()` to drift against it.
  */
 function unforced(): BuildOptions {
-    return new BuildOptions(QueuePriority.NORMAL, new WorkTicket('gh', '1491'));
+    return new BuildOptions(QueuePriority.NORMAL, new WorkTicket('gh', '1491'), []);
 }
 
 describe('wp-build runs the project build through the ONE shared gate', () => {
@@ -125,7 +128,7 @@ describe('wp-build waits for the build daemon instead of refusing', () => {
      */
     it('--priority EMERGENCY changes only the priority, with the identical gate options otherwise', async () => {
         const urgent = harness();
-        await urgent.command.run(new BuildOptions(QueuePriority.EMERGENCY, new WorkTicket('gh', '1491')));
+        await urgent.command.run(new BuildOptions(QueuePriority.EMERGENCY, new WorkTicket('gh', '1491'), []));
         const normal = harness();
         await normal.command.run(unforced());
         expect(urgent.calls[0].priority).toBe(QueuePriority.EMERGENCY);

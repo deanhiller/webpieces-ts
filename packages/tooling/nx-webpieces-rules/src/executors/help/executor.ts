@@ -45,8 +45,8 @@ export default async function helpExecutor(
     console.log('    nx run-many --target=validate-no-file-import-cycles --all # Check all projects');
     console.log('');
     console.log('  Per-project CI target (lint + build + test):');
-    console.log('    nx run <project>:ci                    # Run lint, build, test together');
-    console.log('    nx run-many --target=ci --all          # Run ci for all projects');
+    console.log('    pnpm wp-build <tracker> <number> -- nx run <project>:ci   # lint, build, test together, through the build daemon');
+    console.log('    pnpm wp-build <tracker> <number>                          # the PR gate\'s own build (affected projects)');
     console.log('');
     console.log('    Execution order (test waits for build via targetDefaults):');
     console.log('    ci (nx:noop)');

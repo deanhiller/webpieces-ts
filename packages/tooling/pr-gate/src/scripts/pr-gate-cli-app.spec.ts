@@ -171,6 +171,15 @@ describe('PrGateCliApp — published command boundary', () => {
         expect(call.mock.calls[1][0].priority).toBe('NORMAL');
     });
 
+    it('passes everything after -- to wp-build as the scoped command, verbatim (#1577)', async (): Promise<void> => {
+        const call = vi.spyOn(PrGateApp.prototype, 'build').mockResolvedValue(undefined);
+        const result = await driver.run('wp-build', ['gh', '1577', '--', 'nx', 'run', 'a:ci', '--help']);
+        expect(result.exit.code).toBeNull();
+        expect(call.mock.calls[0][0].scopedCommand).toEqual(['nx', 'run', 'a:ci', '--help']);
+        await driver.run('wp-build', ['gh', '1577']);
+        expect(call.mock.calls[1][0].scopedCommand).toEqual([]);
+    });
+
     it('refuses a misspelled --priority, and the deleted --force, without building (#1508)', async (): Promise<void> => {
         const call = vi.spyOn(PrGateApp.prototype, 'build').mockResolvedValue(undefined);
         const typo = await driver.run('wp-build', ['gh', '1508', '--priority', 'URGENT']);

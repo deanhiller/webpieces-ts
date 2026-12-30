@@ -251,6 +251,19 @@ describe('whole-repo-build-guard message', () => {
         expect(guard().fixHint.mainMessage).toContain('pnpm wp-build');
     });
 
+    /**
+     * #1577: "Narrower still: pnpm nx run <project>:ci" taught agents to bypass the build daemon — ~20 GB of
+     * unadmitted builds in one measured incident. The narrower form is now the same command through wp-build.
+     */
+    it('teaches the narrower build through wp-build, never a bare nx run <project>:ci', () => {
+        const g = guard();
+        const message = g.check(ctx('pnpm run build-all'))[0].message ?? '';
+        for (const text of [message, g.fixHint.mainMessage]) {
+            expect(text).toContain('pnpm wp-build <tracker> <number> -- nx run <project>:ci');
+            expect(text).not.toMatch(/(^|[:,]\s+)pnpm nx run <project>:ci/m);
+        }
+    });
+
     it('stays short — a guard message is read mid-task, not studied', () => {
         const message = guard().check(ctx('pnpm run build-all'))[0].message ?? '';
         expect(message.split('\n').length).toBeLessThanOrEqual(8);
