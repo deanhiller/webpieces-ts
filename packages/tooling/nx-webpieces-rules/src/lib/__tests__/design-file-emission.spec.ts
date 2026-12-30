@@ -17,7 +17,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import { removeDesignFiles, writeDesignFiles } from '../../executors/di-graph-generate/executor';
-import { DiDesign, DiGraph } from '../di-graph/model';
+import { DiGraph, DiNode, DiRoot } from '../di-graph/model';
 
 
 const DESIGN_FILES = ['design.json', 'design.md', 'design.html'];
@@ -32,7 +32,8 @@ function emptyGraph(): DiGraph {
 // A graph with one real root — the shape a webpieces service produces.
 function realGraph(): DiGraph {
     const graph = new DiGraph('real-service');
-    graph.designs.push(new DiDesign('MyApp', 'controller', `${PROJECT_ROOT}/src/my-app.ts`));
+    graph.roots.push(new DiRoot('MyApp', 'controller', `${PROJECT_ROOT}/src/my-app.ts`));
+    graph.nodes.push(new DiNode('MyApp', 'MyApp', 'controller', 'singleton', `${PROJECT_ROOT}/src/my-app.ts`));
     return graph;
 }
 
@@ -79,11 +80,30 @@ describe('design file emission — a project WITH a design root', () => {
         expect(present()).toEqual(DESIGN_FILES);
     });
 
-    it('writes a design.json whose designs[] is non-empty — what makes the arch box clickable', (): void => {
+    it('writes a normalized design.json (schemaVersion 3) whose roots[] is non-empty — what makes the arch box clickable', (): void => {
         writeDesignFiles(projectRootAbs, PROJECT_ROOT, realGraph());
+        const text = fs.readFileSync(path.join(projectRootAbs, 'design.json'), 'utf-8');
         // webpieces-disable no-any-unknown -- the file we just serialized, narrowed on the next line
-        const parsed = JSON.parse(fs.readFileSync(path.join(projectRootAbs, 'design.json'), 'utf-8')) as { designs: unknown[] };
-        expect(parsed.designs.length).toBe(1);
+        const parsed = JSON.parse(text) as { schemaVersion: number; roots: unknown[]; nodes: unknown[]; edges: unknown[]; designs?: unknown };
+        expect(parsed.schemaVersion).toBe(3);
+        expect(parsed.roots.length).toBe(1);
+        expect(parsed.nodes.length).toBe(1);
+        expect(parsed.edges).toEqual([]);
+        expect(parsed.designs).toBeUndefined();
+        // Compact: no indentation — every line starts at column 0.
+        expect(text.split('\n').filter((line: string) => line.startsWith(' '))).toEqual([]);
+    });
+
+    it('warns in the log about a design file above the size guard, and stays quiet below it', (): void => {
+        expect(writeDesignFiles(projectRootAbs, PROJECT_ROOT, realGraph())).toEqual([]);
+
+        const huge = realGraph();
+        // ~4 MB of nodes: well past the 3 MB guard.
+        for (let i = 0; i < 20000; i++) {
+            huge.nodes.push(new DiNode(`Service${i}`, `Service${i}`, 'class', 'singleton', `${PROJECT_ROOT}/src/${'deep/'.repeat(20)}service-${i}.ts`));
+        }
+        const warnings = writeDesignFiles(projectRootAbs, PROJECT_ROOT, huge);
+        expect(warnings.some((w: string) => w.includes(`${PROJECT_ROOT}/design.json is `) && w.includes('warning above 3 MB'))).toBe(true);
     });
 
     it('writes a design.html whose boxes carry the shared floating node menu', (): void => {

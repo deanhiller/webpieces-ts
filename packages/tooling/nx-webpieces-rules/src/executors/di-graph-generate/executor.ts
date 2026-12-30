@@ -5,12 +5,15 @@
  * (constructor injection from controllers — or library top-of-DAG classes —
  * down to leaves) and writes three checked-in files at the project root:
  *
- *   design.json — machine-readable graph (deterministic, sorted)
- *   design.md   — Mermaid diagram rendered by GitHub/IDEs in PRs
+ *   design.json — normalized graph: each node and edge once, plus the roots (deterministic, sorted)
+ *   design.md   — roots and services listed once with direct deps (+ Mermaid when small)
  *   design.html — clickable viz.js page (linked from architecture/dependencies.html)
  *
+ * Providers declared in test files (*.spec.ts, *.test.ts, *.spec-support.ts, __tests__/) never
+ * enter the graph, and a written file above DESIGN_FILE_WARN_BYTES is warned about in the log (#1576).
+ *
  * A project with NO design root writes NO files, and any stale ones are removed — see
- * writeDesignFiles for why an empty `{ "designs": [] }` is noise rather than information, and why
+ * writeDesignFiles for why an empty `{ "roots": [] }` is noise rather than information, and why
  * nothing downstream can tell "empty" from "absent".
  *
  * Runs on every build (cache:false; `ci` dependsOn this target directly).
@@ -41,7 +44,7 @@ import { createProjectProgram } from '../../lib/di-graph/program';
 import { toDesignJson } from '../../lib/di-graph/serializer';
 import { toDesignMarkdown } from '../../lib/di-graph/mermaid';
 import { generateDesignHTML } from '../../lib/di-graph/design-visualizer';
-import { DiDesign, DiGraph } from '../../lib/di-graph/model';
+import { DiGraph, DiRoot } from '../../lib/di-graph/model';
 import { toError } from '../../toError';
 
 export interface DiGraphGenerateOptions {
@@ -121,6 +124,13 @@ function architectureBackHref(projectRoot: string): string {
 
 /** The three checked-in artifacts, named once so writing and reaping can never cover different sets. */
 const DESIGN_FILES = ['design.json', 'design.md', 'design.html'];
+const MB = 1024 * 1024;
+/**
+ * The size guard (#1576). A server's design files are well under 1 MB once each node and edge is
+ * stored once; a file past this mark means the graph exploded (test doubles leaking in, a per-root
+ * copy coming back) and the build log should say so instead of a 74 MB file landing silently.
+ */
+const DESIGN_FILE_WARN_BYTES = 3 * MB;
 
 /**
  * Delete this project's design artifacts, returning the names actually removed.
@@ -144,7 +154,7 @@ export function removeDesignFiles(projectRootAbs: string): string[] {
 /**
  * Write the design artifacts — or, when there is NO design, make sure none exist.
  *
- * WHY AN EMPTY GRAPH WRITES NOTHING: `{ "designs": [] }` carries no information, and every project
+ * WHY AN EMPTY GRAPH WRITES NOTHING: `{ "roots": [] }` carries no information, and every project
  * without an Inversify/Angular DI root produced one — legacy Express services, plain libs, api-libs,
  * bundles. That is most of a monorepo carrying three committed files apiece that say nothing, showing
  * up in diffs and PR file lists forever.
@@ -152,28 +162,43 @@ export function removeDesignFiles(projectRootAbs: string): string[] {
  * This is safe because nothing downstream distinguishes "empty file" from "no file", and that is by
  * design rather than luck: `graph-metadata.ts:hasGeneratedDesign()` documents that a MISSING or
  * unparseable design.json reads as "no design", so a box's node menu gets a "View Design" item only
- * when `designs[]` is non-empty either way. `wp-design-visualize` likewise only fails when ZERO
+ * when `roots[]` is non-empty either way. `wp-design-visualize` likewise only fails when ZERO
  * design.json exist repo-wide.
  *
  * The ONE-TIME cost is a commit deleting the empty files a repo already carries — surfaced by the
  * usual "build left the tree committed" gate, exactly like any other regenerated artifact.
  */
 // webpieces-disable no-function-outside-class -- nx executor module: nx resolves a default-export function here, and every helper in this file is module-scope by that contract
-export function writeDesignFiles(projectRootAbs: string, projectRoot: string, graph: DiGraph): void {
-    if (graph.designs.length === 0) {
+export function writeDesignFiles(projectRootAbs: string, projectRoot: string, graph: DiGraph): string[] {
+    if (graph.roots.length === 0) {
         const removed = removeDesignFiles(projectRootAbs);
         const detail = removed.length > 0 ? `removed stale ${removed.join(', ')}` : 'nothing to write or remove';
         console.log(`   No DI design for this project — ${detail}`);
-        return;
+        return [];
     }
     // toDesignJson sorts the graph in place, so design.md/design.html below all
     // see the same deterministic ordering (no git churn on re-run).
-    fs.writeFileSync(path.join(projectRootAbs, 'design.json'), toDesignJson(graph));
-    fs.writeFileSync(path.join(projectRootAbs, 'design.md'), toDesignMarkdown(graph));
-    fs.writeFileSync(
-        path.join(projectRootAbs, 'design.html'),
-        generateDesignHTML(graph, architectureBackHref(projectRoot)),
-    );
+    const contents = new Map<string, string>([
+        ['design.json', toDesignJson(graph)],
+        ['design.md', toDesignMarkdown(graph)],
+        ['design.html', generateDesignHTML(graph, architectureBackHref(projectRoot))],
+    ]);
+    const warnings: string[] = [];
+    for (const entry of contents.entries()) {
+        const name = entry[0];
+        const content = entry[1];
+        fs.writeFileSync(path.join(projectRootAbs, name), content);
+        const bytes = Buffer.byteLength(content, 'utf-8');
+        if (bytes > DESIGN_FILE_WARN_BYTES) {
+            warnings.push(
+                `⚠️  ${projectRoot}/${name} is ${(bytes / MB).toFixed(1)} MB (warning above ` +
+                    `${DESIGN_FILE_WARN_BYTES / MB} MB). A design this large is usually a regression in ` +
+                    `di-graph-generate, not a real graph — see issue #1576 for the last one.`,
+            );
+        }
+    }
+    for (const warning of warnings) console.warn(warning);
+    return warnings;
 }
 
 /** The analyzer chosen for a project plus the role tag that drove the choice. */
@@ -238,7 +263,7 @@ function failsMissingDesignAnnotation(
 ): boolean {
     const missingRule = shared.rules.get(MISSING_DESIGN_RULE_NAME);
     const enforce = !missingRule || !missingRule.isOff;
-    if (enforce && graph.designs.length === 0 && (role === 'server' || role === 'app' || role === 'designed-lib')) {
+    if (enforce && graph.roots.length === 0 && (role === 'server' || role === 'app' || role === 'designed-lib')) {
         reportMissingDesignAnnotation(projectName, role);
         return true;
     }
@@ -288,15 +313,13 @@ export default async function runExecutor(
 
         writeDesignFiles(projectRootAbs, projectRoot, graph);
 
-        if (graph.designs.length > 0) {
-            const nodeCount = graph.designs.reduce((sum: number, d: DiDesign) => sum + d.nodes.length, 0);
-            const edgeCount = graph.designs.reduce((sum: number, d: DiDesign) => sum + d.edges.length, 0);
+        if (graph.roots.length > 0) {
             console.log(
                 `✅ Wrote ${projectRoot}/design.json + design.md + design.html ` +
-                    `(${graph.designs.length} design(s), ${nodeCount} node(s), ${edgeCount} edge(s))`,
+                    `(${graph.roots.length} root(s), ${graph.nodes.length} node(s), ${graph.edges.length} edge(s))`,
             );
         }
-        const unresolved = [...new Set(graph.designs.flatMap((d: DiDesign) => d.unresolved))];
+        const unresolved = [...new Set(graph.roots.flatMap((r: DiRoot) => r.unresolved))];
         if (unresolved.length > 0) {
             console.warn(`⚠️  ${unresolved.length} unresolved token(s)/type(s): ${unresolved.join(', ')}`);
         }

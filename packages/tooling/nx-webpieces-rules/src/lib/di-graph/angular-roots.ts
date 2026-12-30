@@ -10,17 +10,19 @@
  *     `provideRouter(...)`). Each route object contributes its `component` /
  *     `loadComponent` component, recursing through `children`.
  *
- * Each resolved component becomes its own `DiDesign` (one tree per root, like
- * one-design-per-controller). Roots are de-duplicated by class declaration.
+ * Each resolved component becomes one of the graph's `roots` (its tree is what it reaches, like
+ * one root per controller). Roots are de-duplicated by class declaration.
  */
 
 import * as ts from 'typescript';
 import { resolveClassDeclaration } from './bindings';
 import { relativeFile } from './token-resolver';
+import { TestSourceFilter } from './test-sources';
 
 /** Class declarations under the project root only (roots must be project-owned). */
 function isUnderProject(sourceFile: ts.SourceFile, workspaceRoot: string, projectRoot: string): boolean {
     if (sourceFile.isDeclarationFile) return false;
+    if (new TestSourceFilter().isTestSource(sourceFile.fileName)) return false;
     const prefix = projectRoot.endsWith('/') ? projectRoot : projectRoot + '/';
     return relativeFile(workspaceRoot, sourceFile).startsWith(prefix);
 }

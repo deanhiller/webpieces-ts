@@ -1,18 +1,22 @@
 /**
  * DI Design HTML Visualizer
  *
- * Builds one HTML page per project showing EVERY controller/root design as
- * its own Graphviz graph (rendered client-side with viz.js, same pipeline as
- * the architecture visualization). Output goes to tmp/webpieces/ — a view,
- * never committed (the committed artifacts are design.json/design.md).
+ * Builds one HTML page per project showing EVERY root's tree as its own
+ * Graphviz graph (rendered client-side with viz.js, same pipeline as the
+ * architecture visualization). The page embeds the normalized graph once and
+ * computes each root's DOT in the browser (design-graph-script.ts). It is the
+ * committed <projectRoot>/design.html and the tmp/webpieces/ view alike.
  */
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { DiDesign, DiGraph, DiNode } from './model';
+import { DiEdge, DiGraph, DiNode, DiRoot } from './model';
 import { sortGraph } from './serializer';
-import { generateDesignDot, isStackedNode } from './dot';
+import { DesignGraphScript } from './design-graph-script';
 import { GraphNodeMenu } from '../graph-node-menu';
+
+/** Node's handle on the one levels/DOT implementation the browser also runs. */
+const GRAPH_SCRIPT = new DesignGraphScript();
 
 /** The ONE floating-node-menu implementation, shared with architecture/dependencies.html. */
 const NODE_MENU = new GraphNodeMenu();
@@ -22,21 +26,6 @@ export class DesignVisualizationPaths {
         public readonly dotPath: string,
         public readonly htmlPath: string
     ) {}
-}
-
-class DesignGraphEntry {
-    constructor(
-        public readonly id: string,
-        public readonly dot: string,
-        /** Node ids to paint as a stack of instances (transient). Sorted, so the HTML is stable. */
-        public readonly stackedIds: string[]
-    ) {}
-}
-
-/** The transient nodes of one design, in the design's (already sorted) node order. */
-// webpieces-disable no-function-outside-class -- pure emitter helper, matching every sibling in this file
-function stackedIdsOf(design: DiDesign): string[] {
-    return design.nodes.filter((node: DiNode) => isStackedNode(node)).map((node: DiNode) => node.id);
 }
 
 function htmlEscape(text: string): string {
@@ -154,24 +143,83 @@ function menuWiringScript(): string {
     `;
 }
 
-function renderScript(entries: DesignGraphEntry[]): string {
+/** A node as the page needs it — only the fields wpDesignDot reads. Data-only. */
+class PageNode {
+    constructor(
+        public readonly id: string,
+        public readonly className: string,
+        public readonly kind: string,
+        public readonly scope: string,
+        public readonly api: string | undefined,
+    ) {}
+}
+
+/** An edge as the page needs it: just the arrow (tokens/param names stay in design.json). */
+class PageEdge {
+    constructor(
+        public readonly from: string,
+        public readonly to: string,
+    ) {}
+}
+
+class PageRoot {
+    constructor(
+        public readonly root: string,
+        public readonly rootKind: string,
+    ) {}
+}
+
+/** The slice of the normalized graph the page draws from. Data-only. */
+class PageGraph {
+    constructor(
+        public readonly nodes: PageNode[],
+        public readonly edges: PageEdge[],
+        public readonly roots: PageRoot[],
+    ) {}
+}
+
+/**
+ * The normalized graph, embedded ONCE as a JSON literal — trimmed to what drawing needs, so the page
+ * is no bigger than the per-root DOT it replaced even for a single-root server. `<` is escaped so no
+ * string inside it can close the surrounding <script> element.
+ */
+// webpieces-disable no-function-outside-class -- pure emitter helper, matching every sibling in this file
+function graphLiteral(graph: DiGraph): string {
+    const page = new PageGraph(
+        graph.nodes.map((n: DiNode) => new PageNode(n.id, n.className, n.kind, n.scope, n.api)),
+        graph.edges.map((e: DiEdge) => new PageEdge(e.from, e.to)),
+        graph.roots.map((r: DiRoot) => new PageRoot(r.root, r.rootKind)),
+    );
+    return JSON.stringify(page).replace(/</g, '\\u003c');
+}
+
+/**
+ * Each root's graph is drawn at VIEW time from the one embedded copy of the normalized graph, by the
+ * same wpRootTree / wpDesignDot code node runs (design-graph-script.ts) — the page never carries one
+ * pre-rendered DOT digraph per root, which repeated every shared service once per root (#1576).
+ */
+// webpieces-disable no-function-outside-class -- pure emitter helper, matching every sibling in this file
+function renderScript(graph: DiGraph): string {
     return `
-        const graphs = ${JSON.stringify(entries)};
+        const designGraph = ${graphLiteral(graph)};
+        ${GRAPH_SCRIPT.source()}
         ${stackScript()}
         ${menuWiringScript()}
         const viz = new Viz();
-        for (const g of graphs) {
-            viz.renderSVGElement(g.dot)
+        designGraph.roots.forEach(function (root, index) {
+            const id = 'graph-' + index;
+            const stackedIds = wpRootTree(designGraph, root.root).nodes.filter(wpIsStacked).map(function (n) { return n.id; });
+            viz.renderSVGElement(wpDesignDot(designGraph, root))
                 .then(element => {
-                    paintStacks(element, g.stackedIds);
-                    document.getElementById(g.id).appendChild(element);
+                    paintStacks(element, stackedIds);
+                    document.getElementById(id).appendChild(element);
                     wireNodeMenu(element);
                 })
                 .catch(err => {
                     console.error(err);
-                    document.getElementById(g.id).innerHTML = '<pre>' + err + '</pre>';
+                    document.getElementById(id).innerHTML = '<pre>' + err + '</pre>';
                 });
-        }
+        });
     `;
 }
 
@@ -184,22 +232,19 @@ function renderScript(entries: DesignGraphEntry[]): string {
  * dependencies.html can click back out. Omitted for the tmp view.
  */
 export function generateDesignHTML(graph: DiGraph, backHref?: string): string {
+    sortGraph(graph);
     const title = `DI Designs — ${graph.project}`;
-    const entries: DesignGraphEntry[] = [];
-    const sections: string[] = [];
     const backLink = backHref
         ? `<p class="back"><a href="${htmlEscape(backHref)}">← Back to architecture graph</a></p>`
         : '';
 
-    graph.designs.forEach((design: DiDesign, index: number) => {
-        const id = `graph-${index}`;
-        entries.push(new DesignGraphEntry(id, generateDesignDot(design), stackedIdsOf(design)));
-        sections.push(`<div class="section">
-        <h2>${htmlEscape(design.root)} — ${design.rootKind}, Level 0…${design.maxLevel}</h2>
-        <div class="meta">${htmlEscape(design.file)}</div>
-        <div id="${id}" class="graph"></div>
-    </div>`);
-    });
+    const sections = graph.roots.map(
+        (root: DiRoot, index: number) => `<div class="section">
+        <h2>${htmlEscape(root.root)} — ${root.rootKind}, Level 0…${root.maxLevel}</h2>
+        <div class="meta">${htmlEscape(root.file)}</div>
+        <div id="graph-${index}" class="graph"></div>
+    </div>`,
+    );
 
     const body =
         sections.length > 0
@@ -222,7 +267,7 @@ export function generateDesignHTML(graph: DiGraph, backHref?: string): string {
     ${pageLegend()}
     ${body}
     <script>${NODE_MENU.script()}</script>
-    <script>${renderScript(entries)}</script>
+    <script>${renderScript(graph)}</script>
 </body>
 </html>`;
 }
@@ -242,7 +287,7 @@ export function writeDesignVisualization(
         fs.mkdirSync(outputDir, { recursive: true });
     }
 
-    const allDot = graph.designs.map((design: DiDesign) => generateDesignDot(design)).join('\n');
+    const allDot = graph.roots.map((root: DiRoot) => GRAPH_SCRIPT.designDot(graph, root)).join('\n');
     const dotPath = path.join(outputDir, `design-${graph.project}.dot`);
     fs.writeFileSync(dotPath, allDot, 'utf-8');
 

@@ -5,7 +5,7 @@ import { FilterFixture } from './graph-filter-fixture';
 import { GraphFocusBrowser } from './graph-focus-browser';
 import { BRANCH_LABEL, BrowserFixture, NO_EDGES, impactScan } from './graph-browser-fixture';
 import { RuntimeHtmlPage } from '../runtime-html-page';
-import { DiDesign, DiGraph, DiNode } from '../di-graph/model';
+import { DiEdge, DiGraph, DiNode, DiRoot } from '../di-graph/model';
 import { generateDesignHTML } from '../di-graph/design-visualizer';
 import { generateRuntimeRenderModel } from '../runtime-visualizer';
 import { loadBlessedGraph } from '../graph-loader';
@@ -36,12 +36,13 @@ describe.skipIf(!process.env.WP_GRAPH_VIZ_JS)('real Viz local-file filtering', (
     it.skipIf(!process.env.WP_GRAPH_VIZ2_JS || !process.env.WP_GRAPH_VIZ2_RENDER_JS)(
         'owns pointer and keyboard menu focus on architecture, runtime and design pages',
         async () => {
-            const design = new DiDesign('Root', 'controller', 'src/Root.ts');
-            design.nodes = ['Root', 'Other'].map(
-                (name) => new DiNode(name, name, 'class', 'singleton', 'src/Root.ts', 0),
-            );
             const graph = new DiGraph('focus-fixture');
-            graph.designs = [design];
+            graph.roots = [new DiRoot('Root', 'controller', 'src/Root.ts')];
+            graph.nodes = ['Root', 'Other'].map(
+                (name: string) => new DiNode(name, name, 'class', 'singleton', 'src/Root.ts'),
+            );
+            // A root's page draws what it REACHES, so Other hangs off Root.
+            graph.edges = [new DiEdge('Root', 'Other', 'type', 'Other', 'Other', 'other', 'Other')];
             const runtime = new RuntimeHtmlPage(
                 () => FilterFixture.client('runtime-visualizer.client.ts'),
                 () => FilterFixture.client('graph-filter.client.ts'),

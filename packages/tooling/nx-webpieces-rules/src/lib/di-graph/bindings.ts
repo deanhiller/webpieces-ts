@@ -14,6 +14,7 @@
  */
 
 import * as ts from 'typescript';
+import { TestSourceFilter } from './test-sources';
 import { RuntimeClientBindings } from './runtime-client-bindings';
 import { Binding, BindingKind, DiScope } from './model';
 import { classTokenKey, relativeFile, resolveTokenKey } from './token-resolver';
@@ -56,6 +57,7 @@ export class BindingTable {
 function isAnalyzableFile(sourceFile: ts.SourceFile): boolean {
     if (sourceFile.isDeclarationFile) return false;
     if (sourceFile.fileName.includes('/node_modules/')) return false;
+    if (new TestSourceFilter().isTestSource(sourceFile.fileName)) return false;
     return true;
 }
 

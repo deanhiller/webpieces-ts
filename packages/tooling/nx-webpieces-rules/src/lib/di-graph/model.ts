@@ -1,20 +1,24 @@
 /**
  * DI Graph Model
  *
- * Data classes for the per-project Inversify dependency DAG that is generated
- * into <projectRoot>/design.json and <projectRoot>/design.md on every build.
+ * Data classes for the per-project Inversify/Angular dependency DAG that is generated into
+ * <projectRoot>/design.json, design.md and design.html on every build.
  *
- * A project's design.json is a container (`DiGraph`) holding an ARRAY of
- * per-root designs (`DiDesign`) — one self-contained downward tree per
- * @DocumentDesign class (or, for design-root-less library projects, per top-of-DAG
- * class). Each node in a design carries its `level` = BFS depth from that
- * design's root (root = level 0, its direct injections = level 1, and so on).
+ * design.json is NORMALIZED (schemaVersion 3, issue #1576): every node and every edge is stored
+ * exactly ONCE, at the top level, and `roots` lists the entry classes. A root's tree is everything
+ * reachable from `roots[].root` over `edges`. The previous shape stored one complete copy of the
+ * subgraph per root, so a service shared by ~100 Angular pages was written out ~100 times.
  *
- * All structures are classes (not interfaces) per the repo convention for
- * data-only structures.
+ * A node's LEVEL depends on which root you look from, so it is not stored: readers compute it on
+ * read (see design-graph-script.ts — the one implementation, shared by node and the browser).
+ *
+ * All structures are classes (not interfaces) per the repo convention for data-only structures.
  */
 
 import type * as ts from 'typescript';
+
+/** design.json format version. 3 = normalized nodes/edges/roots (#1576); 2 was one tree per root. */
+export const DI_GRAPH_SCHEMA_VERSION = 3;
 
 export type DiNodeKind =
     | 'controller'
@@ -54,8 +58,6 @@ export class DiNode {
     kind: DiNodeKind;
     scope: DiScope;
     file: string;
-    /** BFS depth from the design's root (root = 0). Filled in after the walk. */
-    level: number;
     /**
      * Secondary detail for constant/dynamic/unresolved leaves whose box is now
      * labeled by the declared param type (see B0): the bound expression text
@@ -67,7 +69,7 @@ export class DiNode {
      * The declared API/interface type this class was injected AS, when it differs
      * from the impl class name — e.g. injected `FirestoreAdminApi`, resolved
      * `.to(FirestoreAdminClient)`. Renderers show it as the primary box label with
-     * `className` in parens beneath. Set on first reach; omitted (not serialized)
+     * `className` in parens beneath. Set on first reach in the project-wide walk (roots in name order); omitted (not serialized)
      * for inject-by-type nodes (declared type == class) and leaves.
      */
     api?: string;
@@ -78,7 +80,6 @@ export class DiNode {
         kind: DiNodeKind,
         scope: DiScope,
         file: string,
-        level = 0,
         detail?: string,
     ) {
         this.id = id;
@@ -86,7 +87,6 @@ export class DiNode {
         this.kind = kind;
         this.scope = scope;
         this.file = file;
-        this.level = level;
         if (detail !== undefined && detail !== '') this.detail = detail;
     }
 }
@@ -123,21 +123,19 @@ export class DiEdge {
 }
 
 /**
- * One self-contained DI design tree: a single root (a @DocumentDesign, or a
- * library top-of-DAG class) and everything it injects "on down". Shared
- * dependencies are duplicated across designs — each design is its own tree so
- * it can be reviewed in isolation.
+ * One entry point of the graph: a @DocumentDesign class, an Angular entry component, or a library
+ * top-of-DAG class. Its tree is not copied here — it is everything reachable from `root` over the
+ * graph's `edges`.
  */
-export class DiDesign {
-    /** Node id of this design's root (level 0). */
+export class DiRoot {
+    /** Node id of this root (level 0 of its own tree). */
     root: string;
     rootKind: DiNodeKind;
     /** Workspace-relative posix path of the root class's file. */
     file: string;
-    /** Deepest level reached from the root (0 when the root has no injections). */
+    /** Deepest level reached from this root (0 when the root has no injections). */
     maxLevel: number;
-    nodes: DiNode[];
-    edges: DiEdge[];
+    /** Unresolved tokens/types reachable from this root, sorted and de-duplicated. */
     unresolved: string[];
 
     constructor(root: string, rootKind: DiNodeKind, file: string) {
@@ -145,25 +143,27 @@ export class DiDesign {
         this.rootKind = rootKind;
         this.file = file;
         this.maxLevel = 0;
-        this.nodes = [];
-        this.edges = [];
         this.unresolved = [];
     }
 }
 
 /**
- * The full per-project DI graph, serialized to design.json — a container over
- * one `DiDesign` per root (controller or library top-of-DAG class).
+ * The full per-project DI graph, serialized to design.json — each node and edge once, plus the
+ * list of roots.
  */
 export class DiGraph {
     schemaVersion: number;
     project: string;
-    designs: DiDesign[];
+    nodes: DiNode[];
+    edges: DiEdge[];
+    roots: DiRoot[];
 
     constructor(project: string) {
-        this.schemaVersion = 2;
+        this.schemaVersion = DI_GRAPH_SCHEMA_VERSION;
         this.project = project;
-        this.designs = [];
+        this.nodes = [];
+        this.edges = [];
+        this.roots = [];
     }
 }
 
