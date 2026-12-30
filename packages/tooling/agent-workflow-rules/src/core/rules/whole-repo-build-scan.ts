@@ -89,6 +89,27 @@ export class WholeRepoBuildHit {
     }
 }
 
+/**
+ * One PROJECT-scoped build found in a command (#1577): narrow enough for whole-repo-build-guard to allow,
+ * but still a build the machine-wide build daemon never admitted. `command` is the segment with its
+ * package-manager runner stripped (`pnpm exec nx run a:ci` → `nx run a:ci`): exactly the words
+ * `pnpm wp-build <tracker> <number> -- <command>` accepts. Data-only.
+ */
+export class ProjectBuildHit {
+    segment: string;
+    shape: string;
+    command: string;
+
+    constructor(segment: string, shape: string, command: string) {
+        this.segment = segment;
+        this.shape = shape;
+        this.command = command;
+    }
+}
+
+// A single spec FILE — the one vitest shape small enough to run bare (#1577).
+const SPEC_FILE = /\.(spec|test)\.[cm]?[jt]sx?$/;
+
 export class WholeRepoBuildScan {
     constructor(
         private readonly scanner: CommandScanner,
@@ -103,6 +124,67 @@ export class WholeRepoBuildScan {
             if (shape !== null) return new WholeRepoBuildHit(segment, shape);
         }
         return null;
+    }
+
+    /**
+     * The first segment that builds or tests a PROJECT (or a directory, or the affected set) without the
+     * build daemon — the shapes unqueued-build-guard refuses (#1577). A segment that is a WHOLE-repo build
+     * is not reported here: whole-repo-build-guard owns that refusal, and one segment gets one refusal.
+     *
+     *   HIT      `nx run <p>:<build target>`, `nx <build target> <p>`, `nx run-many … -p …`,
+     *            `nx affected … --base=…`, `vitest run <directory>`, `vitest run --project <p>`
+     *   ALLOWED  ONE spec file (`vitest run path/x.spec.ts`), every regeneration target, anything run
+     *            through `wp-build` (its program is `wp-build`, never `nx`), and every non-build command
+     */
+    firstProjectBuildHit(command: string): ProjectBuildHit | null {
+        for (const segment of this.scanner.commandSegments(command)) {
+            if (this.shapeOf(segment) !== null) continue;
+            const words = this.scanner.runnerStrippedWords(segment);
+            if (words.length === 0) continue;
+            const program = this.scanner.programName(words[0]);
+            const args = words.slice(1);
+            const shape = this.projectShapeOf(program, args);
+            if (shape !== null) return new ProjectBuildHit(segment, shape, [program, ...args].join(' '));
+        }
+        return null;
+    }
+
+    private projectShapeOf(program: string, args: readonly string[]): string | null {
+        if (program === 'nx') return this.nxProjectShape(args);
+        if (program === 'vitest') return this.vitestProjectShape(args);
+        return null;
+    }
+
+    private nxProjectShape(args: readonly string[]): string | null {
+        const positional = args.filter((a: string): boolean => !a.startsWith('-'));
+        const subcommand = positional[0] ?? '';
+        if (subcommand === 'run-many') {
+            return this.buildsAnything(args, positional) ? 'nx run-many of a build target' : null;
+        }
+        if (subcommand === 'affected') {
+            return this.buildsAnything(args, positional) ? 'nx affected of a build target' : null;
+        }
+        if (subcommand === 'run') {
+            const target = (positional[1] ?? '').split(':')[1] ?? '';
+            return BUILD_TARGETS.has(target) ? `nx run of the ${target} target` : null;
+        }
+        if (subcommand === '' || NX_COMMANDS.has(subcommand)) return null;
+        return BUILD_TARGETS.has(subcommand) ? `nx ${subcommand} of a project` : null;
+    }
+
+    // Allowed only when the run names exactly ONE spec file and nothing wider.
+    private vitestProjectShape(args: readonly string[]): string | null {
+        let rest = args;
+        if (rest.length > 0 && VITEST_VERBS.has(rest[0])) rest = rest.slice(1);
+        const paths: string[] = [];
+        for (let i = 0; i < rest.length; i++) {
+            const word = rest[i];
+            if (this.hasFlag([word], '--project') || this.hasFlag([word], '--dir')) return 'vitest of a whole project';
+            if (!word.startsWith('-')) paths.push(word);
+            else if (VITEST_VALUE_FLAGS.has(word)) i++;
+        }
+        if (paths.length === 1 && SPEC_FILE.test(paths[0])) return null;
+        return paths.length > 1 ? 'vitest of several paths' : 'vitest of a directory';
     }
 
     // The whole-repo shape this segment is, or null. One dispatch per program family.

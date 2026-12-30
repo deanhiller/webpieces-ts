@@ -308,7 +308,9 @@ export class PrGateCliApp {
         if (binName === 'wp-build') {
             const args = this.parse(invocation, this.buildUsage());
             const ticket = this.workTicketArgs.parse('wp-build', args.positionals);
-            await this.app.build(new BuildOptions(await this.priorityOf(args, `pnpm wp-build ${ticket.args}`), ticket));
+            await this.app.build(
+                new BuildOptions(await this.priorityOf(args, `pnpm wp-build ${ticket.args}`), ticket, args.passthrough),
+            );
             return true;
         }
         if (binName === 'wp-build-queue') {
@@ -482,9 +484,16 @@ export class PrGateCliApp {
     private buildUsage(): CliUsage {
         return new CliUsage(
             'wp-build',
-            'Run this repo`s configured build (commands.pr-gate.buildCommand) — the same command the PR gate runs.',
+            'Run this repo`s configured build (commands.pr-gate.buildCommand) — the same command the PR gate runs — ' +
+                'or, after `--`, your own nx or vitest command through the same build daemon and build.log.',
             [this.priorityFlag()],
             TICKET_POSITIONALS,
+            new CliPositional(
+                '<command>',
+                'An nx or vitest command to run INSTEAD of the configured build, verbatim (e.g. -- nx run <project>:ci). ' +
+                    'A `nx affected` with no --base gets the configured build\'s fork-point base and --head=HEAD added, ' +
+                    'and the run says so. A scoped run never counts as the PR gate\'s verification.',
+            ),
         );
     }
 

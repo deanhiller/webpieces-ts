@@ -38,15 +38,20 @@ export class MemorySampleDto {
 }
 
 /**
- * One row of the machine's process table (#1495). Data only. `rssMb` counts shared pages once per process,
- * so a tree's sum reads high — acceptable for a safety decision. `ageSec` is how long the process has run.
+ * One row of the machine's process table (#1495). Data only. `ageSec` is how long the process has run.
+ *
+ * `memMb` (#1578) is the process's real memory: on macOS its phys_footprint — what Activity Monitor and
+ * `top -stats mem` show, COMPRESSED memory included — and RSS where the OS offers nothing better (Linux, or a
+ * macOS row `top` did not report). RSS alone undercounted badly under compression: one `nx serve` read
+ * ~0.3 GB RSS and a 5.0 GB footprint, 4.7 GB of it compressed. RSS counts shared pages once per process, so
+ * a tree's sum reads high — acceptable for a safety decision.
  */
 export class ProcessRowDto {
     // eslint-disable-next-line @typescript-eslint/max-params
     constructor(
         readonly pid: number,
         readonly ppid: number,
-        readonly rssMb: number,
+        readonly memMb: number,
         readonly ageSec: number,
         readonly command: string,
     ) {}
@@ -72,8 +77,8 @@ export abstract class MemoryProbeApi {
     abstract sample(): Promise<MemorySampleDto | null>;
 
     /**
-     * The machine's whole process table in ONE call (#1495): every process's pid, parent, resident memory,
-     * age and command line. The build daemon sums each running build's process tree from it and names the
+     * The machine's whole process table (#1495): every process's pid, parent, real memory (footprint on
+     * macOS, #1578), age and command line. The build daemon sums each running build's process tree from it and names the
      * biggest memory users in its alert — one `ps` per 10 s tick for every build, never one per build.
      * Null when this OS gave no usable answer. Never throws, for the same reason as `sample()`.
      */

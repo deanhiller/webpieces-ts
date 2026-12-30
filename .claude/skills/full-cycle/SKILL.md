@@ -142,8 +142,9 @@ Give the subagent: the task, **the ticket number from the section above** (Linea
 > if it is red. That is the authoritative verification, it is scoped to your branch's fork point, and it is the
 > same command the PR gate itself runs — so a second full build beforehand buys nothing.
 >
-> While you are writing code, use the tight loop only: one spec file (`pnpm exec vitest run <path>`) or one
-> project (`pnpm nx run <project>:ci`).
+> While you are writing code, use the tight loop only: one spec file (`pnpm exec vitest run <path/to/one.spec.ts>`,
+> the only build that runs bare) or one project through the build daemon
+> (`pnpm wp-build <tracker> <number> -- nx run <project>:ci`).
 >
 > **NEVER re-run a command to see a different slice of its output.** This is the single most wasteful
 > habit measured in real runs. One agent ran `nx run architecture:validate-code` FOUR times with no edit
@@ -159,7 +160,7 @@ Give the subagent: the task, **the ticket number from the section above** (Linea
 >
 > **Give long commands an explicit `timeout`.** The Bash default is 120s and the cap is 600s; a command
 > that exceeds it is moved to the background and you then burn many calls polling for its output (one
-> measured agent reached 406 tool calls that way, including an `echo idle` sleep). `nx run <project>:test`
+> measured agent reached 406 tool calls that way, including an `echo idle` sleep). `wp-build -- nx run <project>:test`
 > and the `wp-*` gate commands routinely exceed 120s — pass `timeout: 600000` rather than discovering it.
 > If a command genuinely needs longer than the 600s cap, wrap it in `wp-await.sh` and re-run on exit 2,
 > exactly as step 5 describes. Never poll it back by hand, and do NOT background-and-stop: a stopped

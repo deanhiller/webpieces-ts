@@ -1,12 +1,10 @@
-import { execSync } from 'child_process';
-
-import { DEFAULT_BUILD_COMMAND } from '@webpieces/rules-config';
+import { BuildCommandExpansion, DEFAULT_BUILD_COMMAND } from '@webpieces/rules-config';
+import { ExecSyncGitCapture } from './exec-sync-git-capture';
 
 import type { BashContext, Violation } from '@webpieces/hook-runtime';
 import { Violation as V } from '@webpieces/hook-runtime';
 import { BashRuleBase, EmptyRuleConfig } from '@webpieces/hook-runtime';
 import { FixHint } from '@webpieces/hook-runtime';
-import { toError } from '@webpieces/tooling-common/to-error';
 import { L0_FAULT_NONE } from '@webpieces/rules-config';
 import { logGuardDecision, GuardDecision, Verdict, MATRIX_L2_UNROWED } from '../decision-log';
 import { CommandScanner } from '@webpieces/hook-runtime';
@@ -105,8 +103,8 @@ export class WholeRepoBuildGuardRule extends BashRuleBase<EmptyRuleConfig> {
             'That command builds the WHOLE monorepo. Build only what your change affects.',
             'Build the affected projects, or one project, or one spec file — never the workspace:\n' +
             `  pnpm wp-build <tracker> <number>   # the gate's own build; runs: ${command}\n` +
-            '  pnpm nx run <project>:ci   # one project\n' +
-            '  pnpm exec vitest run <path>   # one suite',
+            '  pnpm wp-build <tracker> <number> -- nx run <project>:ci   # one project, same daemon and log\n' +
+            '  pnpm exec vitest run <path/to/one.spec.ts>   # ONE spec file runs bare',
         );
     }
 
@@ -131,8 +129,8 @@ export class WholeRepoBuildGuardRule extends BashRuleBase<EmptyRuleConfig> {
     //
     // The log note is attached to the `wp-build` line ONLY, and that placement is the whole point. A
     // `FullLog :` pointer is written by `GateLogFile.pointer`, which is reachable solely through
-    // `BuildGateLog` / `StageOutputLog` — i.e. through the gate. A bare `nx run <project>:ci` or
-    // `vitest run <path>` writes no such file, so a blanket "whichever you run" claim would send an
+    // `BuildGateLog` / `StageOutputLog` — i.e. through the gate. A bare `vitest run <one.spec.ts>`
+    // writes no such file, so a blanket "whichever you run" claim would send an
     // agent to grep a path that does not exist while this same message forbids the re-run that is its
     // only remaining option. A cure that names an artifact the command does not produce is worse than
     // no cure at all.
@@ -141,7 +139,8 @@ export class WholeRepoBuildGuardRule extends BashRuleBase<EmptyRuleConfig> {
             + `    pnpm wp-build <tracker> <number>   # runs: ${this.resolvedCommand}\n`
             + '    (its full output goes to a FILE — it prints "FullLog : <path>"; grep THAT instead of\n'
             + '     rebuilding. Never re-run a build to read a different slice of it.)\n\n'
-            + 'Narrower still: pnpm nx run <project>:ci, or pnpm exec vitest run <path>.';
+            + 'Narrower still (same build daemon, same log): pnpm wp-build <tracker> <number> -- nx run <project>:ci\n'
+            + 'One spec FILE runs bare: pnpm exec vitest run <path/to/one.spec.ts>';
     }
 
     /**
@@ -160,26 +159,7 @@ export class WholeRepoBuildGuardRule extends BashRuleBase<EmptyRuleConfig> {
      * guard may degrade its own message, never fail the tool call it is judging.
      */
     private resolvedBuildCommand(workspaceRoot: string): string {
-        const template = this.buildCommandTemplate();
-        return template.replace(/\$\(([^()]*)\)/g, (match: string, inner: string): string => {
-            const trimmed = inner.trim();
-            if (!trimmed.startsWith('git ')) return match;
-            const output = this.capture(trimmed, workspaceRoot);
-            return output === null ? match : output;
-        });
-    }
-
-    private capture(command: string, workspaceRoot: string): string | null {
-        // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
-        try {
-            return execSync(command, {
-                cwd: workspaceRoot, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'],
-            }).trim();
-        } catch (err: unknown) {
-            const error = toError(err);
-            void error;
-            return null;
-        }
+        return new BuildCommandExpansion().expand(this.buildCommandTemplate(), new ExecSyncGitCapture(workspaceRoot));
     }
 
     private allow(ctx: BashContext, reason: string): readonly Violation[] {

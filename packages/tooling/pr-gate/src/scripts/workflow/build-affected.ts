@@ -103,12 +103,12 @@ export class BuildAffected {
      * because a log file was busy.
      */
     async runBuildGate(repoRoot: string, opts: BuildGateOptions): Promise<void> {
-        return this.run(repoRoot, this.resolveBuildCommand(repoRoot), opts, false);
+        return this.run(repoRoot, this.resolveBuildCommand(repoRoot), opts, false, '');
     }
 
     /** The human escape hatch uses the same gate but follows build.log on the terminal while it runs. */
     async runBuildGateStreaming(repoRoot: string, opts: BuildGateOptions): Promise<void> {
-        return this.run(repoRoot, this.resolveBuildCommand(repoRoot), opts, true);
+        return this.run(repoRoot, this.resolveBuildCommand(repoRoot), opts, true, '');
     }
 
     /**
@@ -118,10 +118,23 @@ export class BuildAffected {
      * so a dev build fails exactly the way `wp-build` does.
      */
     async runBuildGateWith(repoRoot: string, buildCommand: string, opts: BuildGateOptions): Promise<void> {
-        return this.run(repoRoot, buildCommand, opts, false);
+        return this.run(repoRoot, buildCommand, opts, false, '');
     }
 
-    private async run(repoRoot: string, buildCommand: string, opts: BuildGateOptions, stream: boolean): Promise<void> {
+    /**
+     * `wp-build <tracker> <number> -- <command>` (#1577): the agent's own nx/vitest command, resolved by
+     * ScopedBuildCommand, through the SAME gate — daemon admission, process name, ledger rows, and the same
+     * `build.log` / `.bak`. `notice` is printed right under the command line, so a reader sees what
+     * webpieces added to the command (the fork-point base) before the build starts.
+     */
+    async runScopedBuildGate(repoRoot: string, buildCommand: string, notice: string, opts: BuildGateOptions): Promise<void> {
+        return this.run(repoRoot, buildCommand, opts, false, notice);
+    }
+
+    // eslint-disable-next-line @typescript-eslint/max-params
+    private async run(
+        repoRoot: string, buildCommand: string, opts: BuildGateOptions, stream: boolean, notice: string,
+    ): Promise<void> {
         // TWO lines on the happy path — the command, then the result. The old framing spent a banner and a
         // paragraph explaining how to reproduce a build that was about to pass anyway; that explanation is
         // only useful when the build FAILS, so it now lives solely on the failure path below.
@@ -136,6 +149,7 @@ export class BuildAffected {
         const logPath = await this.buildLog.pathFor(repoRoot, opts.stage);
         this.stageConsole.say(this.buildLog.startLine(logPath));
         this.stageConsole.say(`\n${opts.label}: ${buildCommand}\n`);
+        if (notice !== '') this.stageConsole.say(`${notice}\n`);
         const say = (text: string): void => this.stageConsole.say(text);
         const termination = await this.runAdmitted(repoRoot, buildCommand, logPath, stream, opts, say);
         const buildCode =

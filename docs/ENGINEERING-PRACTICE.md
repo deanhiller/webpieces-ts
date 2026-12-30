@@ -135,7 +135,9 @@ per policy, not one per class. `branch-state-guard` covers "may I work here, and
 current?" (don't edit on `main`, don't reason about an already-merged branch, don't `cat` a stale tree);
 `branch-creation-guard` covers which branches and worktrees may exist; `pr-lifecycle-guard` covers "do
 PRs and merges go through the gated flow?". Alongside them sits `whole-repo-build-guard`, which has no
-repo config key at all (don't build the whole monorepo — run `pnpm wp-build`). These encode process, not
+repo config key at all (don't build the whole monorepo — run `pnpm wp-build`), and its keyless sibling
+`unqueued-build-guard` (don't run a project build the build daemon never admits — run
+`pnpm wp-build <tracker> <number> -- <nx or vitest command>`; one spec file runs bare, #1577). These encode process, not
 syntax: an agent physically cannot start work in the wrong place. Configured under `hookGuards` in
 `webpieces.config.json` — except `whole-repo-build-guard`, which has no config entry at all: it is
 always on, for every tree. It began as an experiment switched per MACHINE from the optional

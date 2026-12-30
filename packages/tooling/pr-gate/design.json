@@ -1049,6 +1049,14 @@
                     "level": 2
                 },
                 {
+                    "id": "ScopedBuildCommand",
+                    "className": "ScopedBuildCommand",
+                    "kind": "class",
+                    "scope": "singleton",
+                    "file": "packages/tooling/pr-gate/src/scripts/workflow/scoped-build-command.ts",
+                    "level": 3
+                },
+                {
                     "id": "SquashSettingsEnforcer",
                     "className": "SquashSettingsEnforcer",
                     "kind": "class",
@@ -1545,6 +1553,15 @@
                     "tokenKey": "class:packages/tooling/rules-config/src/repo-root.ts#RepoRootFinder",
                     "paramName": "repoRootFinder",
                     "paramType": "RepoRootFinder"
+                },
+                {
+                    "from": "BuildCommand",
+                    "to": "ScopedBuildCommand",
+                    "injection": "type",
+                    "token": "ScopedBuildCommand",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/scoped-build-command.ts#ScopedBuildCommand",
+                    "paramName": "scopedBuildCommand",
+                    "paramType": "ScopedBuildCommand"
                 },
                 {
                     "from": "BuildDaemonClient",
@@ -4776,6 +4793,24 @@
                     "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/merge-state.ts#MergeState",
                     "paramName": "mergeState",
                     "paramType": "MergeState"
+                },
+                {
+                    "from": "ScopedBuildCommand",
+                    "to": "BuildAffected",
+                    "injection": "type",
+                    "token": "BuildAffected",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/workflow/build-affected.ts#BuildAffected",
+                    "paramName": "buildAffected",
+                    "paramType": "BuildAffected"
+                },
+                {
+                    "from": "ScopedBuildCommand",
+                    "to": "GitProcessApi",
+                    "injection": "type",
+                    "token": "GitProcessApi",
+                    "tokenKey": "class:packages/tooling/tooling-common/src/process/git-process-api.ts#GitProcessApi",
+                    "paramName": "git",
+                    "paramType": "GitProcessApi"
                 },
                 {
                     "from": "SquashSettingsEnforcer",

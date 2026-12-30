@@ -1,20 +1,13 @@
-import { MemorySampleDto, ProcessRowDto } from '@webpieces/tooling-common';
+import { MemorySampleDto } from '@webpieces/tooling-common';
 
 import * as path from 'path';
 
 import { BuildDaemonPolicy, DaemonEntry, DaemonLimits, EmergencyAdmission } from './build-daemon-policy';
 import { QueuePriority } from './build-daemon-protocol';
+import { ProcessTreeDto } from './process-forest';
 
 /** How many of the biggest memory users the alert and the status view name. */
 export const TOP_PROCESSES = 5;
-
-/** One named group of processes in the top-memory list. Mutable, local data. */
-class ProcessGroup {
-    mb = 0;
-    ageSec = 0;
-
-    constructor(readonly name: string) {}
-}
 
 /** Everything one view of the daemon shows. Data-only. */
 export class DaemonSnapshot {
@@ -32,6 +25,8 @@ export class DaemonSnapshot {
         readonly waiting: readonly DaemonEntry[],
         readonly holdReason: string,
         readonly top: readonly string[],
+        /** (#1578) One line per build tree the daemon did NOT admit — `NOT admitted: <root command> <GB> <age>`. */
+        readonly unadmitted: readonly string[],
     ) {}
 }
 
@@ -71,6 +66,13 @@ export class BuildDaemonView {
             ...(s.waiting.length === 0 ? ['- (none)'] : s.waiting.map(
                 (e: DaemonEntry, i: number): string => this.waitingLine(e, i + 1, s.nowMs))),
         ];
+        if (s.unadmitted.length > 0) {
+            lines.push('', '## Builds the daemon did not admit',
+                'Started outside `wp-build`, so nothing queued them. Their memory counts toward admission (and each one ' +
+                    'younger than 2 h takes a slot), but the daemon NEVER stops them — run builds through ' +
+                    '`pnpm wp-build <tracker> <number> -- <command>`.',
+                ...s.unadmitted.map((line: string): string => `- ${line}`));
+        }
         if (s.waiting.length > 0 && s.holdReason !== '') lines.push('', `Why the next build is not admitted: ${s.holdReason}.`);
         if (s.top.length > 0) lines.push('', `Biggest memory users: ${s.top.join(', ')}.`);
         return `${lines.join('\n')}\n`;
@@ -84,8 +86,9 @@ export class BuildDaemonView {
         const marks = `You hit ${this.policy.mark(s.limits.refuseMb)} of memory, so new builds are waiting. We start ` +
             `admitting again once memory cools down to ${this.policy.mark(s.limits.resumeMb)}. If memory reaches ` +
             `${this.policy.mark(s.limits.killMb)} we will stop builds to avoid swapping.`;
+        const outside = s.unadmitted.length === 0 ? '' : `\n\nBuilds the daemon did not admit (never stopped by it): ${s.unadmitted.join(', ')}.`;
         return `${marks}\n\n${action}.\n\nMemory: ${this.memoryLine(s)}\n${String(s.waiting.length)} build(s) waiting, ` +
-            `${String(s.running.length)} running.\n\nBiggest memory users: ${s.top.join(', ') || '(unknown)'}.`;
+            `${String(s.running.length)} running.\n\nBiggest memory users: ${s.top.join(', ') || '(unknown)'}.${outside}`;
     }
 
     /**
@@ -106,25 +109,40 @@ export class BuildDaemonView {
     }
 
     /**
-     * The biggest memory users, grouped the way a person names them: every process of one macOS app
-     * (`…/Google Chrome.app/…` and all its helpers) as that app, anything else by its command line, with its
-     * age once it has run an hour — "nx serve lang-angular 3.5 GB (21 h old)".
+     * The biggest memory users, ONE line per process TREE (#1578, see ProcessForest): an admitted build by its
+     * ticket, a build the daemon did not admit marked `NOT admitted:`, anything else by its root command (an
+     * app by its name), each with that tree's OWN age once it has run an hour — "nx serve lang-angular 5.0 GB
+     * (21 h old)".
      */
-    topProcesses(rows: readonly ProcessRowDto[] | null): string[] {
-        if (rows === null) return [];
-        const groups = new Map<string, ProcessGroup>();
-        for (const row of rows) {
-            const name = this.nameOf(row.command);
-            const group = groups.get(name) ?? new ProcessGroup(name);
-            group.mb += row.rssMb;
-            group.ageSec = Math.max(group.ageSec, row.ageSec);
-            groups.set(name, group);
-        }
-        return [...groups.values()]
-            .sort((a: ProcessGroup, b: ProcessGroup): number => b.mb - a.mb)
+    topProcesses(trees: readonly ProcessTreeDto[], running: readonly DaemonEntry[]): string[] {
+        const tickets = new Map<string, string>();
+        for (const e of running) tickets.set(e.id, e.announced.ticket || e.announced.stage);
+        return [...trees]
+            .sort((a: ProcessTreeDto, b: ProcessTreeDto): number => b.mb - a.mb)
             .slice(0, TOP_PROCESSES)
-            .map((g: ProcessGroup): string =>
-                `${g.name} ${this.policy.gb(g.mb)}${g.ageSec >= 3600 ? ` (${String(Math.floor(g.ageSec / 3600))} h old)` : ''}`);
+            .map((t: ProcessTreeDto): string => {
+                if (t.admittedId !== '') return `admitted build ${tickets.get(t.admittedId) ?? t.admittedId} ${this.policy.gb(t.mb)}`;
+                return `${t.unadmittedBuild ? 'NOT admitted: ' : ''}${this.nameOf(t.rootCommand)} ${this.policy.gb(t.mb)}${this.age(t)}`;
+            });
+    }
+
+    /** (#1578) Every build tree the daemon did not admit, biggest first — `NOT admitted: <root command> <GB> <age>`. */
+    unadmittedBuilds(trees: readonly ProcessTreeDto[]): string[] {
+        return trees
+            .filter((t: ProcessTreeDto): boolean => t.unadmittedBuild)
+            .sort((a: ProcessTreeDto, b: ProcessTreeDto): number => b.mb - a.mb)
+            .map((t: ProcessTreeDto): string =>
+                `NOT admitted: ${this.nameOf(t.rootCommand)} ${this.policy.gb(t.mb)} ${this.ageWords(t.ageSec)} old` +
+                `${t.countsTowardSlots() ? '' : ' (not taking a slot: older than 2 h)'}`);
+    }
+
+    // `7 min`, `3 h`.
+    private ageWords(sec: number): string {
+        return sec < 3600 ? `${String(Math.floor(sec / 60))} min` : `${String(Math.floor(sec / 3600))} h`;
+    }
+
+    private age(t: ProcessTreeDto): string {
+        return t.ageSec >= 3600 ? ` (${String(Math.floor(t.ageSec / 3600))} h old)` : '';
     }
 
     private nameOf(command: string): string {
@@ -133,8 +151,8 @@ export class BuildDaemonView {
         const words = command.split(/\s+/).filter((w: string): boolean => w !== '');
         if (words.length === 0) return '(unknown)';
         words[0] = words[0].split('/').pop() ?? words[0];
-        const name = words.slice(0, 4).join(' ');
-        return name.length > 48 ? `${name.slice(0, 47)}…` : name;
+        const name = words.slice(0, 5).join(' ');
+        return name.length > 72 ? `${name.slice(0, 71)}…` : name;
     }
 
     private slots(entries: readonly DaemonEntry[]): number {

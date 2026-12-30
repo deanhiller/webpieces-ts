@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { CliArgs, CliFlag, CliUsage } from './cli-args';
+import { CliArgs, CliFlag, CliPositional, CliUsage } from './cli-args';
 import { CliExitError } from './cli-exit-error';
 
 const cliArgs = new CliArgs();
@@ -178,5 +178,31 @@ describe('CliArgs — value-taking flags', () => {
 
     it('shows the value placeholder in --help', () => {
         expect(cliArgs.classify(['--help'], valueUsage).message).toContain('--resolve [<value>]');
+    });
+});
+
+// #1577: `wp-build <tracker> <number> -- <command>` — everything after `--` belongs to the passed command.
+describe('CliArgs -- passthrough', () => {
+    const withPassthrough = new CliUsage('wp-build', 'Build.', [new CliFlag('--priority', 'Level.', true)],
+        [new CliPositional('<tracker>', 'T.'), new CliPositional('<number>', 'N.')],
+        new CliPositional('<command>', 'An nx or vitest command.'));
+
+    it('collects every token after -- verbatim, never as this command\'s own flags or positionals', () => {
+        const args = cliArgs.parseArgs(['gh', '1577', '--priority', 'HIGH', '--', 'nx', 'run', 'a:ci', '--help', '-p'], withPassthrough);
+        expect(args.positionals).toEqual(['gh', '1577']);
+        expect(args.value('--priority')).toBe('HIGH');
+        expect(args.passthrough).toEqual(['nx', 'run', 'a:ci', '--help', '-p']);
+    });
+
+    it('is [] when argv carries no --', () => {
+        expect(cliArgs.parseArgs(['gh', '1577'], withPassthrough).passthrough).toEqual([]);
+    });
+
+    it('shows [-- <command>] in the usage line', () => {
+        expect(cliArgs.classify(['--help'], withPassthrough).message).toContain('Usage:  pnpm wp-build <tracker> <number> [flags] [-- <command>]');
+    });
+
+    it('still rejects -- on a command that declares no passthrough', () => {
+        expect(cliArgs.classify(['--', 'nx'], usage).exitCode).toBe(2);
     });
 });

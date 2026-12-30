@@ -84,8 +84,35 @@ verbatim, through the same resolver the PR gate's build stage uses, and prints t
 before running it — so a green result locally is evidence about the gate.
 
 Do not hand-compose a verify chain of your own, and do not add a leg to `wp-build`. Anything that must
-run on every build belongs *inside* `buildCommand`, where the gate runs it too. For the inner loop, run
-the one spec file you are changing.
+run on every build belongs *inside* `buildCommand`, where the gate runs it too.
+
+### A smaller build: `pnpm wp-build <tracker> <number> -- <nx or vitest command>`
+
+Anything narrower than the gate's build — one project, a few, a directory of specs — goes through the SAME
+command, with your own nx or vitest command after `--`:
+
+```bash
+pnpm wp-build <tracker> <number> -- nx run <project>:ci          # one project
+pnpm wp-build <tracker> <number> -- nx run-many -t test -p a b   # a couple of projects
+pnpm wp-build <tracker> <number> -- nx affected -t test          # webpieces adds the fork-point --base
+pnpm wp-build <tracker> <number> -- vitest run <directory>       # a directory of specs
+```
+
+- **Your command runs VERBATIM** — webpieces does not rewrite nx's or vitest's flags — through the same
+  build daemon, with the same `wp-<tracker>-<number>` process name and ledger rows, into the same `build.log`
+  (the previous run kept as `build.log.bak`) with the same `FullLog :` line. Only `nx` and `vitest` are
+  accepted after `--`.
+- **One addition, announced:** a `nx affected` with no `--base` gets the `--base` that
+  `commands.pr-gate.buildCommand` uses (its `$(git …)` expanded — your branch's fork point) plus
+  `--head=HEAD`, so "affected" means what the PR gate means. The run prints the final command and the line
+  `webpieces added --base=<sha> --head=HEAD …` — do NOT add a `--base` yourself. When the configured build has
+  no `--base` either, the run refuses and invents none.
+- A scoped run is never the PR gate's verification: `wp-review-upsert-pr` still builds.
+
+**ONE spec file is the only build that runs bare:** `pnpm exec vitest run <path/to/one.spec.ts>` — the
+inner loop, small enough not to need the daemon. A bare `nx run <project>:ci`, `nx test <project>`,
+`nx run-many … -p …`, `nx affected … --base=…` or `vitest run <directory>` is refused by `unqueued-build-guard`, whose
+cure is exactly the wrapped command above.
 
 ---
 
@@ -124,10 +151,12 @@ delta, and Linux has no compressor figure. They are MEASURED ONLY: the band, the
 still decided by used memory alone. A sustained swap-out rate while `usedMb=` sits below the refuse mark is
 the machine thrashing in a way the used-memory marks cannot see.
 
-`peakMb=` is the build's OWN peak memory: the resident memory of the build process and every process under
-it (nx, its workers, vitest/tsc/eslint), as the daemon's one sampler saw it every ~10 seconds; only the
-maximum is kept. It is missing when no sample was taken — a build shorter than ten seconds, or a machine
-whose `ps` gave no answer. RSS counts shared pages once per process, so it reads high.
+`peakMb=` is the build's OWN peak memory: the memory of the build process and every process under it (nx, its
+workers, vitest/tsc/eslint), as the daemon's one sampler saw it every ~10 seconds; only the maximum is kept.
+On macOS each process counts its phys_footprint — what Activity Monitor shows, COMPRESSED memory included
+(one `top -l 1 -stats pid,mem` per tick); on Linux, and for any process `top` did not report, its RSS. It is
+missing when no sample was taken — a build shorter than ten seconds, or a machine whose `ps` gave no answer.
+Shared pages count once per process, so it reads high.
 
 **`exit=` is the build's exit code; `reason=` is what says whether it was interrupted.** A `released` or
 `client-gone` row has NO `exit=` at all: nobody saw how that process ended. A `reason=tasks-failed` row
@@ -230,7 +259,12 @@ A machine at 50 GB that never reached 56 GB admits freely; one that reached 56 G
   states the three marks in plain words — "You hit 56 GB of memory, so new builds are waiting. We start
   admitting again once memory cools down to 45 GB. If memory reaches 62 GB we will stop builds to avoid
   swapping." — then which build it is stopping (or why it cannot stop one), used/total memory, how many
-  builds wait, and the biggest memory users — "Open Activity Monitor" is one click away.
+  builds wait, the biggest memory users, and every build the daemon did not admit — "Open Activity Monitor"
+  is one click away.
+- **The biggest memory users are process TREES**, one line each with that tree's OWN age: an admitted build
+  by its ticket, anything else by the command at its root (the highest ancestor below a shell — the command
+  somebody typed), an app by its name. A Claude session and its MCP servers are one tree; the agent builds it
+  ran are trees of their own.
 - **A build's processes are named `wp-<repo>` in Activity Monitor** (the main repo's directory name, so
   every worktree of one repo shares it), through an independent copy/COW clone of Node under
   `~/.webpieces/process-names-v2/<runtime>/<name>/<generation>/bin`. Runtime content keys immutable paths;
@@ -286,6 +320,12 @@ the same, it starts at once, and it stays visible in the line, the ledger and th
 human's decision, typed at the "are you a human?" prompt — never a way for an agent past a wait. An agent that
 needs its build sooner uses `--priority HIGH`.
 
-**Builds outside webpieces bypass the daemon.** A repo's own `ci:local` script, or a plain
-`nx affected` / `nx run-many` typed by hand, never goes through a `wp-*` command, so it neither waits nor
-counts — though its memory still shows in the used memory every build is admitted against.
+**Builds the daemon did not admit.** A repo's own `ci:local` script, or a plain `nx run <project>:ci` /
+`nx affected` / `vitest run` typed outside `wp-build`, never asked the daemon. The daemon still SEES it: a
+process tree rooted at an nx build target, vitest, eslint, tsc, jest or an nx run-executor that is not under an
+admitted build is listed in the status file and the alert as `NOT admitted: <root command> <GB> <age>`. Its
+memory is already in the used memory every build is admitted against, and while it is younger than 2 hours it
+also takes a slot, so the daemon never reads "2 running" while ten unqueued builds share the machine. **The
+daemon NEVER stops a build it did not admit** — it pre-empts only its own. The cure is to run it through
+`pnpm wp-build <tracker> <number> -- <command>` (above), which is also what `unqueued-build-guard` hands an
+agent that tries the bare form.

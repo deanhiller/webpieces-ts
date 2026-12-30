@@ -191,7 +191,8 @@ const prFlowBlocks = (): Map<string, string> => {
         new MemorySampleDto(65_536, 6_144, 0, 0, MEMORY_PRESSURE_WARN, null, null, null), BAND_REFUSING,
         'used 58.0 GB ≥ 56 GB refuse mark — not admitting until it cools to 45 GB',
         new DaemonLimits(20, 57_344, 46_080, 63_488, 1, ''), [entry('r1', true)], [entry('w1', false)],
-        'used 58.0 GB ≥ 56 GB refuse mark — not admitting until it cools to 45 GB', ['Google Chrome 9.1 GB']);
+        'used 58.0 GB ≥ 56 GB refuse mark — not admitting until it cools to 45 GB', ['Google Chrome 9.1 GB'],
+        ['NOT admitted: pnpm nx run lang-angular:ci 5.2 GB 7 min old']);
     rendered.set('build-daemon: full view', view.render(snapshot));
     rendered.set('build-daemon: desktop alert', view.alertText(snapshot, 'Memory reached 62.5 GB, past the 62 GB kill mark, so we are stopping builds'));
     return rendered;

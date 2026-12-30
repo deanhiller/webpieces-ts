@@ -98,7 +98,7 @@ describe('MemoryProbeClient — the whole process table in one ps (#1495)', () =
     it('reads pid, parent, MB, age in seconds and the full command line of every process', async () => {
         const native = new MockNativeProcessApi();
         native.respond('ps', PS, native.ok(TABLE));
-        expect(await new MemoryProbeClient(native, new MockTimerApi()).processes()).toEqual([
+        expect(await new MemoryProbeClient(native, new MockTimerApi()).processesOn('linux')).toEqual([
             new ProcessRowDto(1, 0, 10, 10 * 86_400 + 7_200, '/sbin/launchd'),
             new ProcessRowDto(100, 1, 100, 65, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --flag'),
             new ProcessRowDto(200, 100, 200, 7_200, 'node nx serve lang-angular'),
@@ -108,7 +108,31 @@ describe('MemoryProbeClient — the whole process table in one ps (#1495)', () =
     it('answers null when ps fails', async () => {
         const broken = new MockNativeProcessApi();
         broken.respond('ps', PS, broken.fail(1, 'ps: not permitted'));
-        expect(await new MemoryProbeClient(broken, new MockTimerApi()).processes()).toBeNull();
+        expect(await new MemoryProbeClient(broken, new MockTimerApi()).processesOn('linux')).toBeNull();
+    });
+
+    /**
+     * #1578: on macOS RSS leaves out compressed memory — one `nx serve` read ~0.3 GB RSS against a 5.0 GB
+     * footprint. Each row's memory is its phys_footprint from ONE `top -l 1 -stats pid,mem`.
+     */
+    const TOP = ['-l', '1', '-stats', 'pid,mem'];
+    it('on macOS reports each process\'s footprint from top, compressed memory included', async () => {
+        const native = new MockNativeProcessApi();
+        native.respond('ps', PS, native.ok(TABLE));
+        native.respond('top', TOP, native.ok('Processes: 3 total\nPID    MEM\n1      12M\n100    2048K+\n200    5G-\n'));
+        expect(await new MemoryProbeClient(native, new MockTimerApi()).processesOn('darwin')).toEqual([
+            new ProcessRowDto(1, 0, 12, 10 * 86_400 + 7_200, '/sbin/launchd'),
+            new ProcessRowDto(100, 1, 2, 65, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --flag'),
+            new ProcessRowDto(200, 100, 5120, 7_200, 'node nx serve lang-angular'),
+        ]);
+    });
+
+    it('on macOS keeps RSS for every row when top fails, never a guess', async () => {
+        const native = new MockNativeProcessApi();
+        native.respond('ps', PS, native.ok(TABLE));
+        native.respond('top', TOP, native.fail(1, 'top: not permitted'));
+        const rows = await new MemoryProbeClient(native, new MockTimerApi()).processesOn('darwin');
+        expect(rows?.map((r: ProcessRowDto): number => r.memMb)).toEqual([10, 100, 200]);
     });
 });
 

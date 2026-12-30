@@ -11,4 +11,5 @@ export const safeguardCatalog: readonly SafeguardDefinition[] = [
     new SafeguardDefinition('wait-spin-guard', 'fixed', 'Reject shell wait loops that spin without progress.'),
     new SafeguardDefinition('work-phase-bash-guard', 'fixed', 'While commands.start-work is ON, refuse hand-written git config writes of the work record (inert at maxDesignRounds 0).'),
     new SafeguardDefinition('whole-repo-build-guard', 'fixed', 'Refuse a whole-monorepo build and name the affected-scoped command instead.'),
+    new SafeguardDefinition('unqueued-build-guard', 'fixed', 'Refuse a project build or test run that bypasses the build daemon and name it wrapped in pnpm wp-build <tracker> <number> -- <command>.'),
 ];

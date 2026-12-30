@@ -22,6 +22,7 @@ import {
     QueuePriority, QueuePriorityReader, TakeoverMessage, UpgradeAdvice, WaitMessage, WORK_KIND_DEPLOY,
 } from './build-daemon-protocol';
 import { BuildDaemonView, DaemonSnapshot } from './build-daemon-view';
+import { AdmittedRoot, ProcessForest, ProcessTreeDto } from './process-forest';
 
 /** The ONE memory sampler's cadence (#1495). */
 export const DAEMON_TICK_MS = 10_000;
@@ -65,6 +66,9 @@ const MB_PER_GB = 1024;
 export class BuildDaemon {
     private readonly policy = new BuildDaemonPolicy();
     private readonly view = new BuildDaemonView();
+    private readonly forest = new ProcessForest();
+    /** (#1578) The last tick's process table, grouped into trees — admitted builds, unadmitted builds, the rest. */
+    private trees: ProcessTreeDto[] = [];
     private readonly versions = new ReleaseVersion();
     private readonly entries = new Map<string, DaemonEntry>();
     private readonly connections = new Set<DaemonConnection>();
@@ -310,7 +314,10 @@ export class BuildDaemon {
         if (this.stopping) return;
         this.rejectWaitingDeploys();
         const limits = this.limits();
-        const decision = this.policy.admit(this.usedMb(), limits, this.cooling, this.runningSlots(), this.waiting());
+        // (#1578) A build tree the daemon did not admit still takes a slot (and its memory is already in "used"),
+        // so the daemon never reads "2 running" while ten unqueued builds share the machine.
+        const outside = this.unadmittedSlots();
+        const decision = this.policy.admit(this.usedMb(), limits, this.cooling, this.runningSlots() + outside, this.waiting());
         for (const entry of decision.admit) {
             entry.admitted = true;
             entry.startedMs = this.timer.now();
@@ -318,7 +325,8 @@ export class BuildDaemon {
             this.log(`admit ${entry.id}`);
         }
         for (const emergency of decision.emergencies) this.alertEmergency(emergency);
-        this.holdReason = decision.holdReason;
+        this.holdReason = decision.holdReason === '' || outside === 0 ? decision.holdReason
+            : `${decision.holdReason} (${String(outside)} slot(s) held by builds the daemon did not admit — see the status file)`;
         const waiting = this.waiting();
         waiting.forEach((entry: DaemonEntry, index: number): void => {
             const wait = new WaitMessage(entry.id, index + 1, waiting.length, this.holdReason);
@@ -400,7 +408,9 @@ export class BuildDaemon {
                 `branch=${a.branch || '?'} stage=${a.stage} (id ${stopped.id}). It re-runs by itself, first in line`;
         }
         const blocked = this.policy.preempt(usedMb, limits, this.running()).blockedReason;
-        if (blocked !== '') return `${reached}, but no build can be stopped: ${blocked}`;
+        const outside = this.unadmittedMb();
+        const held = outside === 0 ? '' : `; builds the daemon did not admit hold ${this.policy.gb(outside)}, and it never stops those`;
+        if (blocked !== '') return `${reached}, but no build can be stopped: ${blocked}${held}`;
         return `${reached}, so we are stopping builds, the newest first, one every ` +
             `${String((PREEMPT_EVERY_TICKS * DAEMON_TICK_MS) / 1000)} seconds`;
     }
@@ -410,32 +420,34 @@ export class BuildDaemon {
     private async sampleNow(): Promise<void> {
         this.sample = await this.memory.sample();
         this.processes = await this.memory.processes();
+        // (#1578) Grouped into trees at every reading — on start too, so the first admission already counts the
+        // builds the daemon did not admit.
+        this.trees = this.forest.trees(this.processes,
+            this.running().map((e: DaemonEntry): AdmittedRoot => new AdmittedRoot(e.announced.pid, e.id)));
         this.cooling = this.policy.nextCooling(this.usedMb(), this.limits(), this.cooling);
     }
 
     // Every running build's process tree, summed from the ONE process table this tick read.
     private measureBuilds(): void {
-        const rows = this.processes ?? [];
-        const children = new Map<number, ProcessRowDto[]>();
-        const byPid = new Map<number, ProcessRowDto>();
-        for (const row of rows) {
-            byPid.set(row.pid, row);
-            children.set(row.ppid, [...(children.get(row.ppid) ?? []), row]);
-        }
-        for (const entry of this.running()) {
-            let mb = 0;
-            const pending = [entry.announced.pid];
-            const seen = new Set<number>();
-            while (pending.length > 0) {
-                const pid = pending.pop() ?? 0;
-                if (seen.has(pid)) continue;
-                seen.add(pid);
-                mb += byPid.get(pid)?.rssMb ?? 0;
-                pending.push(...(children.get(pid) ?? []).map((r: ProcessRowDto): number => r.pid));
-            }
+        const running = this.running();
+        // Each build's OWN subtree sum, measured per build: two builds never share a tree in practice, and
+        // summing per entry keeps one build's figure independent of how the others were attributed.
+        for (const entry of running) {
+            const mb = this.forest.subtreeMb(this.processes, entry.announced.pid);
             entry.lastMb = mb;
             entry.peakMb = Math.max(entry.peakMb, mb);
         }
+    }
+
+    // (#1578) The memory held by build trees the daemon did not admit.
+    private unadmittedMb(): number {
+        return this.trees.filter((t: ProcessTreeDto): boolean => t.unadmittedBuild)
+            .reduce((sum: number, t: ProcessTreeDto): number => sum + t.mb, 0);
+    }
+
+    // (#1578) The slots taken by build trees the daemon did not admit. Counted, shown — NEVER pre-empted.
+    private unadmittedSlots(): number {
+        return this.trees.filter((t: ProcessTreeDto): boolean => t.countsTowardSlots()).length;
     }
 
     private usedMb(): number | null {
@@ -541,7 +553,8 @@ export class BuildDaemon {
         const limits = this.limits();
         return new DaemonSnapshot(
             this.timer.now(), this.version, this.machine.pid(), this.sample, this.policy.band(this.usedMb(), limits, this.cooling),
-            this.policy.bandSentence(this.usedMb(), limits, this.cooling), limits, this.running(), this.waiting(), this.holdReason, this.view.topProcesses(this.processes));
+            this.policy.bandSentence(this.usedMb(), limits, this.cooling), limits, this.running(), this.waiting(), this.holdReason,
+            this.view.topProcesses(this.trees, this.running()), this.view.unadmittedBuilds(this.trees));
     }
 
     private writeStatus(): void {

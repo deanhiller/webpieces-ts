@@ -179,7 +179,7 @@ export class HumanPostPrCommand {
         if (answer !== 'y' && answer !== 'yes') {
             throw new CliExitError(1, 'Please answer Y or N. No PR was pushed or edited.');
         }
-        await this.buildCommand.runStreaming(new BuildOptions(QueuePriority.NORMAL, ticket));
+        await this.buildCommand.runStreaming(new BuildOptions(QueuePriority.NORMAL, ticket, []));
         return true;
     }
 

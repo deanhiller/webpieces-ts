@@ -697,7 +697,8 @@ describe('three memory marks: refuse, resume (hysteresis) and kill (#1511)', () 
             'Memory reached 62.0 GB, past the 62 GB kill mark, so we are stopping builds: stopped the newest build, ' +
             'repo-b branch=dean/b stage=')).toBe(true);
         expect(message).toMatch(/It re-runs by itself, first in line\.\n\nMemory: used 62\.0 GB of 64\.0 GB/);
-        expect(message).toContain('Biggest memory users: node nx 6.0 GB.');
+        // #1578: one line per process TREE — an admitted build's tree is named as that build, not by its command.
+        expect(message).toMatch(/Biggest memory users: admitted build \S+ 6\.0 GB\./);
         expect(message).not.toContain('HOLD');
 
         await tick();
@@ -739,6 +740,110 @@ describe('three memory marks: refuse, resume (hysteresis) and kill (#1511)', () 
             'this machine\'s 64 GB of RAM, but "buildMemoryResumeMarkGb" is 45 GB, "buildMemoryRefuseMarkGb" is 56 GB and ' +
             '"buildMemoryKillMarkGb" is 70 GB.');
         expect(text).toContain('at 62 GB the newest build is stopped');
+        await a.end();
+    });
+});
+
+/**
+ * ══ PROCESS TREES AND BUILDS THE DAEMON DID NOT ADMIT (#1578) ═════════════════════════════════════════
+ *
+ * Measured 2026-12-30: the alert named `node /Users/…/ctoteachings/m… 10.9 GB (336 h old)` — 76 unrelated
+ * processes under one cut-off label, aged by a 14-day-old MCP server — while ~20 GB of agent builds the daemon
+ * never admitted were invisible to it. Now one line per process TREE with that tree's own age, and every
+ * unadmitted build tree is named, counted toward the slots, and never stopped.
+ */
+const DAY_SEC = 86_400;
+
+/** A machine where a Claude session (14 days old, with an MCP server) ran `pnpm nx run lang-angular:ci` itself. */
+function machineWithAnUnqueuedBuild(extra: ProcessRowDto[] = []): void {
+    feature.memory.setProcesses([
+        new ProcessRowDto(500, 1, 5, 14 * DAY_SEC, '-zsh'),
+        new ProcessRowDto(501, 500, 300, 14 * DAY_SEC, 'node /Users/x/.claude/local/claude'),
+        new ProcessRowDto(502, 501, 60, 14 * DAY_SEC, 'node /Users/x/ctoteachings/mcp/firestore-ro.js'),
+        new ProcessRowDto(510, 501, 2, 420, '/bin/zsh -c pnpm nx run lang-angular:ci'),
+        new ProcessRowDto(511, 510, 100, 420, 'pnpm nx run lang-angular:ci'),
+        new ProcessRowDto(512, 511, 5 * GB, 400, 'node /x/node_modules/nx/bin/run-executor.js'),
+        new ProcessRowDto(9100, 1, 200, 60, 'node wp-build'),
+        new ProcessRowDto(9101, 9100, 3000, 50, 'node nx'),
+        ...extra,
+    ]);
+}
+
+describe('the daemon sees process TREES, and the builds it did not admit (#1578)', () => {
+    it('names one line per tree with that tree\'s OWN age, and lists the unadmitted build as NOT admitted', async () => {
+        memory(20);
+        homeConfig({ maxConcurrentBuilds: 4 });
+        feature.machine.setPid(9100);
+        machineWithAnUnqueuedBuild();
+        const a = build('a');
+        await settle();
+        await tick();
+
+        const status = fs.readFileSync(home('build-queue.status.md'), 'utf8');
+        expect(status).toContain('## Builds the daemon did not admit');
+        expect(status).toContain('- NOT admitted: pnpm nx run lang-angular:ci 5.1 GB 7 min old');
+        expect(status).toContain('the daemon NEVER stops them');
+        const top = status.split('\n').find((l: string): boolean => l.startsWith('Biggest memory users:')) ?? '';
+        expect(top).toContain('NOT admitted: pnpm nx run lang-angular:ci 5.1 GB');
+        expect(top).toMatch(/admitted build gh.1495 3\.1 GB/);
+        // The Claude session and its MCP server are ONE tree, aged by the session — not the build's age, and
+        // the build is not aged by the session.
+        expect(top).toContain('node /Users/x/.claude/local/claude 0.4 GB (336 h old)');
+        expect(top).not.toContain('lang-angular:ci 5.1 GB (');
+        await a.end();
+    });
+
+    it('counts an unadmitted build tree toward the slots, so a build waits and says why', async () => {
+        memory(20);
+        homeConfig({ maxConcurrentBuilds: 1 });
+        feature.machine.setPid(9100);
+        machineWithAnUnqueuedBuild();
+        const a = build('a');
+        await settle();
+        expect(a.runs()).toBe(0);
+        expect(await queueText()).toContain('held by builds the daemon did not admit');
+
+        // The unqueued build finishes: its tree leaves the process table, and the next tick admits.
+        feature.memory.setProcesses([new ProcessRowDto(9100, 1, 200, 60, 'node wp-build')]);
+        await tick();
+        expect(a.runs()).toBe(1);
+        await a.end();
+    });
+
+    it('does not count a stale (2 h+) build tree toward the slots, though it still names it', async () => {
+        memory(20);
+        homeConfig({ maxConcurrentBuilds: 1 });
+        feature.machine.setPid(9100);
+        feature.memory.setProcesses([
+            new ProcessRowDto(700, 1, 2, 3 * 3600, '/bin/zsh -c pnpm exec vitest run packages'),
+            new ProcessRowDto(701, 700, GB, 3 * 3600, 'node /x/node_modules/.bin/vitest run packages'),
+        ]);
+        const a = build('a');
+        await settle();
+        expect(a.runs()).toBe(1);
+        expect(await queueText()).toContain('(not taking a slot: older than 2 h)');
+        await a.end();
+    });
+
+    it('never stops a build it did not admit: at the kill mark it says who holds the memory instead', async () => {
+        memory(20);
+        homeConfig({ maxConcurrentBuilds: 4 });
+        feature.machine.setPid(9100);
+        machineWithAnUnqueuedBuild([
+            new ProcessRowDto(519, 501, 2, 300, '/bin/zsh -c pnpm exec vitest run packages/big'),
+            new ProcessRowDto(520, 519, 30 * GB, 300, 'pnpm exec vitest run packages/big'),
+        ]);
+        const a = build('a');
+        await settle();
+        memory(63);
+        await tick();
+
+        expect(output.stdout).not.toContain('this build was PRE-EMPTED');
+        expect(feature.daemon.alerts).toHaveLength(1);
+        const message = feature.daemon.alerts[0].message;
+        expect(message).toContain('builds the daemon did not admit hold 35.1 GB, and it never stops those');
+        expect(message).toContain('Builds the daemon did not admit (never stopped by it): NOT admitted: pnpm exec vitest run packages/big 30.0 GB');
+        expect(feature.daemon.alerts[0].message).not.toContain('claude 30');
         await a.end();
     });
 });

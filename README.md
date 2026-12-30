@@ -36,8 +36,8 @@ npm install
 ### Run Tests
 
 ```bash
-pnpm exec vitest run <path>            # one spec file or directory — what you want while iterating
-pnpm nx run <project>:test             # one project
+pnpm exec vitest run <path/to/one.spec.ts>                  # ONE spec file — what you want while iterating
+pnpm wp-build <tracker> <number> -- nx run <project>:test   # one project, through the build daemon
 ```
 
 A bare `pnpm test` runs every spec in the workspace. That is a once-before-the-PR command, not an
@@ -46,8 +46,8 @@ inner-loop one, and it is blocked for AI agents (see `.claude/rules/build-verifi
 ### Build
 
 ```bash
-pnpm nx affected --target=ci --base=$(git merge-base origin/main HEAD)   # affected projects only
-pnpm nx run <project>:build                                             # one project
+pnpm wp-build <tracker> <number>                                # the PR gate's own build: affected projects only
+pnpm wp-build <tracker> <number> -- nx run <project>:build      # one project, through the build daemon
 ```
 
 ## Architecture

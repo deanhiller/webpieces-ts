@@ -58,12 +58,23 @@ export class CliUsage {
     flags: CliFlag[];
     /** The positional arguments, in order. A token beyond the last declared one is rejected as unknown. */
     positionals: CliPositional[];
+    /**
+     * What everything after a bare `--` means (`wp-build <tracker> <number> -- <command>`, #1577), or null
+     * when the command takes nothing there — then `--` is an unknown argument like any other token. The
+     * tokens after `--` are never read as this command's own flags: `-- vitest --help` is vitest's help.
+     */
+    passthrough: CliPositional | null;
 
-    constructor(command: string, summary: string, flags: CliFlag[] = [], positionals: CliPositional[] = []) {
+    // eslint-disable-next-line @typescript-eslint/max-params
+    constructor(
+        command: string, summary: string, flags: CliFlag[] = [], positionals: CliPositional[] = [],
+        passthrough: CliPositional | null = null,
+    ) {
         this.command = command;
         this.summary = summary;
         this.flags = flags;
         this.positionals = positionals;
+        this.passthrough = passthrough;
     }
 }
 
@@ -79,11 +90,14 @@ export class CliArgSet {
     values: Map<string, string>;
     /** The positional tokens argv carried, in order — never more than the usage declares. */
     positionals: string[];
+    /** Every token after a bare `--`, verbatim and in order; [] when there was no `--`. */
+    passthrough: string[];
 
-    constructor(present: string[], values: Map<string, string>, positionals: string[]) {
+    constructor(present: string[], values: Map<string, string>, positionals: string[], passthrough: string[]) {
         this.present = present;
         this.values = values;
         this.positionals = positionals;
+        this.passthrough = passthrough;
     }
 
     has(flag: string): boolean {
@@ -119,6 +133,7 @@ class CliScan {
     values: Map<string, string> = new Map<string, string>();
     positionals: string[] = [];
     unknown: string[] = [];
+    passthrough: string[] = [];
 }
 
 /** Argument guard for the no-argument `wp-*` bins. */
@@ -132,15 +147,17 @@ export class CliArgs {
             return head + `Usage:  pnpm ${usage.command}\nThis command takes no arguments.`;
         }
         const names = usage.positionals.map((p: CliPositional): string => ` ${p.name}`).join('');
-        const line = `Usage:  pnpm ${usage.command}${names}${usage.flags.length === 0 ? '' : ' [flags]'}`;
+        const tail = usage.passthrough === null ? '' : ` [-- ${usage.passthrough.name}]`;
+        const line = `Usage:  pnpm ${usage.command}${names}${usage.flags.length === 0 ? '' : ' [flags]'}${tail}`;
         const label = (f: CliFlag): string => (f.takesValue ? `${f.name} [<value>]` : f.name);
+        const positionals = usage.passthrough === null ? usage.positionals : [...usage.positionals, usage.passthrough];
         const width = Math.max(
             ...usage.flags.map((f: CliFlag): number => label(f).length),
-            ...usage.positionals.map((p: CliPositional): number => p.name.length),
+            ...positionals.map((p: CliPositional): number => p.name.length),
         );
         const sections: string[] = [];
-        if (usage.positionals.length > 0) {
-            const rows = usage.positionals.map((p: CliPositional): string => `  ${p.name.padEnd(width)}  ${p.description}`);
+        if (positionals.length > 0) {
+            const rows = positionals.map((p: CliPositional): string => `  ${p.name.padEnd(width)}  ${p.description}`);
             sections.push(`Arguments:\n${rows.join('\n')}`);
         }
         if (usage.flags.length > 0) {
@@ -160,7 +177,9 @@ export class CliArgs {
      */
     classify(args: string[], usage: CliUsage): CliArgsCheck {
         if (args.length === 0) return new CliArgsCheck(true, 0, '');
-        if (args.includes('--help') || args.includes('-h')) {
+        // Only this command's OWN tokens can ask for its help: `-- vitest --help` belongs to vitest.
+        const own = this.ownTokens(args, usage);
+        if (own.includes('--help') || own.includes('-h')) {
             return new CliArgsCheck(false, 0, this.usageText(usage));
         }
         const scan = this.scan(args, usage);
@@ -180,6 +199,9 @@ export class CliArgs {
         const byName = new Map<string, CliFlag>();
         for (const flag of usage.flags) byName.set(flag.name, flag);
         const scan = new CliScan();
+        const own = this.ownTokens(args, usage);
+        scan.passthrough = args.slice(own.length + 1);
+        args = own;
         for (let i = 0; i < args.length; i += 1) {
             const token = args[i];
             const eq = token.indexOf('=');
@@ -230,7 +252,14 @@ export class CliArgs {
         const check = this.classify(args, usage);
         if (!check.ok) throw new CliExitError(check.exitCode, check.message);
         const scan = this.scan(args, usage);
-        return new CliArgSet(scan.present, scan.values, scan.positionals);
+        return new CliArgSet(scan.present, scan.values, scan.positionals, scan.passthrough);
+    }
+
+    // The tokens before a bare `--` when the usage accepts a passthrough; every token otherwise.
+    private ownTokens(args: string[], usage: CliUsage): string[] {
+        if (usage.passthrough === null) return args;
+        const at = args.indexOf('--');
+        return at < 0 ? args : args.slice(0, at);
     }
 
     /**

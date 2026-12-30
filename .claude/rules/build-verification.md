@@ -56,11 +56,18 @@ every build, it belongs *inside* `buildCommand`, where the gate runs it too.
 Tighter loops, for while you are actually writing code:
 
 ```bash
-pnpm exec vitest run <path>          # one spec file or one directory — the inner loop
-pnpm nx run <project>:test           # one project's tests
-pnpm nx run <project>:ci             # one project, full gate
-pnpm nx run-many -t ci -p a b        # a couple of projects, named explicitly
+pnpm exec vitest run <path/to/one.spec.ts>                    # ONE spec file — the inner loop, runs bare
+pnpm wp-build <tracker> <number> -- nx run <project>:test     # one project's tests
+pnpm wp-build <tracker> <number> -- nx run <project>:ci       # one project, full gate
+pnpm wp-build <tracker> <number> -- nx run-many -t ci -p a b  # a couple of projects, named explicitly
+pnpm wp-build <tracker> <number> -- vitest run <directory>    # a directory of specs
 ```
+
+Everything but the single spec file goes through `wp-build -- <command>` (issue #1577): your nx or vitest
+command runs verbatim, admitted by the machine-wide build daemon and logged to the same `build.log`. A
+`nx affected` with no `--base` gets the gate's own fork point added, and the run says so. The bare forms are
+refused by `unqueued-build-guard`, whose cure is the wrapped command — the bare `nx run <project>:ci` this
+file used to recommend is how ~20 GB of builds the daemon never saw ended up on one machine.
 
 `pnpm run build-all` (and `nx run-many` with no `-p`, `nx affected` with no `--base`, and a bare
 `pnpm exec vitest run`) is what `whole-repo-build-guard` refuses, naming `pnpm wp-build <tracker> <number>` in its place.
@@ -107,8 +114,9 @@ the one spec file you are changing.
 `wp-buildd` against the machine's used memory: it admits freely below a refuse mark, makes builds wait once
 used memory reaches it until memory cools to a resume mark, and at a kill mark stops the newest build, which
 then re-runs by itself, first in line. Nothing refuses on memory; a waiting build is not a hung one, and it starts by itself in the same command — waiting on that
-one call is the efficient option. `ci:local` and a hand-typed `nx affected` bypass the daemon; they
-neither wait nor count. **`.webpieces/instruct-ai/webpieces.buildlog.md` has the ledger's location, its
+one call is the efficient option. `ci:local` and a hand-typed `nx affected` bypass the daemon: they never
+wait, and the daemon never stops them, but it names them `NOT admitted` in its status and alert and counts
+them toward admission (#1578). **`.webpieces/instruct-ai/webpieces.buildlog.md` has the ledger's location, its
 row format, the grep recipes, the daemon's settings and status file, and the `--priority HIGH|EMERGENCY` escalation (HIGH open to agents; EMERGENCY asks "are you a human?", #1516)** — read it there, not here, for the reason in the corollary in
 `.claude/rules/no-backwards-compat.md`: a path copied into this hand-written file is exactly what goes
 stale on the next release.
