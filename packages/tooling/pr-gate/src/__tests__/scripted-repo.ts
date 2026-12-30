@@ -144,7 +144,7 @@ export class ScriptedRepo {
         return new GitResultDto(this.chain(tip).includes(sha) ? 0 : 1, '', '');
     }
 
-    /** `diff [--name-only] [--diff-filter=d] <base> [<head>]` — a pathspec is not modelled. */
+    /** `diff [--name-only|--numstat] [--diff-filter=d] [--no-renames] <base> [<head>]` — a pathspec is not modelled. */
     private diff(rest: string[]): GitResultDto {
         if (rest.includes('--')) throw new Error(`ScriptedRepo does not model a pathspec: git diff ${rest.join(' ')}`);
         const nameOnly = rest.includes('--name-only');
@@ -156,6 +156,10 @@ export class ScriptedRepo {
             .filter((file: string): boolean => before.get(file) !== after.get(file))
             .filter((file: string): boolean => !dropDeletions || after.has(file));
         if (nameOnly) return this.ok(this.lines(paths));
+        if (rest.includes('--numstat')) {
+            const count = (body: string | undefined): number => (body === undefined || body === '' ? 0 : body.replace(/\n$/, '').split('\n').length);
+            return this.ok(this.lines(paths.map((file: string): string => `${count(after.get(file))}\t${count(before.get(file))}\t${file}`)));
+        }
         return this.ok(paths.map((file: string): string => this.patch(file, before.get(file), after.get(file))).join(''));
     }
 

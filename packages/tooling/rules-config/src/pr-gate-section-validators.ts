@@ -254,6 +254,15 @@ export const REVIEWER_AGENT_NAME_KEY = 'reviewerAgentName';
 export const OVERRIDE_REVIEWER_AGENT_KEY = 'overrideReviewerAgent';
 export const REVIEWER_AGENTS_KEY = 'reviewerAgents';
 export const MAX_REVIEWER_ROUNDS_KEY = 'maxReviewerRounds';
+export const GENERATED_PATTERNS_KEY = 'generatedPatterns';
+const TIER_KEYS: readonly string[] = ['maxChangedLines', 'maxChangedFiles', 'agents'];
+const TIER_EXAMPLE =
+    `    "${REVIEWER_AGENTS_KEY}": [\n` +
+    '      { "maxChangedLines": 300, "agents": 1 },\n' +
+    '      { "maxChangedLines": 2000, "agents": 2 },\n' +
+    '      { "agents": 3 }\n' +
+    '    ],\n' +
+    `    "${GENERATED_PATTERNS_KEY}": []`;
 
 /**
  * `overrideReviewerAgent` (optional boolean, absent == false), `reviewerAgentName` (only with the override)
@@ -304,7 +313,7 @@ export function validateReviewerAgentKeys(s: Record<string, unknown>, repoRoot?:
         );
     }
     const agentKeysValid = errors.length === 0;
-    errors.push(...reviewerAgentsErrors(s, PR_GATE_BLOCK));
+    errors.push(...prGateReviewerAgentsErrors(s));
     errors.push(...maxReviewerRoundsErrors(s));
     // A disabled project never spawns this agent, so requiring its file would make `0` an incomplete opt-out.
     if (repoRoot !== undefined && agentKeysValid && s[REVIEWER_AGENTS_KEY] !== 0) {
@@ -317,6 +326,94 @@ export function validateReviewerAgentKeys(s: Record<string, unknown>, repoRoot?:
         );
     }
     return errors;
+}
+
+/**
+ * `commands.pr-gate.reviewerAgents` takes TWO forms, both permanent (issue #1579, whose acceptance criteria
+ * require the number to keep behaving exactly as before): a nonnegative integer — one fixed cap — or an array
+ * of size TIERS, where the diff's changed-line count picks the agent count. They are not two spellings of one
+ * decision: a number cannot say "1 agent on a small PR, 3 on a large one", and a tier array cannot say "0".
+ *
+ * `generatedPatterns` belongs to the tier form only: REQUIRED beside a tier array (which generated files to
+ * leave out of the measurement is the repo's call, and an unasked [] would be a default deciding it), and
+ * REJECTED beside a number, where nothing measures and the key would control nothing.
+ * Only the pr-gate block accepts tiers; `commands.start-work.reviewerAgents` stays a number.
+ */
+// webpieces-disable no-any-unknown -- the already-narrowed opaque pr-gate section; two keys are read
+// webpieces-disable no-function-outside-class -- module-level config validator, matches the rest of this file
+function prGateReviewerAgentsErrors(s: Record<string, unknown>): string[] {
+    const value = s[REVIEWER_AGENTS_KEY];
+    if (!Array.isArray(value)) {
+        const errors = reviewerAgentsErrors(s, PR_GATE_BLOCK);
+        if (GENERATED_PATTERNS_KEY in s)
+            errors.push(
+                `[pr-gate] "${GENERATED_PATTERNS_KEY}" is set but "${REVIEWER_AGENTS_KEY}" is a number, so nothing measures the ` +
+                    `diff and the key would be ignored. Either delete "${GENERATED_PATTERNS_KEY}" from commands.pr-gate in ` +
+                    `webpieces.config.json, or turn "${REVIEWER_AGENTS_KEY}" into size tiers:\n${TIER_EXAMPLE}`,
+            );
+        return errors;
+    }
+    return [...tierErrors(value), ...generatedPatternsErrors(s)];
+}
+
+// webpieces-disable no-any-unknown -- an opaque consumer JSON array, narrowed entry by entry
+// webpieces-disable no-function-outside-class -- module-level config validator, matches the rest of this file
+function tierErrors(tiers: unknown[]): string[] {
+    const where = `[pr-gate] "${REVIEWER_AGENTS_KEY}"`;
+    if (tiers.length === 0)
+        return [`${where} is an empty array — give at least one tier, the last with no limit:\n${TIER_EXAMPLE}`];
+    const errors: string[] = [];
+    // webpieces-disable no-any-unknown -- each tier is opaque consumer JSON until narrowed below
+    tiers.forEach((tier: unknown, i: number): void => {
+        const label = `${where}[${i}]`;
+        if (typeof tier !== 'object' || tier === null || Array.isArray(tier)) {
+            errors.push(`${label} = ${JSON.stringify(tier)} is not a tier object like { "maxChangedLines": 300, "agents": 1 }.`);
+            return;
+        }
+        // webpieces-disable no-any-unknown -- one opaque tier object, narrowed key by key below
+        const t = tier as Record<string, unknown>;
+        for (const key of Object.keys(t))
+            if (!TIER_KEYS.includes(key))
+                errors.push(`${label} has unknown key "${key}" — a tier accepts only ${TIER_KEYS.join(', ')}.`);
+        if (!(typeof t['agents'] === 'number' && Number.isInteger(t['agents']) && t['agents'] > 0))
+            errors.push(
+                `${label}.agents = ${JSON.stringify(t['agents'])} is not valid — it must be a positive integer (to switch ` +
+                    `reviews off, set "${REVIEWER_AGENTS_KEY}": 0 instead of tiers).`,
+            );
+        for (const key of ['maxChangedLines', 'maxChangedFiles'])
+            if (key in t && !(typeof t[key] === 'number' && Number.isInteger(t[key]) && (t[key] as number) >= 0))
+                errors.push(`${label}.${key} = ${JSON.stringify(t[key])} is not valid — it must be a nonnegative integer.`);
+        const limited = 'maxChangedLines' in t || 'maxChangedFiles' in t;
+        const last = i === tiers.length - 1;
+        if (last && limited)
+            errors.push(
+                `${label} is the LAST tier, so it must have no "maxChangedLines"/"maxChangedFiles" — every diff has to fit ` +
+                    'some tier. Add a final { "agents": N } tier for diffs larger than every limit.',
+            );
+        if (!last && !limited)
+            errors.push(
+                `${label} has no "maxChangedLines" or "maxChangedFiles", so every diff fits it and the tiers after it can ` +
+                    'never be chosen. Only the LAST tier may be unlimited.',
+            );
+    });
+    return errors;
+}
+
+// webpieces-disable no-any-unknown -- the already-narrowed opaque pr-gate section; one key is read
+// webpieces-disable no-function-outside-class -- module-level config validator, matches the rest of this file
+function generatedPatternsErrors(s: Record<string, unknown>): string[] {
+    const value = s[GENERATED_PATTERNS_KEY];
+    if (!(GENERATED_PATTERNS_KEY in s))
+        return [
+            `[pr-gate] Missing required field "${GENERATED_PATTERNS_KEY}" — "${REVIEWER_AGENTS_KEY}" is size tiers, and this ` +
+                `lists the globs of GENERATED files whose lines must not count toward the size. design.json/.md/.html, the ` +
+                `architecture artifacts, lockfiles and "reviewDiffExclude" are always left out; add your own generated trees, ` +
+                `or [] for none:\n    "${GENERATED_PATTERNS_KEY}": ["**/__generated__/**"],`,
+        ];
+    // webpieces-disable no-any-unknown -- each entry is opaque consumer JSON until narrowed here
+    if (!Array.isArray(value) || value.some((p: unknown): boolean => typeof p !== 'string' || p.trim() === ''))
+        return [`[pr-gate] "${GENERATED_PATTERNS_KEY}" = ${JSON.stringify(value)} is not valid — it must be an array of non-empty glob strings.`];
+    return [];
 }
 
 /** `maxReviewerRounds`: required positive integer. Zero cannot describe an enabled or disabled policy. */

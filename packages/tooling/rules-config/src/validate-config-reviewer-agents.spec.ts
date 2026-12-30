@@ -41,3 +41,48 @@ describe('validatePrGateSection — reviewerAgents (required cap)', () => {
         }
     });
 });
+
+/**
+ * Issue #1579: `reviewerAgents` may also be an array of size tiers, so the diff picks the agent count. The
+ * number form stays (the acceptance criteria require it to behave exactly as before); `generatedPatterns`
+ * belongs to the tier form — required beside tiers, rejected beside a number.
+ */
+describe('validatePrGateSection — reviewerAgents size tiers (#1579)', () => {
+    const base = { mode: 'ON', buildCommand: 'x', mergeMode: 'AUTO', maxReviewerRounds: 2 };
+    const tiers = [{ maxChangedLines: 300, agents: 1 }, { maxChangedLines: 2000, maxChangedFiles: 40, agents: 2 }, { agents: 3 }];
+
+    it('accepts tiers whose last entry is unlimited, beside generatedPatterns', () => {
+        expect(validatePrGateSection({ ...base, reviewerAgents: tiers, generatedPatterns: ['**/__generated__/**'] })).toEqual([]);
+        expect(validatePrGateSection({ ...base, reviewerAgents: [{ agents: 2 }], generatedPatterns: [] })).toEqual([]);
+    });
+
+    it('REQUIRES generatedPatterns beside tiers, and teaches what is always excluded', () => {
+        const errors = validatePrGateSection({ ...base, reviewerAgents: tiers });
+        const msg = errors.find(e => e.includes('Missing required field "generatedPatterns"')) ?? '';
+        expect(msg).toContain('design.json');
+        expect(msg).toContain('lockfiles');
+    });
+
+    it('REJECTS generatedPatterns beside a plain number — it would control nothing', () => {
+        const errors = validatePrGateSection({ ...base, reviewerAgents: 1, generatedPatterns: [] });
+        expect(errors.some(e => e.includes('"generatedPatterns" is set but "reviewerAgents" is a number'))).toBe(true);
+    });
+
+    it('rejects an empty array, a limited last tier, an unlimited middle tier, bad agents and unknown keys', () => {
+        const check = (reviewerAgents: unknown, needle: string): void => {
+            const errors = validatePrGateSection({ ...base, reviewerAgents, generatedPatterns: [] });
+            expect(errors.some(e => e.includes(needle)), `${JSON.stringify(reviewerAgents)} → ${errors.join(' | ')}`).toBe(true);
+        };
+        check([], 'is an empty array');
+        check([{ maxChangedLines: 10, agents: 1 }], 'is the LAST tier');
+        check([{ agents: 1 }, { agents: 2 }], 'Only the LAST tier may be unlimited');
+        check([{ maxChangedLines: 10, agents: 0 }, { agents: 2 }], 'must be a positive integer');
+        check([{ maxLines: 10, agents: 1 }, { agents: 2 }], 'unknown key "maxLines"');
+        check([{ maxChangedLines: -1, agents: 1 }, { agents: 2 }], 'must be a nonnegative integer');
+    });
+
+    it('rejects non-string generatedPatterns entries', () => {
+        const errors = validatePrGateSection({ ...base, reviewerAgents: tiers, generatedPatterns: [3] });
+        expect(errors.some(e => e.includes('"generatedPatterns" = [3] is not valid'))).toBe(true);
+    });
+});

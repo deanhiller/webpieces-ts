@@ -6,6 +6,7 @@ import {
     RequiredChecklist,
     REVIEWER_AGENTS_PLACEHOLDER,
     ReviewerAgentPolicy,
+    ReviewerAgentTier,
     ReviewerBriefing,
     ReviewerInstructionsService,
     VERDICT_RED,
@@ -19,6 +20,7 @@ import {
 } from './verdict-provenance';
 import { ROUND_ACTION_FINISH, ROUND_ACTION_FIX, ROUND_ACTION_RECORD } from './review-round-state';
 import { ReviewRoundText } from './review-round-text';
+import { ReviewerBundle, ReviewerSizing } from './reviewer-sizing';
 
 const SEP = '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n';
 
@@ -53,6 +55,12 @@ export class RefusedReviewer {
  */
 export class ReviewReportInput {
     pools?: import('@webpieces/rules-config').ReviewPools;
+    /**
+     * Tiered `reviewerAgents` only (issue #1579): what the measured diff chose and the bundle each agent was
+     * assigned. Undefined for the number form, which keeps its "AT MOST N, group as you judge" wording.
+     */
+    sizing?: ReviewerSizing;
+    tiers: ReviewerAgentTier[] = [];
     independentChecklistIds: string[] = [];
     dedicatedChecklistIds: string[] = [];
     repoRoot: string;
@@ -729,6 +737,7 @@ export class ReviewReport {
                 this.agentDefinitionLine(input),
             ];
         }
+        if (input.sizing !== undefined && input.sizing.bundles.length > 0) return this.tierRoster(input, input.sizing);
         const reviewer = input.reviewer;
         const cap = Math.min(reviewer.maxAgents, count);
         return [
@@ -744,6 +753,64 @@ export class ReviewReport {
             '         Every checklist below must be covered by exactly one of those subagents.',
             this.agentDefinitionLine(input),
         ];
+    }
+
+    /**
+     * The tiered roster (issue #1579): the measurement and the tier it chose — printed so a wrong threshold
+     * can be spotted and tuned — then EXACTLY which agent reads which instructions files. The gate did the
+     * grouping (greedy longest-first over each checklist's doc size plus its in-scope changed lines), and it
+     * records it: a verdict from an agent that already wrote one for another bundle is refused.
+     */
+    private tierRoster(input: ReviewReportInput, sizing: ReviewerSizing): string[] {
+        const reviewer = input.reviewer;
+        const tier = input.tiers[sizing.tierIndex];
+        const limits = tier === undefined ? '' : this.tierLimits(tier);
+        const capped = sizing.agents < sizing.tierAgents ? ` (capped at round 1's ${sizing.agents})` : '';
+        const n = sizing.bundles.length;
+        const lines = [
+            `         Diff size: ${sizing.changedLines} changed line(s) (added + deleted) over ${sizing.changedFiles} file(s);`,
+            `         ${sizing.excludedFiles.length} generated file(s) left out${this.fileList(sizing.excludedFiles)}.`,
+            `         Tier ${sizing.tierIndex + 1} of ${input.tiers.length}${limits} → ${sizing.tierAgents} agent(s)${capped} (commands.pr-gate.reviewerAgents).`,
+            `         Spawn EXACTLY ${n} subagent(s) of type \`${reviewer.agentName}\` in parallel (in ONE message), one per bundle:`,
+        ];
+        for (const bundle of sizing.bundles) lines.push(...this.bundleLines(input, bundle));
+        lines.push(
+            '         Each prompt:   Read EACH instructions file of your bundle FIRST and follow it exactly. Review each',
+            '                        checklist only over its own in-scope files and submit ONE verdict per checklist',
+            '                        with pnpm wp-write-review — never one for a checklist outside your bundle.',
+            '         The assignment is recorded: wp-write-review and wp-finish-upsert-pr refuse a verdict from an agent that',
+            '         already submitted one for a different bundle.',
+            this.agentDefinitionLine(input),
+        );
+        return lines;
+    }
+
+    private bundleLines(input: ReviewReportInput, bundle: ReviewerBundle): string[] {
+        const files = new Set<string>();
+        for (const b of input.briefings)
+            if (bundle.checklistIds.includes(b.checklistId)) for (const f of b.myFiles) files.add(f.file);
+        return [
+            `           Agent ${bundle.agent} (estimated cost ${bundle.cost}): writes verdicts for ${bundle.checklistIds.join(', ')}`,
+            ...bundle.checklistIds.map(
+                (id: string): string =>
+                    `             read: ${this.reviewerInstructions.pathFor(input.repoRoot, input.featureName, id)}`,
+            ),
+            `             reviews ${files.size} file(s)${this.fileList([...files].sort())}`,
+        ];
+    }
+
+    private tierLimits(tier: ReviewerAgentTier): string {
+        const parts: string[] = [];
+        if (tier.maxChangedLines !== undefined) parts.push(`≤ ${tier.maxChangedLines} lines`);
+        if (tier.maxChangedFiles !== undefined) parts.push(`≤ ${tier.maxChangedFiles} files`);
+        return parts.length === 0 ? ' (unlimited)' : ` (${parts.join(', ')})`;
+    }
+
+    // Up to eight names, then a count — enough to spot a mis-sized PR without flooding the terminal.
+    private fileList(files: readonly string[]): string {
+        if (files.length === 0) return '';
+        const shown = files.slice(0, 8).join(', ');
+        return files.length > 8 ? `: ${shown}, +${files.length - 8} more` : `: ${shown}`;
     }
 
     /**

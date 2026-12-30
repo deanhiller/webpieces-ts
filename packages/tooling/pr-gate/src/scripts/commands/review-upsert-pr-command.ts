@@ -40,12 +40,21 @@ import { ReviewStageReceipt, ReviewStageReceiptService } from '../workflow/revie
 import { StageOutputLog, REVIEW_CONSOLE_LOG } from '../workflow/stage-output-log';
 import { HotfixRedirect } from '../workflow/hotfix-redirect';
 import { ReviewPolicyGate } from '../workflow/review-policy-gate';
+import { ReviewerSizer, ReviewerSizing, SizedRound } from '../workflow/reviewer-sizing';
 import {
     ReviewRoundPlan,
     ReviewRoundStateService,
     ROUND_ACTION_REVIEW,
     ROUND_ACTION_RESUME,
 } from '../workflow/review-round-state';
+
+/** One briefed round: its reviewer briefings and, for tiered `reviewerAgents`, how it was sized. Data-only. */
+class BriefedRound {
+    constructor(
+        readonly briefings: ReviewerBriefing[],
+        readonly sizing: ReviewerSizing | undefined,
+    ) {}
+}
 
 const SEP = '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n';
 
@@ -96,6 +105,7 @@ export class ReviewUpsertPrCommand {
         private readonly stageConsole: StageOutputLog,
         private readonly hotfixRedirect: HotfixRedirect,
         private readonly rounds: ReviewRoundStateService,
+        private readonly sizer: ReviewerSizer,
     ) {}
 
     /**
@@ -169,9 +179,10 @@ export class ReviewUpsertPrCommand {
         }
         const shouldBrief = plan.action === ROUND_ACTION_REVIEW;
         this.preparePoolCounters(repoRoot, scan, plan, shouldBrief);
-        const briefings = shouldBrief
-            ? await this.briefReviewers(repoRoot, featureName, scan, config, plan)
-            : [];
+        const round = shouldBrief
+            ? await this.briefRound(repoRoot, featureName, scan, config, plan, previousReceipt)
+            : new BriefedRound([], undefined);
+        const briefings = round.briefings;
         if (shouldBrief) {
             const receipt = new ReviewStageReceipt(
                 scan.basis.headSha,
@@ -181,13 +192,62 @@ export class ReviewUpsertPrCommand {
             );
             receipt.authorIdentities = capturedAuthors ?? [];
             receipt.reviewerAgentCap = config.reviewer.maxAgents;
+            receipt.reviewerSizing = round.sizing;
             this.recordBriefing(repoRoot, scan, briefings, plan, receipt);
             this.receipts.write(repoRoot, featureName, receipt);
         } else if (previousReceipt !== null) {
             this.refreshBuildReceipt(repoRoot, featureName, scan, previousReceipt, mergeValidated, buildPassedAt);
         }
         this.reportActiveHatches(repoRoot);
-        this.report(repoRoot, featureName, scan, briefings, plan, config, ticket);
+        this.report(repoRoot, featureName, scan, briefings, plan, config, ticket, round.sizing);
+    }
+
+    /** Size the round (tiers only), brief its reviewers, then split the owed required checklists into bundles. */
+    // eslint-disable-next-line @typescript-eslint/max-params
+    private async briefRound(
+        repoRoot: string,
+        featureName: string,
+        scan: ChecklistScan,
+        config: PrGateConfig,
+        plan: ReviewRoundPlan,
+        previousReceipt: ReviewStageReceipt | null,
+    ): Promise<BriefedRound> {
+        const sized = await this.sizeRound(repoRoot, scan, plan, config, previousReceipt);
+        const briefings = await this.briefReviewers(repoRoot, featureName, scan, config, plan);
+        if (sized === undefined) return new BriefedRound(briefings, undefined);
+        sized.sizing.bundles = this.sizer.bundleBriefings(repoRoot, briefings, sized.sizing.agents, sized.size);
+        return new BriefedRound(briefings, sized.sizing);
+    }
+
+    /**
+     * Tiered `reviewerAgents` (issue #1579): measure THIS round's diff, pick the first tier it fits, and make
+     * that the round's cap before anything reads it. A follow-up round is measured on its own remediation diff
+     * and never exceeds the cap round 1 froze. The number form, and a round run under the UX pool experiment
+     * (which stages its own per-pool roster), return undefined and behave exactly as before.
+     */
+    // eslint-disable-next-line @typescript-eslint/max-params
+    private async sizeRound(
+        repoRoot: string,
+        scan: ChecklistScan,
+        plan: ReviewRoundPlan,
+        config: PrGateConfig,
+        previousReceipt: ReviewStageReceipt | null,
+    ): Promise<SizedRound | undefined> {
+        const tiers = config.reviewer.tiers;
+        if (tiers.length === 0 || plan.pools !== undefined || plan.basis.unresolved || scan.reviewersDisabled)
+            return undefined;
+        const changedFiles = plan.round > 1 ? plan.changedFiles : scan.changedFiles;
+        const size = await this.sizer.measure(repoRoot, plan.basis, changedFiles, config);
+        const tierIndex = this.sizer.chooseTier(tiers, size);
+        const frozen = plan.round > 1 && previousReceipt !== null ? previousReceipt.reviewerAgentCap : 0;
+        const agents = frozen > 0 ? Math.min(frozen, tiers[tierIndex].agents) : tiers[tierIndex].agents;
+        config.reviewer.maxAgents = agents;
+        new ReviewPolicyGate().capacity(
+            scan.applicable,
+            agents,
+            `commands.pr-gate.reviewerAgents tier ${tierIndex + 1} in ${path.join(repoRoot, 'webpieces.config.json')} (${size.changedLines} changed lines over ${size.changedFiles} files)`,
+        );
+        return new SizedRound(size, new ReviewerSizing(size, tierIndex, tiers[tierIndex].agents, agents));
     }
 
     private preparePoolCounters(repoRoot: string, scan: ChecklistScan, plan: ReviewRoundPlan, shouldBrief: boolean): void {
@@ -310,7 +370,7 @@ export class ReviewUpsertPrCommand {
                 pending
                     .map(
                         (id: string): string =>
-                            `  REQUIRED ${id}: ${this.reviewerInstructions.pathFor(repoRoot, featureName, id)}\n` +
+                            `  REQUIRED ${id}${this.assignedAgent(receipt, id)}: ${this.reviewerInstructions.pathFor(repoRoot, featureName, id)}\n` +
                             `    Submit with: pnpm wp-write-review --checklist ${id} --file '<verdict JSON file>'\n`,
                     )
                     .join('') +
@@ -320,6 +380,13 @@ export class ReviewUpsertPrCommand {
                 `Then run: pnpm wp-review-upsert-pr ${ticket.args} (to plan any RED follow-up), followed by ` +
                 `pnpm wp-finish-upsert-pr ${ticket.args}.\n`,
         );
+    }
+
+    // The bundle a tiered round assigned `id` to (issue #1579) — only that agent may submit its verdict.
+    private assignedAgent(receipt: ReviewStageReceipt, id: string): string {
+        const bundles = receipt.reviewerSizing?.bundles ?? [];
+        const bundle = bundles.find((b): boolean => b.checklistIds.includes(id));
+        return bundle === undefined ? '' : ` (reviewer agent ${bundle.agent} of ${bundles.length})`;
     }
 
     /**
@@ -498,8 +565,11 @@ export class ReviewUpsertPrCommand {
         plan: ReviewRoundPlan,
         config: PrGateConfig,
         ticket: WorkTicket,
+        sizing?: ReviewerSizing,
     ): void {
         const input = new ReviewReportInput(repoRoot, featureName, scan.summaryPath, ticket.args);
+        input.sizing = sizing;
+        input.tiers = sizing === undefined ? [] : config.reviewer.tiers.slice();
         input.definedCount = scan.defined.length;
         input.applicableCount = scan.applicable.length;
         input.reviewed = scan.reviewed.slice();

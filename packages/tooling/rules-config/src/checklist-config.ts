@@ -36,10 +36,39 @@ export class ReviewerAgentPolicy {
      * writes one verdict file per checklist it covers.
      */
     maxAgents: number;
+    /**
+     * The diff-size TIERS `commands.pr-gate.reviewerAgents` was written as, when it is an array rather than a
+     * number (issue #1579). [] means the number form: {@link maxAgents} is the whole decision, exactly as
+     * before tiers existed. Non-empty means `wp-review-upsert-pr` measures the diff, picks the first tier it
+     * fits, and overwrites {@link maxAgents} for that run with the tier's `agents`; until then
+     * {@link maxAgents} holds the LARGEST tier's count — an honest upper bound for any caller that only needs
+     * to know that reviews are on. Field-with-default because every number-form caller wants [].
+     */
+    tiers: ReviewerAgentTier[] = [];
 
     constructor(agentName: string, maxAgents: number) {
         this.agentName = agentName;
         this.maxAgents = maxAgents;
+    }
+}
+
+/**
+ * One entry of a tiered `commands.pr-gate.reviewerAgents` (issue #1579). Data-only.
+ *
+ * A diff FITS a tier when its changed-line count (added + deleted, generated files excluded) is at most
+ * `maxChangedLines` and its changed-file count at most `maxChangedFiles`; a limit left undefined does not
+ * constrain. The first tier that fits wins. The validator requires the LAST tier to carry no limit, so every
+ * diff fits somewhere, and every earlier tier to carry at least one.
+ */
+export class ReviewerAgentTier {
+    agents: number;
+    maxChangedLines: number | undefined;
+    maxChangedFiles: number | undefined;
+
+    constructor(agents: number, maxChangedLines: number | undefined, maxChangedFiles: number | undefined) {
+        this.agents = agents;
+        this.maxChangedLines = maxChangedLines;
+        this.maxChangedFiles = maxChangedFiles;
     }
 }
 

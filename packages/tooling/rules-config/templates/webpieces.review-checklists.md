@@ -87,6 +87,31 @@ round (a reviewer checks first with `pnpm wp-write-review --checklist <id> --che
   > **To keep the old behaviour exactly, set it to your checklist count.** To make reviews cheap, set `1`;
   > to turn reviewer-agent reviews off for this project, set `0`.
 
+  **Size tiers (issue #1579).** `commands.pr-gate.reviewerAgents` may instead be an ARRAY of tiers, so small
+  PRs cost one reviewer and large ones are split across several running in parallel:
+
+  ```jsonc
+  "reviewerAgents": [
+    { "maxChangedLines": 300, "agents": 1 },
+    { "maxChangedLines": 2000, "maxChangedFiles": 60, "agents": 2 },
+    { "agents": 3 }                              // the LAST tier has no limit — REQUIRED
+  ],
+  "generatedPatterns": ["**/__generated__/**"]   // REQUIRED beside tiers ([] for none); rejected beside a number
+  ```
+
+  The first tier the diff fits wins (limits are inclusive; a tier may carry `maxChangedLines`,
+  `maxChangedFiles` or both). **Changed lines = added + deleted, over non-generated files only**: design.json /
+  design.md / design.html, the architecture artifacts the build declares, lockfiles, `reviewDiffExclude` and
+  your `generatedPatterns` never count, so one regenerated artifact cannot push a 20-line fix into the top tier.
+  With tiers, `wp-review-upsert-pr` does the grouping itself: it costs each owed required checklist as its doc's
+  line count plus the changed lines of its in-scope files, packs them greedy longest-first into that many
+  bundles (a checklist is never split; a `dedicated` one gets its own bundle), and prints the measured size,
+  the excluded files, the tier chosen and one block per agent naming exactly which instructions files it reads.
+  The assignment is recorded: `wp-write-review` and `wp-finish-upsert-pr` refuse a verdict from an agent that
+  already submitted one for a different bundle. A follow-up round measures its own remediation diff and
+  bundles only the checklists that need another look, never above round 1's agent count. Tiers apply only to
+  `commands.pr-gate`; `commands.start-work.reviewerAgents` and the `uxReview` pool keep their own number.
+
 ## `required` — which reviews block, and which are offered
 
 `required` is **mandatory on every entry**; there is no default in either direction, and config validation
