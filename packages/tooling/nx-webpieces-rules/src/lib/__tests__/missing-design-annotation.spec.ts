@@ -5,7 +5,7 @@ import { specTempDirs } from '@webpieces/tooling-testkit';
  * The di-graph-generate executor fails a server/designed-lib project when its
  * design graph is empty (no @DocumentDesign root). These tests pin the analyzer
  * behaviour the executor branches on: a project with DI-registered classes but
- * no @DocumentDesign class produces zero designs in BOTH root modes.
+ * no @DocumentDesign class produces zero roots in BOTH root modes.
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import * as fs from 'fs';
@@ -62,11 +62,11 @@ afterEach(() => {
 });
 
 describe('missing-design-annotation precondition', () => {
-    it('server mode: no @DocumentDesign class → empty designs (executor fails the build)', () => {
-        expect(buildGraph('controller').designs).toEqual([]);
+    it('server mode: no @DocumentDesign class → no roots (executor fails the build)', () => {
+        expect(buildGraph('controller').roots).toEqual([]);
     });
 
-    it('designed-lib mode: no @DocumentDesign class → empty designs (executor fails the build)', () => {
-        expect(buildGraph('apiImplementation').designs).toEqual([]);
+    it('designed-lib mode: no @DocumentDesign class → no roots (executor fails the build)', () => {
+        expect(buildGraph('apiImplementation').roots).toEqual([]);
     });
 });

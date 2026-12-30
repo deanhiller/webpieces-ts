@@ -24,6 +24,7 @@
  */
 
 import * as ts from 'typescript';
+import { TestSourceFilter } from './test-sources';
 import { RuntimeClientBindings } from './runtime-client-bindings';
 import { Binding, DiScope, TokenRef } from './model';
 import {
@@ -42,6 +43,7 @@ const ANGULAR_SCOPE: DiScope = 'singleton';
 function isAnalyzableFile(sourceFile: ts.SourceFile): boolean {
     if (sourceFile.isDeclarationFile) return false;
     if (sourceFile.fileName.includes('/node_modules/')) return false;
+    if (new TestSourceFilter().isTestSource(sourceFile.fileName)) return false;
     return true;
 }
 

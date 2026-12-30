@@ -7,8 +7,8 @@
  *   wp-design-visualize <name|substring>…  render matching project(s)
  *   wp-design-visualize all                render every project
  *
- * Reads each project's committed design.json (schemaVersion 2 — one design
- * per controller/root) and writes tmp/webpieces/design-<project>.html with
+ * Reads each project's committed design.json (schemaVersion 3 — normalized nodes, edges and roots)
+ * and writes tmp/webpieces/design-<project>.html with
  * one graph PER CONTROLLER, the controller (level 0) at the top. Replaces the
  * old mermaid-based scripts/design-visualize.sh (which only showed the first
  * controller).
@@ -21,7 +21,7 @@ import { CliExitError, runMain } from '@webpieces/rules-config';
 import { DesignFileRef, findDesignFiles, resolveSelections } from '../lib/di-graph/design-finder';
 import { writeDesignVisualization } from '../lib/di-graph/design-visualizer';
 import { GraphVisualizer } from '../lib/graph-visualizer';
-import { DiGraph } from '../lib/di-graph/model';
+import { DI_GRAPH_SCHEMA_VERSION, DiGraph } from '../lib/di-graph/model';
 
 /** Walk up from cwd to the workspace root (dir containing nx.json). */
 function findWorkspaceRoot(): string {
@@ -56,9 +56,9 @@ function promptSelections(): Promise<string[]> {
 
 function loadDiGraph(file: DesignFileRef): DiGraph {
     const parsed = JSON.parse(fs.readFileSync(file.absPath, 'utf-8'));
-    if (!Array.isArray(parsed.designs)) {
+    if (parsed.schemaVersion !== DI_GRAPH_SCHEMA_VERSION || !Array.isArray(parsed.roots)) {
         throw new Error(
-            `${file.relPath} is an old-format design.json (schemaVersion ${parsed.schemaVersion ?? 1}). ` +
+            `${file.relPath} is design.json schemaVersion ${parsed.schemaVersion ?? 1}; this tool reads ${DI_GRAPH_SCHEMA_VERSION}. ` +
                 `Regenerate it with: pnpm nx run ${file.project}:di-graph-generate`
         );
     }
@@ -68,8 +68,8 @@ function loadDiGraph(file: DesignFileRef): DiGraph {
 function renderOne(file: DesignFileRef, workspaceRoot: string): void {
     const graph = loadDiGraph(file);
     const paths = writeDesignVisualization(graph, workspaceRoot);
-    const designCount = graph.designs.length;
-    console.log(`✅ ${file.project}: ${designCount} design(s) → ${paths.htmlPath}`);
+    const rootCount = graph.roots.length;
+    console.log(`✅ ${file.project}: ${rootCount} root(s) → ${paths.htmlPath}`);
     if (!new GraphVisualizer().openVisualization(paths.htmlPath)) {
         console.log(`⚠️  Could not auto-open. Open manually: ${paths.htmlPath}`);
     }

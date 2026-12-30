@@ -17,7 +17,7 @@ function writeDesign(relDir: string, project: string): void {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(
         path.join(dir, 'design.json'),
-        JSON.stringify({ schemaVersion: 2, project, designs: [] }),
+        JSON.stringify({ schemaVersion: 3, project, roots: [], nodes: [], edges: [] }),
         'utf-8'
     );
 }

@@ -2,9 +2,9 @@
  * Angular DI Analyzer (pass 2, Angular flavor)
  *
  * Renders each Angular entry component's injection tree "from the page/root
- * component on down". Reuses the shared {@link DiDesignBuilder} base (node ids,
- * leaf/unresolved labeling, provider-table resolution, factory-dep edges, level
- * assignment) via its `collectInjections` hook — only the front-half (roots,
+ * component on down". Reuses the shared {@link DiGraphBuilder} base (node ids,
+ * leaf/unresolved labeling, provider-table resolution, factory-dep edges)
+ * via its `collectInjections` hook — only the front-half (roots,
  * providers, injection-site discovery) is Angular-specific.
  *
  * Angular injection sites per class:
@@ -21,9 +21,9 @@
  */
 
 import * as ts from 'typescript';
-import { DiDesign, DiGraph, DiNodeKind } from './model';
+import { DiGraph, DiNodeKind } from './model';
 import { BindingTable, classDecorators, decoratorCall, decoratorName } from './bindings';
-import { buildDesign, DiDesignBuilder, findConstructor, Injection } from './analyzer';
+import { DiGraphBuilder, findConstructor, Injection, RootSpec } from './analyzer';
 import { collectAngularProviders } from './angular-providers';
 import { findAngularRoots } from './angular-roots';
 
@@ -85,7 +85,7 @@ function fieldInjectToken(initializer: ts.Expression | undefined): ts.Expression
  * plus `inject()` field initializers. Root/reached components render as
  * `component`; services as `class`.
  */
-class AngularDesignBuilder extends DiDesignBuilder {
+class AngularGraphBuilder extends DiGraphBuilder {
     protected override rootKindOf(cls: ts.ClassDeclaration): DiNodeKind {
         return hasComponentDecorator(cls) ? 'component' : 'class';
     }
@@ -128,8 +128,8 @@ class AngularDesignBuilder extends DiDesignBuilder {
 }
 
 /**
- * Build the full Angular DI graph for one project: one self-contained `DiDesign`
- * per entry component (bootstrap + routed). `projectRoot` is workspace-relative.
+ * Build the full Angular DI graph for one project: one root per entry component (bootstrap +
+ * routed), every node and edge stored once. `projectRoot` is workspace-relative.
  */
 export function buildAngularDiGraph(
     program: ts.Program,
@@ -140,17 +140,9 @@ export function buildAngularDiGraph(
     const checker = program.getTypeChecker();
     const table: BindingTable = collectAngularProviders(program, checker, workspaceRoot);
     const graph = new DiGraph(projectName);
-
-    for (const root of findAngularRoots(program, checker, workspaceRoot, projectRoot)) {
-        graph.designs.push(
-            buildDesign(
-                root,
-                'component',
-                workspaceRoot,
-                (design: DiDesign) => new AngularDesignBuilder(checker, table, workspaceRoot, design),
-            ),
-        );
-    }
-
+    const specs = findAngularRoots(program, checker, workspaceRoot, projectRoot).map(
+        (root: ts.ClassDeclaration) => new RootSpec(root, 'component'),
+    );
+    new AngularGraphBuilder(checker, table, workspaceRoot, graph).addRoots(specs);
     return graph;
 }

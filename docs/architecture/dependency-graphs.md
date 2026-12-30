@@ -119,6 +119,12 @@ down to leaves:
 > fan-out edge to EVERY binding of that token; bare typed params → checker resolves the type to a
 > class (inject-by-type); toConstantValue/toDynamicValue → leaf nodes."
 
+`design.json` is normalized (schemaVersion 3, issue #1576): top-level `nodes`, `edges` and `roots`,
+each node and edge stored ONCE. A root's tree is what it reaches over `edges`; a node's level depends
+on the root, so it is computed on read (`di-graph/design-graph-script.ts`, shared by node and
+design.html). Providers declared in test files (`*.spec.ts`, `*.test.ts`, `*.spec-support.ts`,
+`__tests__/`) never enter the graph.
+
 Edge and node types (`di-graph/model.ts`):
 - `DiEdge`: `{ from, to, injection: 'token' | 'type' | 'multiInject', token, paramName, paramType }`
   — an "injects/uses" edge, tagged by the injection mechanism.

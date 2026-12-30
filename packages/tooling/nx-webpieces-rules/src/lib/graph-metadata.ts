@@ -95,7 +95,7 @@ export function enrichGraph(
         enrichResponsibilities(entry, info, workspaceRoot, problems);
 
         // Set designFile ONLY when the project has a REAL generated design (a
-        // non-empty `designs[]`), i.e. it has a @DocumentDesign root. A project
+        // non-empty `roots[]`), i.e. it has a @DocumentDesign root. A project
         // without one has NO design.json at all (di-graph-generate stopped writing
         // empty ones and reaps stale ones), and legacy repos may still carry an
         // empty `{ designs: [] }` until their next build — both must read the same
@@ -360,9 +360,9 @@ function toRepoRelative(projectRoot: string, fileName: string): string {
 
 /**
  * True when the project has a REAL generated DI design — a committed design.json
- * whose `designs[]` is non-empty (i.e. it has ≥1 @DocumentDesign root).
+ * whose `roots[]` is non-empty (i.e. it has ≥1 @DocumentDesign root).
  *
- * MISSING, empty-`designs[]`, and unparseable all read as "no design", and that
+ * MISSING, empty-`roots[]`, old-format (no `roots`), and unparseable all read as "no design", and that
  * equivalence is load-bearing rather than incidental: di-graph-generate writes NO
  * file for a project without a design root (and reaps a stale one), so "absent"
  * is now the normal state for every plain lib and legacy service. Repos that have
@@ -375,7 +375,7 @@ function hasGeneratedDesign(workspaceRoot: string, projectRoot: string): boolean
     // eslint-disable-next-line @webpieces/no-unmanaged-exceptions
     try {
         const parsed = JSON.parse(fs.readFileSync(designPath, 'utf-8'));
-        return Array.isArray(parsed.designs) && parsed.designs.length > 0;
+        return Array.isArray(parsed.roots) && parsed.roots.length > 0;
     } catch (err: unknown) {
         const error = toError(err);
         console.warn(`⚠️  Skipping unparseable ${designPath}: ${error.message}`);

@@ -16,7 +16,8 @@
 
 import * as ts from 'typescript';
 import * as path from 'path';
-import { Binding, DiDesign, DiEdge, DiGraph, DiNode, DiNodeKind, DiScope, TokenRef } from './model';
+import { Binding, DiEdge, DiGraph, DiNode, DiNodeKind, DiRoot, DiScope, TokenRef } from './model';
+import { DesignGraphScript } from './design-graph-script';
 import {
     BindingTable,
     classDecorators,
@@ -27,6 +28,10 @@ import {
     resolveClassDeclaration,
 } from './bindings';
 import { classTokenKey, relativeFile, resolveTokenKey } from './token-resolver';
+import { TestSourceFilter } from './test-sources';
+
+/** Node's handle on the one levels/DOT implementation the browser also runs. */
+const GRAPH_SCRIPT = new DesignGraphScript();
 
 const DI_DECORATORS = new Set([
     'provideSingleton',
@@ -120,6 +125,7 @@ export function projectClasses(
     const classes: ts.ClassDeclaration[] = [];
     for (const sourceFile of program.getSourceFiles()) {
         if (sourceFile.isDeclarationFile) continue;
+        if (new TestSourceFilter().isTestSource(sourceFile.fileName)) continue;
         const rel = relativeFile(workspaceRoot, sourceFile);
         if (!rel.startsWith(prefix)) continue;
         const visit = (node: ts.Node): void => {
@@ -173,60 +179,98 @@ export class Injection {
 }
 
 /**
- * Builds ONE self-contained `DiDesign` for a single root. A fresh instance is
- * created per root so its maps (visited/classIds/usedIds/...) are scoped to
- * that root's tree — a dependency shared by two roots is therefore walked
- * (and duplicated) into each root's design, not hidden under whichever root
- * reached it first.
+ * Builds a project's WHOLE DI graph — every root walked into ONE shared set of nodes and edges
+ * (design.json schemaVersion 3, #1576). Node ids, the visited set and the class/leaf/unresolved maps
+ * are project-wide, so a dependency shared by many roots is walked and stored once and every root
+ * names it by the same id. A root's tree is what is reachable from it over the edges.
  *
  * Framework-agnostic base: subclasses implement {@link collectInjections} (and
  * override {@link rootKindOf} for Angular components); everything else — node
- * ids, leaf/unresolved labeling, token→binding resolution, factory-dep edges,
- * level assignment — is shared so Inversify and Angular render identically.
+ * ids, leaf/unresolved labeling, token→binding resolution, factory-dep edges —
+ * is shared so Inversify and Angular render identically.
  */
-export abstract class DiDesignBuilder {
+export abstract class DiGraphBuilder {
     protected readonly checker: ts.TypeChecker;
     protected readonly table: BindingTable;
     protected readonly workspaceRoot: string;
-    protected readonly design: DiDesign;
+    protected readonly graph: DiGraph;
     private readonly classIds = new Map<ts.ClassDeclaration, string>();
     private readonly leafIds = new Map<Binding, string>();
     private readonly unresolvedIds = new Map<string, string>();
     private readonly usedIds = new Set<string>();
     private readonly visited = new Set<ts.ClassDeclaration>();
-    protected rootClass: ts.ClassDeclaration | null = null;
+    /** Each root class (as resolved through its binding) → the kind its box takes. */
+    private readonly rootKinds = new Map<ts.ClassDeclaration, DiNodeKind>();
 
-    constructor(checker: ts.TypeChecker, table: BindingTable, workspaceRoot: string, design: DiDesign) {
+    constructor(checker: ts.TypeChecker, table: BindingTable, workspaceRoot: string, graph: DiGraph) {
         this.checker = checker;
         this.table = table;
         this.workspaceRoot = workspaceRoot;
-        this.design = design;
+        this.graph = graph;
     }
 
     /** Collect the injection sites for one class (constructor params, field inject(), ...). */
     protected abstract collectInjections(cls: ts.ClassDeclaration): Injection[];
 
     /**
-     * Node kind for a root/reached class. Default: the ROOT box takes the design's
+     * Node kind for a root/reached class. Default: a ROOT box takes its root's
      * `rootKind` (`controller`/`apiImplementation`, chosen by root mode); every
      * reached dependency is a plain `class`. Angular overrides this to render
      * component classes as `component`.
      */
     protected rootKindOf(cls: ts.ClassDeclaration): DiNodeKind {
-        return cls === this.rootClass ? this.design.rootKind : 'class';
+        return this.rootKinds.get(cls) ?? 'class';
     }
 
-    addRoot(cls: ts.ClassDeclaration): void {
-        // A @DocumentDesign root that is itself a bound token (an abstract API + a *DefaultForApi
-        // impl) resolves THROUGH its binding — the same token→impl table child @injects use — so the
-        // root box reads `Api (Impl)` and the walk descends the impl's ctor, not the empty abstract
-        // one. A self-binding (implClass === the root) is ignored, so concrete roots are unaffected.
-        const token = classTokenKey(cls, this.workspaceRoot);
-        const impl = this.table.lookup(token.key).find((b: Binding) => b.implClass && b.implClass !== cls)?.implClass;
-        const root = impl ?? cls;
-        this.rootClass = root;
-        this.design.root = impl ? this.classNode(root, 'singleton', cls.name?.text ?? '') : this.classNode(root);
-        this.walkClass(root);
+    /**
+     * Walk every root into the graph and record one {@link DiRoot} per root, in the given order.
+     *
+     * All roots are REGISTERED before any is walked, so a root that another root also injects still
+     * gets its root kind no matter which is walked first.
+     */
+    addRoots(roots: RootSpec[]): void {
+        const resolved = roots.map((spec: RootSpec) => this.resolveRoot(spec));
+        resolved.forEach((target: ts.ClassDeclaration, i: number) => this.rootKinds.set(target, roots[i].rootKind));
+        roots.forEach((spec: RootSpec, i: number) => {
+            const target = resolved[i];
+            const id =
+                target !== spec.cls
+                    ? this.classNode(target, 'singleton', spec.cls.name?.text ?? '')
+                    : this.classNode(target);
+            this.walkClass(target);
+            const file = relativeFile(this.workspaceRoot, spec.cls.getSourceFile());
+            this.graph.roots.push(new DiRoot(id, spec.rootKind, file));
+        });
+        this.finishRoots();
+    }
+
+    /**
+     * Fill in each root's `maxLevel` and `unresolved` from its tree — computed by the same script the
+     * browser runs (design-graph-script.ts), so the stored maxLevel always matches what the page draws.
+     */
+    private finishRoots(): void {
+        for (const root of this.graph.roots) {
+            const tree = GRAPH_SCRIPT.rootTree(this.graph, root.root);
+            root.maxLevel = tree.maxLevel;
+            const unresolved = tree.nodes
+                .filter((n: DiNode) => n.kind === 'unresolved')
+                .map((n: DiNode) => n.detail ?? n.className);
+            root.unresolved = [...new Set(unresolved)].sort();
+        }
+    }
+
+    /**
+     * A @DocumentDesign root that is itself a bound token (an abstract API + a *DefaultForApi
+     * impl) resolves THROUGH its binding — the same token→impl table child @injects use — so the
+     * root box reads `Api (Impl)` and the walk descends the impl's ctor, not the empty abstract
+     * one. A self-binding (implClass === the root) is ignored, so concrete roots are unaffected.
+     */
+    private resolveRoot(spec: RootSpec): ts.ClassDeclaration {
+        const token = classTokenKey(spec.cls, this.workspaceRoot);
+        const impl = this.table
+            .lookup(token.key)
+            .find((b: Binding) => b.implClass && b.implClass !== spec.cls)?.implClass;
+        return impl ?? spec.cls;
     }
 
     /**
@@ -259,7 +303,7 @@ export abstract class DiDesignBuilder {
         // record the contract (strip a trailing `[]` from multiInject array params).
         const api = apiType.replace(/\[\]$/, '');
         if (api !== '' && api !== className) node.api = api;
-        this.design.nodes.push(node);
+        this.graph.nodes.push(node);
         return id;
     }
 
@@ -308,7 +352,7 @@ export abstract class DiDesignBuilder {
         const className = paramType !== '' ? paramType : detail !== '' ? detail : binding.tokenDisplay;
         const id = this.claimId(className, binding.file);
         this.leafIds.set(binding, id);
-        this.design.nodes.push(new DiNode(id, className, kind, binding.scope, binding.file, 0, detail));
+        this.graph.nodes.push(new DiNode(id, className, kind, binding.scope, binding.file, detail));
         // An `api` boundary is a service/network edge — stop here, exactly like an
         // external class. Only a plain dynamic leaf fans out to its factory deps.
         if (kind === 'dynamic') this.expandFactoryDeps(id, binding);
@@ -323,11 +367,11 @@ export abstract class DiDesignBuilder {
                 for (const depBinding of bindings) {
                     // The dep token IS the declared type — label the box with it.
                     const toId = this.bindingTarget(depBinding, dep.display);
-                    this.design.edges.push(new DiEdge(leafId, toId, 'type', dep.display, dep.key, dep.display, dep.display));
+                    this.graph.edges.push(new DiEdge(leafId, toId, 'type', dep.display, dep.key, dep.display, dep.display));
                 }
             } else {
                 const toId = this.unresolvedNode(dep.display, binding.file, '');
-                this.design.edges.push(new DiEdge(leafId, toId, 'type', dep.display, dep.key, dep.display, dep.display));
+                this.graph.edges.push(new DiEdge(leafId, toId, 'type', dep.display, dep.key, dep.display, dep.display));
             }
         }
     }
@@ -335,7 +379,7 @@ export abstract class DiDesignBuilder {
     /**
      * `unresolved` placeholder box. B0: labeled by the declared param TYPE
      * (`className`) with the resolving token expression kept as `detail` (and
-     * surfaced in `design.unresolved` for diagnostics).
+     * surfaced in each reaching root's `unresolved` for diagnostics).
      */
     private unresolvedNode(className: string, file: string, detail: string): string {
         const key = `${className}|${detail}|${file}`;
@@ -344,8 +388,7 @@ export abstract class DiDesignBuilder {
 
         const id = this.claimId(className, file);
         this.unresolvedIds.set(key, id);
-        this.design.nodes.push(new DiNode(id, className, 'unresolved', 'transient', file, 0, detail !== className ? detail : ''));
-        this.design.unresolved.push(detail !== '' ? detail : className);
+        this.graph.nodes.push(new DiNode(id, className, 'unresolved', 'transient', file, detail !== className ? detail : ''));
         return id;
     }
 
@@ -389,7 +432,7 @@ export abstract class DiDesignBuilder {
         if (bindings.length > 0) {
             for (const binding of bindings) {
                 const toId = this.bindingTarget(binding, injection.paramType);
-                this.design.edges.push(
+                this.graph.edges.push(
                     new DiEdge(fromId, toId, kind, token.display, token.key, injection.paramName, injection.paramType),
                 );
             }
@@ -407,7 +450,7 @@ export abstract class DiDesignBuilder {
                 const classToken = classTokenKey(target, this.workspaceRoot);
                 const toId = this.classNode(target, 'transient', injection.paramType);
                 this.walkClass(target);
-                this.design.edges.push(
+                this.graph.edges.push(
                     new DiEdge(fromId, toId, 'type', classToken.display, classToken.key, injection.paramName, injection.paramType),
                 );
                 return;
@@ -417,7 +460,7 @@ export abstract class DiDesignBuilder {
         const file = relativeFile(this.workspaceRoot, cls.getSourceFile());
         const label = injection.paramType !== '' ? injection.paramType : token.display;
         const toId = this.unresolvedNode(label, file, token.display);
-        this.design.edges.push(
+        this.graph.edges.push(
             new DiEdge(fromId, toId, kind, token.display, token.key, injection.paramName, injection.paramType),
         );
     }
@@ -442,7 +485,7 @@ export abstract class DiDesignBuilder {
         const toId = this.classNode(target);
         this.walkClass(target);
         const targetToken = classTokenKey(target, this.workspaceRoot);
-        this.design.edges.push(
+        this.graph.edges.push(
             new DiEdge(fromId, toId, 'type', targetToken.display, targetToken.key, injection.paramName, injection.paramType),
         );
         return true;
@@ -472,7 +515,7 @@ export abstract class DiDesignBuilder {
             const token = classTokenKey(target, this.workspaceRoot);
             const toId = this.classNode(target);
             this.walkClass(target);
-            this.design.edges.push(
+            this.graph.edges.push(
                 new DiEdge(fromId, toId, 'type', token.display, token.key, injection.paramName, injection.paramType),
             );
             return;
@@ -482,7 +525,7 @@ export abstract class DiDesignBuilder {
         const file = relativeFile(this.workspaceRoot, cls.getSourceFile());
         const label = injection.paramType !== '' ? injection.paramType : injection.paramName;
         const toId = this.unresolvedNode(label, file, '');
-        this.design.edges.push(
+        this.graph.edges.push(
             new DiEdge(fromId, toId, 'type', injection.paramType, `type:${injection.paramType}`, injection.paramName, injection.paramType),
         );
     }
@@ -492,7 +535,7 @@ export abstract class DiDesignBuilder {
  * Inversify builder: injection sites are constructor params — `@inject`/
  * `@multiInject` tokens or bare typed (inject-by-type) params.
  */
-export class InversifyDesignBuilder extends DiDesignBuilder {
+export class InversifyGraphBuilder extends DiGraphBuilder {
     protected collectInjections(cls: ts.ClassDeclaration): Injection[] {
         const ctor = findConstructor(cls);
         if (!ctor) return [];
@@ -561,84 +604,17 @@ function findLibraryRoots(
     return diClasses.filter((cls: ts.ClassDeclaration) => !injected.has(cls));
 }
 
-/**
- * Assign each node its LONGEST-path depth from the design's root (root = level
- * 0, its direct injections = level 1, ...) and record the deepest level. A node
- * reached from multiple parents takes its DEEPEST depth, so it always sits below
- * everything that depends on it (a dependency is never on the same or a shallower
- * level than its dependent — e.g. a config injected by both a level-2 service and
- * a level-3 client lands at level 4, one below that client). Levels are computed
- * by edge relaxation bounded by the reachable node count, which terminates even
- * if the DI graph contains a cycle; the root is pinned at 0.
- */
-export function assignLevels(design: DiDesign): void {
-    const outgoing = new Map<string, string[]>();
-    for (const e of design.edges) {
-        const list = outgoing.get(e.from) ?? [];
-        list.push(e.to);
-        outgoing.set(e.from, list);
-    }
-
-    // Nodes reachable from the root — only these get a level; the rest fall back
-    // to 0 below, matching the previous behaviour for disconnected nodes.
-    const reachable = new Set<string>();
-    const queue = [design.root];
-    for (let i = 0; i < queue.length; i++) {
-        const id = queue[i];
-        if (reachable.has(id)) continue;
-        reachable.add(id);
-        for (const to of outgoing.get(id) ?? []) {
-            if (!reachable.has(to)) queue.push(to);
-        }
-    }
-
-    const levelById = new Map<string, number>();
-    for (const id of reachable) levelById.set(id, 0);
-    // Bellman-Ford-style longest-path relaxation. |reachable| passes suffice for
-    // any acyclic graph; the pass count also bounds work if a cycle exists.
-    for (let pass = 0; pass < reachable.size; pass++) {
-        let changed = false;
-        for (const e of design.edges) {
-            if (!reachable.has(e.from) || e.to === design.root) continue;
-            const candidate = (levelById.get(e.from) ?? 0) + 1;
-            if (candidate > (levelById.get(e.to) ?? 0)) {
-                levelById.set(e.to, candidate);
-                changed = true;
-            }
-        }
-        if (!changed) break;
-    }
-
-    let maxLevel = 0;
-    for (const node of design.nodes) {
-        node.level = levelById.get(node.id) ?? 0;
-        if (node.level > maxLevel) maxLevel = node.level;
-    }
-    design.maxLevel = maxLevel;
+/** One root to walk: its class and the kind its box takes. Data-only. */
+export class RootSpec {
+    constructor(
+        public readonly cls: ts.ClassDeclaration,
+        public readonly rootKind: DiNodeKind,
+    ) {}
 }
 
 /**
- * Build one self-contained downward design tree for a single root class, using
- * the builder produced by `makeBuilder` (Inversify or Angular). `rootKind` is
- * the node kind for the root box (`controller`/`component`/`class`).
- */
-export function buildDesign(
-    root: ts.ClassDeclaration,
-    rootKind: DiNodeKind,
-    workspaceRoot: string,
-    makeBuilder: (design: DiDesign) => DiDesignBuilder,
-): DiDesign {
-    const className = root.name ? root.name.text : '<anonymous>';
-    const file = relativeFile(workspaceRoot, root.getSourceFile());
-    const design = new DiDesign(className, rootKind, file);
-    makeBuilder(design).addRoot(root);
-    assignLevels(design);
-    return design;
-}
-
-/**
- * Build the full Inversify DI graph for one project: one self-contained
- * `DiDesign` per @DocumentDesign root. `projectRoot` is workspace-relative.
+ * Build the full Inversify DI graph for one project: one root per @DocumentDesign class, every node
+ * and edge stored once. `projectRoot` is workspace-relative.
  *
  * Both `rootMode`s root on @DocumentDesign classes; the mode only sets the root
  * box kind (`'controller'` for server, `'apiImplementation'` for designed-lib).
@@ -669,17 +645,12 @@ export function buildDiGraph(
               ? findLibraryRoots(classes, checker, table, workspaceRoot)
               : [];
 
-    for (const root of [...roots].sort(byClassName)) {
-        const rootKind: DiNodeKind = isDocumentDesignClass(root) ? rootKindForMode(rootMode) : 'class';
-        graph.designs.push(
-            buildDesign(
-                root,
-                rootKind,
-                workspaceRoot,
-                (design: DiDesign) => new InversifyDesignBuilder(checker, table, workspaceRoot, design),
-            ),
+    const specs = [...roots]
+        .sort(byClassName)
+        .map(
+            (root: ts.ClassDeclaration) =>
+                new RootSpec(root, isDocumentDesignClass(root) ? rootKindForMode(rootMode) : 'class'),
         );
-    }
-
+    new InversifyGraphBuilder(checker, table, workspaceRoot, graph).addRoots(specs);
     return graph;
 }

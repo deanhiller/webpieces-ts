@@ -10,10 +10,12 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { explicitFrameworkTag, frameworkTags, selectAnalyzer, FrameworkMarkers } from '../di-graph/analyzer-strategy';
 import { AngularAnalyzer, EmptyAnalyzer, InversifyAnalyzer } from '../di-graph/analyzer-strategy';
 import { toDesignJson } from '../di-graph/serializer';
-import { generateDesignDot } from '../di-graph/dot';
+import { DesignGraphScript } from '../di-graph/design-graph-script';
 import { toDesignMarkdown } from '../di-graph/mermaid';
-import { DiDesign, DiGraph, DiEdge, DiNode } from '../di-graph/model';
+import { DiGraph, DiEdge, DiNode, DiRoot } from '../di-graph/model';
 import { Fixture, designFor, rootNames, allEdges, allNodes, allUnresolved, edge, node, nodeIn } from './di-graph-testkit';
+
+const GRAPH_SCRIPT = new DesignGraphScript();
 
 const CONTROLLER_FIXTURE: Record<string, string> = {
     'tokens.ts': `
@@ -246,18 +248,21 @@ describe('di-graph analyzer - controller project', () => {
         expect(toDesignMarkdown(again)).toBe(toDesignMarkdown(graph));
     });
 
-    it('renders one mermaid section per controller', () => {
+    it('lists each root once with its direct deps, and draws one small whole-graph diagram', () => {
         const md = toDesignMarkdown(graph);
-        expect(md.match(/```mermaid/g)).toHaveLength(2);
-        expect(md).toContain('## SaveController');
-        expect(md).toContain('## EmptyController');
+        expect(md).toContain('## Roots (2)');
+        expect(md).toMatch(/^- `SaveController` \(controller, Level 0…2, proj\/src\/[^)]*\) → .*`HelperService`/m);
+        expect(md).toMatch(/^- `EmptyController` \(controller, Level 0…0, [^)]*\) — no injections$/m);
+        expect(md).toMatch(/^- `HelperService`( \[transient\])? → `LeafService`$/m);
+        // Small graph → exactly one Mermaid block, for the whole graph (not one per root).
+        expect(md.match(/```mermaid/g)).toHaveLength(1);
         // Edges are unlabeled arrows — the param name/token live in design.json.
         expect(md).not.toContain('|counter|');
         expect(md).not.toContain('|TYPES.Counter|');
     });
 });
 
-describe('di-graph analyzer - shared dependency duplicated per controller', () => {
+describe('di-graph analyzer - shared dependency stored once, reachable from every root', () => {
     let fixture: Fixture;
     let graph: DiGraph;
 
@@ -276,6 +281,12 @@ describe('di-graph analyzer - shared dependency duplicated per controller', () =
             expect(nodeIn(design, 'LeafDep')?.level).toBe(2);
             expect(design?.edges.find((e: DiEdge) => e.from === root && e.to === 'SharedService')).toBeDefined();
         }
+    });
+
+    it('stores the shared dep and its edges exactly ONCE in design.json', () => {
+        const json = JSON.parse(toDesignJson(graph));
+        expect(json.nodes.filter((n: DiNode) => n.className === 'SharedService')).toHaveLength(1);
+        expect(json.edges.filter((e: DiEdge) => e.from === 'SharedService' && e.to === 'LeafDep')).toHaveLength(1);
     });
 });
 
@@ -303,8 +314,7 @@ describe('di-graph analyzer - API-backed impl labeling (api + impl)', () => {
 
     it('renders API-backed boxes as "api / (impl)" in DOT and mermaid', () => {
         expect(toDesignMarkdown(graph)).toContain('Counter<br/>(SimpleCounter)');
-        const design = designFor(graph, 'SaveController');
-        expect(generateDesignDot(design!)).toContain('Counter\\n(SimpleCounter)');
+        expect(GRAPH_SCRIPT.designDot(graph, graph.roots.find((r: DiRoot) => r.root === 'SaveController')!)).toContain('Counter\\n(SimpleCounter)');
     });
 });
 
@@ -378,7 +388,7 @@ describe('di-graph analyzer - empty project', () => {
     it('produces an empty graph and a no-DI markdown note', () => {
         const fixture = new Fixture({ 'plain.ts': 'export class NotDi {}\n' });
         const graph = fixture.build();
-        expect(graph.designs).toEqual([]);
+        expect(graph.roots).toEqual([]);
         expect(allNodes(graph)).toEqual([]);
         expect(toDesignMarkdown(graph)).toContain('No DI-registered classes');
         fixture.cleanup();
@@ -552,7 +562,7 @@ describe('di-graph analyzer - designed-lib @DocumentDesign roots', () => {
 
     it('produces an empty graph when a designed-lib project has no @DocumentDesign', () => {
         fixture = new Fixture({ 'plain.ts': 'import { injectable } from "inversify";\n@injectable()\nexport class X {}\n' });
-        expect(fixture.buildApiImpl().designs).toEqual([]);
+        expect(fixture.buildApiImpl().roots).toEqual([]);
     });
 
     it('resolves an abstract @DocumentDesign API root through its DefaultForApi impl', () => {

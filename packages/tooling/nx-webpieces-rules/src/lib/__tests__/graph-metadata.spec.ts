@@ -435,8 +435,8 @@ describe('enrichGraph', () => {
     });
 
     it('fills all metadata fields on a valid workspace', () => {
-        // Non-empty designs[] → a real generated design → designFile set (clickable).
-        const alphaDesign = JSON.stringify({ schemaVersion: 2, project: 'alpha', designs: [{ root: 'A' }] });
+        // Non-empty roots[] → a real generated design → designFile set (clickable).
+        const alphaDesign = JSON.stringify({ schemaVersion: 3, project: 'alpha', roots: [{ root: 'A' }], nodes: [], edges: [] });
         const infos = setupWorkspace('good', [
             new FixtureProject('alpha', '# Responsibilities — alpha\n\nDoes alpha things.\n', true,
                 ['framework:node'], alphaDesign),

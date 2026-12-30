@@ -9,7 +9,7 @@ export * from './lib/framework-resolver';
 export * from './lib/runtime-participant-resolver';
 export * from './lib/project-info';
 export * from './lib/responsibilities';
-export * from './lib/di-graph/dot';
+export * from './lib/di-graph/design-graph-script';
 export * from './lib/di-graph/design-visualizer';
 export * from './lib/di-graph/design-finder';
 import { createNodesV2 } from './plugin';
