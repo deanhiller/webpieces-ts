@@ -172,7 +172,7 @@ describe('the contract: one feature test per message', () => {
     it('acquire → admit when there is room', async () => {
         await daemonRunning();
         const replies = await exchange(await rawClient(), new AcquireMessage(
-            'raw-1', '/repos/r', '', 4242, 'build', 'primary', 'dean/x', false, 1, false, 0, 0, '', 0, false, ''));
+            'raw-1', '/repos/r', '', 4242, 'build', 'primary', 'dean/x', false, 1, false, 0, 0, '', 0, false, '', ''));
         expect(replies).toEqual([new AdmitMessage('raw-1')]);
     });
 
@@ -182,7 +182,7 @@ describe('the contract: one feature test per message', () => {
         await settle();
         const client = await rawClient();
         const replies = await exchange(client, new AcquireMessage(
-            'raw-2', '/repos/r', 'gh 1495', 4242, 'build', 'primary', 'dean/x', false, 1, false, 0, 0, '', 0, false, ''));
+            'raw-2', '/repos/r', 'gh 1495', 4242, 'build', 'primary', 'dean/x', false, 1, false, 0, 0, '', 0, false, '', ''));
         expect(replies).toEqual([new WaitMessage('raw-2', 1, 1, 'all 1 build slots are busy')]);
         await a.end();
         await settle();
@@ -290,7 +290,7 @@ describe('the contract: one feature test per message', () => {
         expect(codec.decode('{"type":"admit","id":"x","futureField":{"deep":true}}')).toEqual(new AdmitMessage('x'));
         // A field a FUTURE release adds to acquire, and one an older release never sent, both decode.
         const acquire = codec.decode('{"type":"acquire","id":"y","repo":"/r","pid":1,"stage":"build","priority":9}');
-        expect(acquire).toEqual(new AcquireMessage('y', '/r', '', 1, 'build', '', '', false, 0, false, 0, 0, '', 0, false, ''));
+        expect(acquire).toEqual(new AcquireMessage('y', '/r', '', 1, 'build', '', '', false, 0, false, 0, 0, '', 0, false, '', ''));
         for (const m of [new ReleaseMessage('z', 12), new StatusMessage('text'), new PreemptMessage('p', 'why'),
             new WaitMessage('w', 2, 3, 'hold')]) {
             expect(codec.decode(codec.encode(m).trimEnd())).toEqual(m);
@@ -572,7 +572,7 @@ describe('a client gone mid-build: the daemon writes its DONE row (#1506)', () =
         const ticket = buildsLog.reserve('review', dir, 'gh-1506', new WorkSize('build', 1, 'NORMAL', ''));
         const client = await rawClient();
         const replies = await exchange(client, new AcquireMessage(
-            ticket.id, ticket.repo, 'gh 1506', 9500, 'review', 'primary', 'dean/raw', false, 1, false, 0, 0, 'build', 1, true, ''));
+            ticket.id, ticket.repo, 'gh 1506', 9500, 'review', 'primary', 'dean/raw', false, 1, false, 0, 0, 'build', 1, true, '', ''));
         expect(replies).toEqual([new AdmitMessage(ticket.id)]);
         buildsLog.startAfterWait(ticket, dir, 0);
         buildsLog.finish(ticket, new BuildTermination(0, null, REASON_SUCCESS));

@@ -33,8 +33,13 @@ export class DaemonBuildRequest {
         readonly ticket: string,
         /** (#1504) `build` for every `wp-*` build; `deploy` / `terraform` from the public `BuildDaemonQueue`. */
         readonly kind: WorkKind,
-        /** (#1508) NORMAL, HIGH, or an EMERGENCY a human already confirmed at the CLI's prompt (#1516). */
+        /**
+         * (#1508) NORMAL, HIGH, an EMERGENCY a human already confirmed at the CLI's prompt (#1516), or (#1584) a HOTFIX
+         * whose `/hotfix/` branch the caller already checked.
+         */
         readonly priority: QueuePriority,
+        /** (#1584) Who asked for `priority` — `PriorityEscalation.attestedFor`: `human` | `agent` | ''. */
+        readonly attested: string,
     ) {}
 }
 
@@ -123,7 +128,8 @@ export class DaemonLease {
         const firstJoin = !this.joined;
         this.joined = true;
         return new AcquireMessage(r.id, r.repo, r.ticket, pid, r.stage, tree, branch, r.hotfix, this.enqueuedMs,
-            this.running, this.startedMs, this.preemptions, r.kind, new WorkPricing().weightOf(r.kind), firstJoin, r.priority);
+            this.running, this.startedMs, this.preemptions, r.kind, new WorkPricing().weightOf(r.kind), firstJoin, r.priority,
+            r.attested);
     }
 
     /**
@@ -287,13 +293,13 @@ export class BuildDaemonClient {
     }
 
     /**
-     * (#1508) Re-level one waiting entry by hand to `level`. The daemon's answer, or null when no daemon is running.
-     * Never starts one.
+     * (#1508) Re-level one waiting entry by hand to `level`; (#1584) `attested` is who asked. The daemon's answer, or
+     * null when no daemon is running. Never starts one.
      */
-    async prioritize(id: string, level: QueuePriority): Promise<PrioritizeMessage | null> {
+    async prioritize(id: string, level: QueuePriority, attested: string): Promise<PrioritizeMessage | null> {
         const link = await this.connect();
         if (link === null) return null;
-        const reply = await this.request(link, new PrioritizeMessage(id, level, ''));
+        const reply = await this.request(link, new PrioritizeMessage(id, level, '', attested));
         link.connection.close();
         return reply instanceof PrioritizeMessage ? reply : null;
     }

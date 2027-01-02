@@ -27,8 +27,13 @@ export class DaemonEntry {
     observedMb = 0;
     /** In a `priorityRepos` repo (#1495) — decided by the daemon from `~/.webpieces/config.json` on every decision. */
     priority = false;
-    /** (#1508) NORMAL | HIGH | EMERGENCY — what it joined with, or what was set by hand with `wp-build-queue --priority`. */
+    /**
+     * (#1508) NORMAL | HIGH | HOTFIX | EMERGENCY — what it joined with, or what was set by hand with
+     * `wp-build-queue --priority`.
+     */
     level: QueuePriority;
+    /** (#1584) Who asked for `level` — `human` | `agent` | '' — from its acquire, or from the hand re-level. */
+    attested: string;
     /** (#1508) True once `wp-build-queue --priority <id> <LEVEL>` re-levelled it. */
     levelSetByHand = false;
     /** (#1504) Where it stands in the waiting line — its level's, else its lane's; lower starts sooner. */
@@ -41,6 +46,7 @@ export class DaemonEntry {
         this.startedMs = announced.startedMs;
         this.preemptions = announced.preemptions;
         this.level = new QueuePriorityReader().ofWire(announced.priority);
+        this.attested = announced.attested;
     }
 
     get id(): string {
@@ -59,10 +65,15 @@ export class DaemonEntry {
 
     /**
      * Only a build is ever pre-empted (#1504) — a deploy stopped half way can leave a stack half shipped — and never
-     * an EMERGENCY one (#1508): a human said it runs.
+     * an EMERGENCY one (#1508: a human said it runs) or a HOTFIX one (#1584: production is waiting on it).
      */
     preemptible(): boolean {
-        return this.kind === WORK_KIND_BUILD && this.level !== QueuePriority.EMERGENCY;
+        return this.kind === WORK_KIND_BUILD && !this.admittedAtOnce();
+    }
+
+    /** (#1508, #1584) EMERGENCY and HOTFIX are admitted on the next decision, past the memory marks. */
+    admittedAtOnce(): boolean {
+        return this.level === QueuePriority.EMERGENCY || this.level === QueuePriority.HOTFIX;
     }
 
     running(): boolean {
@@ -94,9 +105,23 @@ export class EmergencyAdmission {
     constructor(readonly entry: DaemonEntry, readonly bypassed: string) {}
 }
 
+/**
+ * (#1584) One HOTFIX entry admitted at once, the running builds it pre-empts to make room for its slots (newest
+ * first; empty when its slots were free), and what else it went past. Data-only.
+ */
+export class HotfixAdmission {
+    constructor(readonly entry: DaemonEntry, readonly displaced: DaemonEntry[], readonly bypassed: string) {}
+}
+
 /** Who to admit now, and why the next waiter (if any) was not. Data-only. */
 export class AdmitDecision {
-    constructor(readonly admit: DaemonEntry[], readonly holdReason: string, readonly emergencies: EmergencyAdmission[]) {}
+    // eslint-disable-next-line @typescript-eslint/max-params
+    constructor(
+        readonly admit: DaemonEntry[],
+        readonly holdReason: string,
+        readonly emergencies: EmergencyAdmission[],
+        readonly hotfixes: HotfixAdmission[],
+    ) {}
 }
 
 /** Who to pre-empt now (null: nobody), and why memory is still high when nobody is. Data-only. */
@@ -124,8 +149,10 @@ export class PreemptDecision {
  * OS) decides nothing: builds are admitted by `max` alone. With NOTHING running, one build is admitted below the
  * kill mark whatever the band — a box that is simply busy with other programs must still make progress.
  *
- * EMERGENCY (#1508, a human's escalation) is admitted FIRST and at once, whatever the band or the slots; every
- * other entry then decides against the slots and memory it left. A NORMAL deploy joining at or above the deploy
+ * EMERGENCY (#1508, a human's escalation) is admitted FIRST and at once, whatever the band or the slots. HOTFIX
+ * (#1584) is admitted next and at once, whatever the band; when its weight does not fit the free slots, the running
+ * pre-emptible builds are pre-empted, the newest first, until it does (or none is left — it is admitted anyway). Every
+ * other entry then decides against the slots and memory they left. A NORMAL deploy joining at or above the deploy
  * admit mark is rejected (`deployRejection`) — nothing else is ever turned away.
  */
 export class BuildDaemonPolicy {
@@ -162,13 +189,18 @@ export class BuildDaemonPolicy {
         return 'memory unknown — only the build count decides';
     }
 
-    /** `runningSlots` is the summed weight of everything running — not how many entries run. */
+    /**
+     * `runningSlots` is the summed weight of everything running — not how many entries run. `running` is the entries
+     * running now, the ones a HOTFIX may pre-empt for its slots (#1584).
+     */
     // eslint-disable-next-line @typescript-eslint/max-params
     admit(
         usedMb: number | null, limits: DaemonLimits, cooling: boolean, runningSlots: number, waiting: readonly DaemonEntry[],
+        running: readonly DaemonEntry[],
     ): AdmitDecision {
         const admitted: DaemonEntry[] = [];
         const emergencies: EmergencyAdmission[] = [];
+        const hotfixes: HotfixAdmission[] = [];
         let projected = usedMb;
         let busy = runningSlots;
         for (const entry of waiting.filter((e: DaemonEntry): boolean => e.level === QueuePriority.EMERGENCY)) {
@@ -177,10 +209,26 @@ export class BuildDaemonPolicy {
             busy += entry.weight;
             if (projected !== null) projected += entry.observedMb;
         }
+        const candidates = running.filter((e: DaemonEntry): boolean => e.preemptible())
+            .sort((a: DaemonEntry, b: DaemonEntry): number => b.startedMs - a.startedMs);
+        for (const entry of waiting.filter((e: DaemonEntry): boolean => e.level === QueuePriority.HOTFIX)) {
+            const displaced: DaemonEntry[] = [];
+            while (busy > 0 && busy + entry.weight > limits.max) {
+                const victim = candidates.shift();
+                if (victim === undefined) break;
+                displaced.push(victim);
+                busy -= victim.weight;
+                if (projected !== null) projected = Math.max(0, projected - victim.lastMb);
+            }
+            hotfixes.push(new HotfixAdmission(entry, displaced, this.bypassed(projected, limits, cooling, busy, entry)));
+            admitted.push(entry);
+            busy += entry.weight;
+            if (projected !== null) projected += entry.observedMb;
+        }
         for (const entry of waiting) {
-            if (entry.level === QueuePriority.EMERGENCY) continue;
+            if (entry.admittedAtOnce()) continue;
             const full = this.slotReason(busy, limits, entry);
-            if (full !== '') return new AdmitDecision(admitted, full, emergencies);
+            if (full !== '') return new AdmitDecision(admitted, full, emergencies, hotfixes);
             const idle = busy === 0;
             busy += entry.weight;
             if (projected === null) {
@@ -193,11 +241,11 @@ export class BuildDaemonPolicy {
                 continue;
             }
             const reason = this.memoryReason(projected, limits, cooling, entry);
-            if (reason !== '') return new AdmitDecision(admitted, reason, emergencies);
+            if (reason !== '') return new AdmitDecision(admitted, reason, emergencies, hotfixes);
             admitted.push(entry);
             projected += entry.observedMb;
         }
-        return new AdmitDecision(admitted, '', emergencies);
+        return new AdmitDecision(admitted, '', emergencies, hotfixes);
     }
 
     /**
@@ -219,9 +267,9 @@ export class BuildDaemonPolicy {
             return new PreemptDecision(null, `${over}, but the only build running is never pre-empted`);
         }
         const builds = running.filter((e: DaemonEntry): boolean => e.preemptible());
-        if (builds.length === 0 && running.some((e: DaemonEntry): boolean => e.level === QueuePriority.EMERGENCY)) {
-            return new PreemptDecision(null, `${over}, but only EMERGENCY, deploy or terraform work is running, and ` +
-                'that is never pre-empted');
+        if (builds.length === 0 && running.some((e: DaemonEntry): boolean => e.admittedAtOnce())) {
+            return new PreemptDecision(null, `${over}, but only EMERGENCY, HOTFIX, deploy or terraform work is running, ` +
+                'and that is never pre-empted');
         }
         if (builds.length === 0) {
             return new PreemptDecision(null, `${over}, but only deploy / terraform work is running, and that is never pre-empted`);
@@ -248,7 +296,8 @@ export class BuildDaemonPolicy {
         return `${String(Math.round(mb / 102.4) / 10)} GB`;
     }
 
-    // (#1508) What an EMERGENCY admission went past: what would have held it as a NORMAL head of the line.
+    // (#1508) What an EMERGENCY (or, #1584, a HOTFIX) admission went past: what would have held it as a NORMAL head
+    // of the line.
     // eslint-disable-next-line @typescript-eslint/max-params
     private bypassed(
         projected: number | null, limits: DaemonLimits, cooling: boolean, busy: number, entry: DaemonEntry,

@@ -186,7 +186,7 @@ export class PrGateCliApp {
             const usage = this.finishUpsertUsage();
             const args = this.parse(invocation, usage);
             const ticket = this.workTicketArgs.parse(usage.command, args.positionals);
-            await this.app.finishUpsertPr(ticket, await this.priorityOf(args, `pnpm ${usage.command} ${ticket.args}`));
+            await this.app.finishUpsertPr(ticket, await this.priorityOf(args, `pnpm ${usage.command} ${ticket.args}`, invocation.cwd));
             return true;
         }
         if (binName === 'wp-start-upsert-pr') {
@@ -285,7 +285,7 @@ export class PrGateCliApp {
             const ticket = this.workTicketArgs.parse(usage.command, args.positionals);
             await this.app.reviewUpsertPr(
                 ticket,
-                await this.priorityOf(args, `pnpm ${usage.command} ${ticket.args}`),
+                await this.priorityOf(args, `pnpm ${usage.command} ${ticket.args}`, invocation.cwd),
             );
             return true;
         }
@@ -309,7 +309,7 @@ export class PrGateCliApp {
             const args = this.parse(invocation, this.buildUsage());
             const ticket = this.workTicketArgs.parse('wp-build', args.positionals);
             await this.app.build(
-                new BuildOptions(await this.priorityOf(args, `pnpm wp-build ${ticket.args}`), ticket, args.passthrough),
+                new BuildOptions(await this.priorityOf(args, `pnpm wp-build ${ticket.args}`, invocation.cwd), ticket, args.passthrough),
             );
             return true;
         }
@@ -463,12 +463,15 @@ export class PrGateCliApp {
     }
 
     /**
-     * (#1508) `--priority NORMAL|HIGH|EMERGENCY`, NORMAL when absent; a misspelling refuses naming the three words.
-     * (#1516) EMERGENCY asks "are you a human?" on the terminal HERE, before the command touches anything.
+     * (#1508) `--priority NORMAL|HIGH|HOTFIX|EMERGENCY`, NORMAL when absent; a misspelling refuses naming the four
+     * words. (#1584) HOTFIX is refused HERE unless `cwd` is on a `/hotfix/` branch, and (#1516) EMERGENCY asks "are you
+     * a human?" on the terminal HERE — both before the command touches anything.
      */
-    private async priorityOf(args: CliArgSet, command: string): Promise<QueuePriority> {
+    private async priorityOf(args: CliArgSet, command: string, cwd: string): Promise<QueuePriority> {
         const level = this.escalation.parse(args.has(PRIORITY) ? args.value(PRIORITY) : '', command);
-        await this.escalation.confirm(level, `${command} ${PRIORITY} ${level}`, `${command} ${PRIORITY} ${QueuePriority.HIGH}`);
+        const high = `${command} ${PRIORITY} ${QueuePriority.HIGH}`;
+        this.escalation.requireHotfixBranch(level, cwd, `\`${command} ${PRIORITY} ${level}\``, `Run \`${high}\``);
+        await this.escalation.confirm(level, `${command} ${PRIORITY} ${level}`, high);
         return level;
     }
 
@@ -512,13 +515,15 @@ export class PrGateCliApp {
                 new CliFlag(
                     PRIORITY,
                     'Re-level ONE waiting build or deploy: `--priority <id> <LEVEL>`, the id (or a unique prefix) then ' +
-                        'NORMAL | HIGH | EMERGENCY. HIGH goes to the front of the line; EMERGENCY is admitted on the next ' +
-                        'decision past the memory marks and the slots. HIGH is open to anyone, agents included; ' +
+                        'NORMAL | HIGH | HOTFIX | EMERGENCY. HIGH goes to the front of the line; HOTFIX is admitted on the ' +
+                        'next decision past the memory marks, pre-empting the newest running builds when its slots are ' +
+                        'not free; EMERGENCY is admitted on the next decision past the memory marks and the slots. HIGH ' +
+                        'is open to anyone, agents included; HOTFIX too, for an entry on a /hotfix/ branch only; ' +
                         'EMERGENCY asks "are you a human?" on the terminal first.',
                     true,
                 ),
             ],
-            [new CliPositional('<LEVEL>', 'With --priority: NORMAL, HIGH or EMERGENCY.')],
+            [new CliPositional('<LEVEL>', 'With --priority: NORMAL, HIGH, HOTFIX or EMERGENCY.')],
         );
     }
 
@@ -526,9 +531,11 @@ export class PrGateCliApp {
     private priorityFlag(): CliFlag {
         return new CliFlag(
             PRIORITY,
-            'NORMAL (default), HIGH or EMERGENCY. HIGH (anyone, agents included) waits at the front of the build ' +
-                'daemon\'s line; EMERGENCY asks "are you a human?" on the terminal, then starts at once past the memory ' +
-                'marks and the slots, and raises a desktop alert.',
+            'NORMAL (default), HIGH, HOTFIX or EMERGENCY. HIGH (anyone, agents included) waits at the front of the build ' +
+                'daemon\'s line; HOTFIX (anyone, agents included, from a /hotfix/ branch only) starts at once past the ' +
+                'memory marks, pre-empting the newest running builds when no slot is free, and raises a desktop alert; ' +
+                'EMERGENCY asks "are you a human?" on the terminal, then starts at once past the memory marks and the ' +
+                'slots, and raises a desktop alert.',
             true,
         );
     }

@@ -195,6 +195,7 @@ graph TD
     BuildAffected --> BuildGateLog
     BuildAffected --> BuildProcessName
     BuildAffected --> BuildsLog
+    BuildAffected --> PriorityEscalation
     BuildAffected --> StageOutputLog
     BuildArtifactGate --> BuildAffected
     BuildArtifactGate --> GeneratedArtifactRegistry

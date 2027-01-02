@@ -44,7 +44,7 @@ export { PrGateApp } from './scripts/pr-gate-app';
 // The machine-wide build daemon's PUBLIC client (#1504): how a deploy pipeline or a terraform apply joins
 // `wp-buildd`'s line, so the daemon counts it when it admits builds. A deploy occupies 2 slots; neither kind is
 // ever pre-empted. A NORMAL deploy is rejected at or above the deploy admit mark (#1508); `QueuePriority` is the
-// human's NORMAL | HIGH | EMERGENCY. Consumers import it from here — never from `src/scripts/buildd/*`.
+// NORMAL | HIGH | HOTFIX (#1584, `/hotfix/` checkouts only) | EMERGENCY. Consumers import it from here — never from `src/scripts/buildd/*`.
 export {
     BuildDaemonQueue,
     BuildDaemonBindings,

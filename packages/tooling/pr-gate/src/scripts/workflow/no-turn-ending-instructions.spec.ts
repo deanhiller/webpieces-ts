@@ -173,7 +173,7 @@ const prFlowBlocks = (): Map<string, string> => {
     // Issue #1495: what a build WAITING for the build daemon prints, what a PRE-EMPTED one prints, the daemon's
     // full view (`wp-build-queue` and the status file), and its desktop alert.
     let said = '';
-    const lease = new DaemonLease(new DaemonBuildRequest('w1', '/repo', '/repo', 'build', false, '', 'build', QueuePriority.NORMAL), 0,
+    const lease = new DaemonLease(new DaemonBuildRequest('w1', '/repo', '/repo', 'build', false, '', 'build', QueuePriority.NORMAL, ''), 0,
         (text: string): void => {
             said += text;
         });
@@ -185,7 +185,7 @@ const prFlowBlocks = (): Map<string, string> => {
     rendered.set('build-daemon: pre-empted', said);
     const view = new BuildDaemonView();
     const entry = (id: string, running: boolean): DaemonEntry => new DaemonEntry(new AcquireMessage(
-        id, '/repo', 'gh 1495', 1, 'build', 'primary', 'dean/a', false, 0, running, running ? 1_000 : 0, 0, 'build', 1, true, ''),
+        id, '/repo', 'gh 1495', 1, 'build', 'primary', 'dean/a', false, 0, running, running ? 1_000 : 0, 0, 'build', 1, true, '', ''),
     null as unknown as DaemonConnection);
     const snapshot = new DaemonSnapshot(60_000, '0.4.1030', 42,
         new MemorySampleDto(65_536, 6_144, 0, 0, MEMORY_PRESSURE_WARN, null, null, null), BAND_REFUSING,

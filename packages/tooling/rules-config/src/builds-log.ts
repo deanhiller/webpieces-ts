@@ -634,7 +634,8 @@ export class BuildsLog {
     }
 
     // `kind=` and `weight=` (#1504) and `priority=` (#1508), right after `by=`, for work that went through the build
-    // daemon only — then `attested=` (#1516) when somebody vouched for it (an EMERGENCY a human confirmed).
+    // daemon only — then `attested=` (#1516) when somebody vouched for it (an EMERGENCY a human confirmed), or (#1584)
+    // who asked for a HOTFIX (`agent` | `human`).
     private workFields(ticket: BuildTicket): string[] {
         const work = ticket.work;
         if (work === null) return [];

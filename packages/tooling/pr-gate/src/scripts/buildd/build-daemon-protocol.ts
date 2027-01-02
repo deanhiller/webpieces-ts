@@ -18,28 +18,32 @@
  *   → hello    {protocol, version}               first line on every connection
  *   ← hello    {protocol, version, upgrade}      `upgrade.latest` when the client is OLDER than the daemon
  *   → acquire  {id, repo, ticket, pid, stage, tree, branch, hotfix, enqueuedMs, running, startedMs,
- *               preemptions, kind, weight, rejectable, priority}
+ *               preemptions, kind, weight, rejectable, priority, attested}
  *              running=true RE-ANNOUNCES a build that is already running (after a daemon restart)
  *              kind/weight/rejectable (#1504): what the work is (`build` | `deploy` | `terraform`; absent →
  *              build), how many slots it occupies (absent or < 1 → the kind's price: deploy 2, else 1), and
  *              whether this client understands `reject` on a FIRST join (absent → false: never refused)
- *              priority (#1508): `NORMAL` | `HIGH` | `EMERGENCY` — absent or unknown → NORMAL
+ *              priority (#1508): `NORMAL` | `HIGH` | `EMERGENCY` | (#1584) `HOTFIX` — absent or unknown → NORMAL
+ *              attested (#1584): who asked for the level — `human` | `agent`; '' for NORMAL/HIGH or an older client
  *   ← wait     {id, position, length, reason}    sent again whenever the position or the reason changes
  *   ← admit    {id}                              start the build now
  *   ← preempt  {id, reason}                      stop the build now; it is requeued at the FRONT and
  *                                                readmitted later with another `admit`. Only ever sent to
- *                                                kind `build` — a deploy or terraform run is never stopped
+ *                                                kind `build` — a deploy or terraform run is never stopped.
+ *                                                Sent at the kill mark, and (#1584) to make room for a HOTFIX
  *   ← reject   {id, reason}                      (#1508) refused at admission: a NORMAL deploy while used memory
  *                                                is at or above the deploy admit mark. Sent only when `rejectable`;
  *                                                a build or terraform run is never rejected
  *   → release  {id}                              the build ended
  *   ← release  {id, peakMb}                      its observed process-tree peak, for the ledger
  *   → status   {}                                ← status {text}: the rendered build-queue view
- *   → prioritize {id, level}                     (#1508) re-level ONE waiting entry by hand: `id` (or a unique
- *                                                prefix) gets `level` NORMAL | HIGH | EMERGENCY. Never touches
- *                                                running work. A #1504 client's {priority, first} carries no
- *                                                level and is answered with an `error`
- *   ← prioritize {id, level, error}              the full id and the level it now has; `error` says why
+ *   → prioritize {id, level, attested}           (#1508) re-level ONE waiting entry by hand: `id` (or a unique
+ *                                                prefix) gets `level` NORMAL | HIGH | EMERGENCY | (#1584) HOTFIX,
+ *                                                HOTFIX only for an entry on a `/hotfix/` branch. Never touches
+ *                                                running work itself (an admitted HOTFIX then pre-empts builds for
+ *                                                its slots). `attested` (#1584) is who asked. A #1504 client's
+ *                                                {priority, first} carries no level and is answered with an `error`
+ *   ← prioritize {id, level, error, attested}    the full id and the level it now has; `error` says why
  *                                                nothing changed ('' when it did)
  *   → takeover {version}                         daemon → daemon: a NEWER daemon asks the running one to
  *   ← takeover {version, accepted}               hand over the lock and socket; an older one is refused
@@ -86,21 +90,33 @@ export type WorkKind = typeof WORK_KIND_BUILD | typeof WORK_KIND_DEPLOY | typeof
 export const DEPLOY_WEIGHT = 2;
 
 /**
- * (#1508) How urgently one build or deploy should run — the same three words on `wp-build`, the gate
+ * (#1508) How urgently one build or deploy should run — the same four words on `wp-build`, the gate
  * commands, `wp-build-queue --priority <id> <LEVEL>` and the public `QueuedWorkRequest`.
  *
  *   NORMAL     the default: the waiting line's ordinary rules.
- *   HIGH       the front of the waiting line (behind only EMERGENCY). A HIGH deploy is never rejected for memory.
- *              It still waits for memory and slots, and never pre-empts anything.
+ *   HIGH       the front of the waiting line (behind only EMERGENCY and HOTFIX). A HIGH deploy is never rejected
+ *              for memory. It still waits for memory and slots, and never pre-empts anything.
+ *   HOTFIX     (#1584) admitted NOW, whatever the memory band; when its slots are not free the daemon pre-empts
+ *              running builds, the newest first, until they are (each is requeued at the FRONT and re-runs by
+ *              itself). Never rejected and never pre-empted itself. It raises a desktop alert naming what it stopped.
  *   EMERGENCY  admitted NOW, whatever the memory band or the slot count; never rejected and never pre-empted
  *              itself. Past the kill mark the daemon pre-empts the newest OTHER build. It raises a desktop alert.
  *
- * HIGH is open to every caller, an AI agent included (#1516). EMERGENCY is a HUMAN's word, ASKED for on the terminal.
+ * HIGH is open to every caller, an AI agent included (#1516). HOTFIX is open to every caller too, but only for work
+ * from a branch carrying the exact `/hotfix/` segment (#1584). EMERGENCY is a HUMAN's word, ASKED for on the terminal.
  */
 export enum QueuePriority {
     NORMAL = 'NORMAL',
     /** Open to any caller, an AI agent included (#1516): no prompt, no check. */
     HIGH = 'HIGH',
+    /**
+     * (#1584) Open to any caller, an AI agent included, with no prompt — but ONLY for work from a branch carrying the
+     * exact, case-sensitive `/hotfix/` segment (the `wp-upsert-hotfix-pr` convention). `wp-build`, the gate commands
+     * and the public `QueuedWorkRequest` refuse it from any other branch before anything runs, and the daemon refuses
+     * `wp-build-queue --priority <id> HOTFIX` for an entry on any other branch. Its ledger rows record who asked:
+     * `attested=agent` when an AI harness ran the command, `attested=human` otherwise.
+     */
+    HOTFIX = 'HOTFIX',
     /**
      * A HUMAN's word (#1516). `wp-build`, the gate commands and `wp-build-queue --priority <id> EMERGENCY` ask "are you
      * a human?" on the terminal and refuse without the exact answer `human` (or without a terminal at all).
@@ -118,6 +134,7 @@ export class QueuePriorityReader {
         const upper = value.trim().toUpperCase();
         if (upper === QueuePriority.NORMAL) return QueuePriority.NORMAL;
         if (upper === QueuePriority.HIGH) return QueuePriority.HIGH;
+        if (upper === QueuePriority.HOTFIX) return QueuePriority.HOTFIX;
         if (upper === QueuePriority.EMERGENCY) return QueuePriority.EMERGENCY;
         return null;
     }
@@ -184,8 +201,10 @@ export class AcquireMessage {
          * work was already accepted into the line) and from every older client — neither is ever refused.
          */
         readonly rejectable: boolean,
-        /** (#1508) `NORMAL` | `HIGH` | `EMERGENCY`; '' from an older client, which the daemon reads as NORMAL. */
+        /** (#1508) `NORMAL` | `HIGH` | `EMERGENCY` | `HOTFIX`; '' from an older client, which the daemon reads as NORMAL. */
         readonly priority: string,
+        /** (#1584) Who asked for `priority`: `human` | `agent`; '' for NORMAL and HIGH, and from an older client. */
+        readonly attested: string,
     ) {}
 }
 
@@ -226,11 +245,13 @@ export class RejectMessage {
 /**
  * (#1508) Re-level one WAITING entry by hand (`pnpm wp-build-queue --priority <id> <LEVEL>`). The client sends
  * `error` ''; the daemon's reply carries the full id, the level now in effect, and `error` '' — or why nothing
- * changed (no such waiting entry, an ambiguous prefix, already running, no level).
+ * changed (no such waiting entry, an ambiguous prefix, already running, no level, (#1584) HOTFIX for an entry that
+ * is not on a `/hotfix/` branch). `attested` (#1584) is who asked for the level (`human` | `agent` | '').
  */
 export class PrioritizeMessage {
     readonly type = MSG_PRIORITIZE;
-    constructor(readonly id: string, readonly level: string, readonly error: string) {}
+    // eslint-disable-next-line @typescript-eslint/max-params
+    constructor(readonly id: string, readonly level: string, readonly error: string, readonly attested: string) {}
 }
 
 export class TakeoverMessage {
@@ -304,7 +325,8 @@ export class DaemonCodec {
             return new AcquireMessage(
                 r.str('id'), r.str('repo'), r.str('ticket'), r.num('pid'), r.str('stage'), r.str('tree'),
                 r.str('branch'), r.bool('hotfix'), r.num('enqueuedMs'), r.bool('running'), r.num('startedMs'),
-                r.num('preemptions'), r.str('kind'), r.num('weight'), r.bool('rejectable'), r.str('priority'));
+                r.num('preemptions'), r.str('kind'), r.num('weight'), r.bool('rejectable'), r.str('priority'),
+                r.str('attested'));
         }
         if (type === MSG_WAIT) return new WaitMessage(r.str('id'), r.num('position'), r.num('length'), r.str('reason'));
         if (type === MSG_ADMIT) return new AdmitMessage(r.str('id'));
@@ -314,7 +336,7 @@ export class DaemonCodec {
         if (type === MSG_TAKEOVER) return new TakeoverMessage(r.str('version'), r.bool('accepted'));
         if (type === MSG_REJECT) return new RejectMessage(r.str('id'), r.str('reason'));
         if (type === MSG_PRIORITIZE) {
-            return new PrioritizeMessage(r.str('id'), r.str('level'), r.str('error'));
+            return new PrioritizeMessage(r.str('id'), r.str('level'), r.str('error'), r.str('attested'));
         }
         return null;
     }
