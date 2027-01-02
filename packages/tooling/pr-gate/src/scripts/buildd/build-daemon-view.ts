@@ -2,7 +2,7 @@ import { MemorySampleDto } from '@webpieces/tooling-common';
 
 import * as path from 'path';
 
-import { BuildDaemonPolicy, DaemonEntry, DaemonLimits, EmergencyAdmission } from './build-daemon-policy';
+import { BuildDaemonPolicy, DaemonEntry, DaemonLimits, EmergencyAdmission, HotfixAdmission } from './build-daemon-policy';
 import { QueuePriority } from './build-daemon-protocol';
 import { ProcessTreeDto } from './process-forest';
 
@@ -109,6 +109,36 @@ export class BuildDaemonView {
     }
 
     /**
+     * (#1584) The alert a HOTFIX admission raises at once: what was admitted, who asked for it (an AI agent or a
+     * human — `attested=`), how, which running builds it pre-empted to make room, and what else it went past.
+     */
+    hotfixAlertText(s: DaemonSnapshot, hotfix: HotfixAdmission): string {
+        const e = hotfix.entry;
+        const a = e.announced;
+        const who = e.attested === '' ? 'unknown' : e.attested;
+        const how = e.levelSetByHand
+            ? `\`pnpm wp-build-queue --priority ${e.id.slice(0, 8)} HOTFIX\``
+            : `\`--priority HOTFIX\` on its own \`${a.stage}\` command (pid ${String(a.pid)})`;
+        const stopped = hotfix.displaced.length === 0
+            ? 'It stopped nothing: its slots were free.'
+            : `To make room it pre-empted ${String(hotfix.displaced.length)} build(s), the newest first: ` +
+                `${hotfix.displaced.map((d: DaemonEntry): string => `${path.basename(d.announced.repo)} ` +
+                    `branch=${d.announced.branch || '?'} stage=${d.announced.stage} (id ${d.id})`).join('; ')}. ` +
+                'Each re-runs by itself, first in line.';
+        return `HOTFIX ${e.kind} admitted at once: ${path.basename(a.repo)} branch=${a.branch || '?'} ` +
+            `ticket=${a.ticket || '?'} stage=${a.stage} (id ${e.id}) attested=${who}.\n\nRequested by ` +
+            `${this.requester(who)}, with ${how}.\n\n` +
+            `${stopped}\n\nIt bypassed: ${hotfix.bypassed}. It is never pre-empted itself.\n\nMemory: ${this.memoryLine(s)}`;
+    }
+
+    // (#1584) `attested=` in words.
+    private requester(attested: string): string {
+        if (attested === 'agent') return 'an AI agent (its command ran under an AI harness)';
+        if (attested === 'human') return 'a human (no AI harness ran the command)';
+        return 'an unknown caller';
+    }
+
+    /**
      * The biggest memory users, ONE line per process TREE (#1578, see ProcessForest): an admitted build by its
      * ticket, a build the daemon did not admit marked `NOT admitted:`, anything else by its root command (an
      * app by its name), each with that tree's OWN age once it has run an hour — "nx serve lang-angular 5.0 GB
@@ -178,7 +208,7 @@ export class BuildDaemonView {
         const a = e.announced;
         // Same field order as the ledger listing: branch, ticket (#1491; '?' from a client that sent none), stage.
         return `${a.repo} [tree=${a.tree || 'primary'}] branch=${a.branch || '?'} ticket=${a.ticket || '?'} ` +
-            `stage=${a.stage}${a.hotfix ? ' [HOTFIX]' : ''}${e.priority ? ' [PRIORITY]' : ''}` +
+            `stage=${a.stage}${a.hotfix && e.level !== QueuePriority.HOTFIX ? ' [HOTFIX]' : ''}${e.priority ? ' [PRIORITY]' : ''}` +
             `${e.level === QueuePriority.NORMAL ? '' : ` [${e.level}]`}`;
     }
 

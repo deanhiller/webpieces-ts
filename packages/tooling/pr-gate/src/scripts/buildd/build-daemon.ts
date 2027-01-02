@@ -10,11 +10,12 @@ import {
     AtomicFile, MachineApi, MemoryProbeApi, MemorySampleDto, ProcessRowDto, ScheduledTaskDto, TaskDto, TimerApi,
 } from '@webpieces/tooling-common';
 import { toError } from '@webpieces/tooling-common/to-error';
+import { BranchIdentity } from '@webpieces/repo-workflow-core';
 
 import { BuildDaemonHostApi, DaemonConnection, DaemonServer } from './build-daemon-host-api';
 import { BuildDaemonLock } from './build-daemon-lock';
 import {
-    BAND_KILLING, BuildDaemonPolicy, DaemonEntry, DaemonLimits, EmergencyAdmission,
+    BAND_KILLING, BuildDaemonPolicy, DaemonEntry, DaemonLimits, EmergencyAdmission, HotfixAdmission,
 } from './build-daemon-policy';
 import {
     AcquireMessage, AdmitMessage, BUILD_QUEUE_STATUS_FILE, BUILDD_LOG_FILE, BUILDD_PROTOCOL, BUILDD_SOCKET_FILE,
@@ -53,6 +54,9 @@ const MB_PER_GB = 1024;
  *     `deployAdmitMarkGb` rejects the waiting ones too, within one tick. Terraform always queues.
  *   • PRIORITY LEVELS (#1508): HIGH waits at the front of the line; EMERGENCY is admitted at once past the band
  *     and the slots, is never pre-empted, and raises a desktop alert naming who escalated it and what it bypassed.
+ *     HOTFIX (#1584, `/hotfix/` branches only) is admitted at once past the band; when its slots are not free the
+ *     newest running builds are pre-empted (requeued at the FRONT) to make room. It is never pre-empted itself, and
+ *     raises a desktop alert naming who asked for it (agent or human) and which builds it stopped.
  *   • THE POLICY is `BuildDaemonPolicy`'s three used-memory marks (#1511): refuse (builds wait), resume (after a
  *     refusal, admit again once memory cools to it) and kill (pre-empt the newest build and raise the desktop
  *     alert). The daemon holds the one piece of state the policy needs — whether it is COOLING since a refusal.
@@ -70,6 +74,7 @@ export class BuildDaemon {
     /** (#1578) The last tick's process table, grouped into trees — admitted builds, unadmitted builds, the rest. */
     private trees: ProcessTreeDto[] = [];
     private readonly versions = new ReleaseVersion();
+    private readonly branches = new BranchIdentity();
     private readonly entries = new Map<string, DaemonEntry>();
     private readonly connections = new Set<DaemonConnection>();
     private version = '';
@@ -217,6 +222,13 @@ export class BuildDaemon {
 
     private acquire(connection: DaemonConnection, m: AcquireMessage): void {
         const entry = new DaemonEntry(m, connection);
+        // (#1584) The client refuses a HOTFIX off a `/hotfix/` branch before it joins; one that arrives anyway (a
+        // client that skipped the check) is read as NORMAL, so HOTFIX can never become every build's default.
+        if (entry.level === QueuePriority.HOTFIX && !this.branches.isHotfix(m.branch)) {
+            this.log(`acquire ${m.id}: HOTFIX from branch ${m.branch || '?'}, which has no /hotfix/ segment — read as NORMAL`);
+            entry.level = QueuePriority.NORMAL;
+            entry.attested = '';
+        }
         const known = this.entries.get(m.id);
         const refusal = known === undefined ? this.deployRefusal(entry) : '';
         if (refusal !== '') {
@@ -232,7 +244,7 @@ export class BuildDaemon {
         this.entries.set(m.id, entry);
         this.lastBusyMs = this.timer.now();
         this.log(`acquire ${m.id} ${m.repo} stage=${m.stage} kind=${entry.kind} weight=${String(entry.weight)} ` +
-            `priority=${entry.level}` +
+            `priority=${entry.level}${entry.attested === '' ? '' : ` attested=${entry.attested}`}` +
             `${m.running ? ' (re-announced, running)' : ''}`);
         if (entry.running()) connection.send(new AdmitMessage(m.id));
         this.reconcile();
@@ -260,29 +272,39 @@ export class BuildDaemon {
         }
     }
 
-    // (#1508) Re-level ONE waiting entry by hand. Running work is never touched — EMERGENCY admits on the next decision.
+    // (#1508) Re-level ONE waiting entry by hand. The entry re-levelled is never running — EMERGENCY admits on the
+    // next decision; (#1584) HOTFIX admits on the next decision too, pre-empting running builds for its slots, and
+    // only for an entry whose own branch carries the `/hotfix/` segment.
     private prioritize(m: PrioritizeMessage): PrioritizeMessage {
         const level = new QueuePriorityReader().parse(m.level);
         if (level === null) {
             return new PrioritizeMessage(m.id, '', `no priority level was given — pass ${QueuePriority.NORMAL}, ` +
-                `${QueuePriority.HIGH} or ${QueuePriority.EMERGENCY} (a numeric priority or --first is no longer understood)`);
+                `${QueuePriority.HIGH}, ${QueuePriority.HOTFIX} or ${QueuePriority.EMERGENCY} (a numeric priority or ` +
+                '--first is no longer understood)', '');
         }
         const matches = [...this.entries.values()].filter((e: DaemonEntry): boolean => m.id !== '' && e.id.startsWith(m.id));
-        if (matches.length === 0) return new PrioritizeMessage(m.id, '', `no build or deploy with id ${m.id} is in line`);
+        if (matches.length === 0) return new PrioritizeMessage(m.id, '', `no build or deploy with id ${m.id} is in line`, '');
         if (matches.length > 1) {
             return new PrioritizeMessage(m.id, '',
-                `${m.id} matches ${String(matches.length)} entries (${matches.map((e: DaemonEntry): string => e.id).join(', ')})`);
+                `${m.id} matches ${String(matches.length)} entries (${matches.map((e: DaemonEntry): string => e.id).join(', ')})`,
+                '');
         }
         const entry = matches[0];
         if (entry.running()) {
             return new PrioritizeMessage(entry.id, entry.level, `${entry.id} is already running — a priority level only ` +
-                'orders the WAITING line, and nothing running is ever stopped for it');
+                'orders the WAITING line, and nothing running is ever stopped for it', entry.attested);
+        }
+        if (level === QueuePriority.HOTFIX && !this.branches.isHotfix(entry.announced.branch)) {
+            return new PrioritizeMessage(entry.id, entry.level, `${entry.id} is on branch ` +
+                `${entry.announced.branch || '?'}, and ${QueuePriority.HOTFIX} is only for work from a branch containing ` +
+                `the exact /hotfix/ segment — ${QueuePriority.HIGH} puts it at the front of the line instead`, entry.attested);
         }
         entry.level = level;
+        entry.attested = m.attested;
         entry.levelSetByHand = true;
-        this.log(`prioritize ${entry.id} → ${level}`);
+        this.log(`prioritize ${entry.id} → ${level}${m.attested === '' ? '' : ` attested=${m.attested}`}`);
         this.reconcile();
-        return new PrioritizeMessage(entry.id, level, '');
+        return new PrioritizeMessage(entry.id, level, '', entry.attested);
     }
 
     // A client's connection closed: its process is gone (or restarting), so is its build's claim.
@@ -317,7 +339,11 @@ export class BuildDaemon {
         // (#1578) A build tree the daemon did not admit still takes a slot (and its memory is already in "used"),
         // so the daemon never reads "2 running" while ten unqueued builds share the machine.
         const outside = this.unadmittedSlots();
-        const decision = this.policy.admit(this.usedMb(), limits, this.cooling, this.runningSlots() + outside, this.waiting());
+        const decision = this.policy.admit(this.usedMb(), limits, this.cooling, this.runningSlots() + outside, this.waiting(),
+            this.running());
+        for (const hotfix of decision.hotfixes) {
+            for (const victim of hotfix.displaced) this.preemptForHotfix(victim, hotfix.entry);
+        }
         for (const entry of decision.admit) {
             entry.admitted = true;
             entry.startedMs = this.timer.now();
@@ -325,6 +351,7 @@ export class BuildDaemon {
             this.log(`admit ${entry.id}`);
         }
         for (const emergency of decision.emergencies) this.alertEmergency(emergency);
+        for (const hotfix of decision.hotfixes) this.alertHotfix(hotfix);
         this.holdReason = decision.holdReason === '' || outside === 0 ? decision.holdReason
             : `${decision.holdReason} (${String(outside)} slot(s) held by builds the daemon did not admit — see the status file)`;
         const waiting = this.waiting();
@@ -379,6 +406,20 @@ export class BuildDaemon {
         this.log(`preempt ${victim.id} (${String(victim.observedMb)} MB, preemption ${String(victim.preemptions)})`);
     }
 
+    // (#1584) Stop one running build to make room for a HOTFIX: the same stop as at the kill mark — it is requeued at
+    // the FRONT (pre-empted), its observed size remembered, and it re-runs by itself once admitted again.
+    private preemptForHotfix(victim: DaemonEntry, hotfix: DaemonEntry): void {
+        victim.observedMb = Math.max(victim.peakMb, victim.lastMb);
+        victim.preemptions += 1;
+        victim.admitted = false;
+        const a = hotfix.announced;
+        const reason = `a HOTFIX ${hotfix.kind} (${path.basename(a.repo)} branch=${a.branch || '?'}, id ${hotfix.id}) needed ` +
+            'its slots; this was the most recently started build';
+        victim.connection.send(new PreemptMessage(victim.id, reason));
+        this.log(`preempt ${victim.id} for HOTFIX ${hotfix.id} (${String(victim.observedMb)} MB, preemption ` +
+            `${String(victim.preemptions)})`);
+    }
+
     // (#1511) The desktop alert: ONLY at the kill mark — a build merely waiting below it is no reason to interrupt
     // a person — at most once per DAEMON_ALERT_EVERY_MS. It says which build it stopped, or why it could not stop
     // one (the memory is held by something no pre-emption can free).
@@ -397,6 +438,13 @@ export class BuildDaemon {
     private alertEmergency(emergency: EmergencyAdmission): void {
         this.host.alert('webpieces build daemon — EMERGENCY', this.view.emergencyAlertText(this.snapshot(), emergency));
         this.log(`emergency ${emergency.entry.id}: admitted past ${emergency.bypassed}`);
+    }
+
+    // (#1584) Every HOTFIX admission tells the human at once — who asked for it, and which builds it stopped.
+    private alertHotfix(hotfix: HotfixAdmission): void {
+        this.host.alert('webpieces build daemon — HOTFIX', this.view.hotfixAlertText(this.snapshot(), hotfix));
+        this.log(`hotfix ${hotfix.entry.id}: admitted past ${hotfix.bypassed}; pre-empted ` +
+            `${hotfix.displaced.map((e: DaemonEntry): string => e.id).join(', ') || 'nothing'}`);
     }
 
     private alertAction(usedMb: number, limits: DaemonLimits): string {
@@ -516,8 +564,8 @@ export class BuildDaemon {
     }
 
     // The waiting line, lowest `effectivePriority` first, FIFO among equals (#1495, #1504, #1508). Precedence,
-    // highest first: EMERGENCY, HIGH, pre-empted builds (requeued at the FRONT), hotfixes, `kindPriority`, then
-    // `priorityRepos` within a kind. Order never bypasses the memory marks; only EMERGENCY admission does.
+    // highest first: EMERGENCY and HOTFIX, HIGH, pre-empted builds (requeued at the FRONT), hotfixes, `kindPriority`,
+    // then `priorityRepos` within a kind. Order never bypasses the memory marks; only EMERGENCY and HOTFIX admission do.
     private waiting(): DaemonEntry[] {
         const priority = this.lastConfig?.priorityRepos ?? [];
         const kinds = this.lastConfig?.kindPriority ?? DEFAULT_KIND_PRIORITY;
@@ -531,11 +579,11 @@ export class BuildDaemon {
                 a.effectivePriority - b.effectivePriority || a.announced.enqueuedMs - b.announced.enqueuedMs);
     }
 
-    // -1 EMERGENCY, 0 HIGH (#1508), 1 pre-empted, 2 hotfix, then 10 per `kindPriority` place (an unlisted kind
+    // -1 EMERGENCY and (#1584) HOTFIX, 0 HIGH (#1508), 1 pre-empted, 2 hotfix, then 10 per `kindPriority` place (an unlisted kind
     // after every listed one), and +5 within a kind for a repo NOT in `priorityRepos`: with the default, build
     // 10/15, terraform 20/25, deploy 30/35.
     private lanePriority(e: DaemonEntry, kinds: readonly string[]): number {
-        if (e.level === QueuePriority.EMERGENCY) return -1;
+        if (e.admittedAtOnce()) return -1;
         if (e.level === QueuePriority.HIGH) return 0;
         if (e.preemptions > 0) return 1;
         if (e.announced.hotfix) return 2;

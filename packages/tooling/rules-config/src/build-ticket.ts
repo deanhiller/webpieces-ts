@@ -1,13 +1,14 @@
 /**
  * What one piece of work weighs in the build daemon's line (#1504): its kind (`build`, `deploy`, `terraform`),
  * how many of the daemon's slots it occupies, and (#1508) the priority level it joined with (`NORMAL`, `HIGH`,
- * `EMERGENCY`). Recorded as `kind=`, `weight=` and `priority=` on the QUEUED and START rows of work that went
+ * `HOTFIX`, `EMERGENCY`). Recorded as `kind=`, `weight=` and `priority=` on the QUEUED and START rows of work that went
  * through the daemon. Data-only.
  */
 export class WorkSize {
     /**
-     * `attested` (#1516) is who vouched for an EMERGENCY — `human` once a person typed it at the prompt — recorded as
-     * `attested=` on the rows; '' for every other level, which writes no field.
+     * `attested` (#1516) is who vouched for an EMERGENCY — `human` once a person typed it at the prompt — or (#1584)
+     * who asked for a HOTFIX — `agent` when an AI harness ran the command, else `human` — recorded as `attested=` on
+     * the rows; '' for NORMAL and HIGH, which writes no field.
      */
     constructor(readonly kind: string, readonly weight: number, readonly priority: string, readonly attested: string) {}
 }

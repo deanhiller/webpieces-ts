@@ -74,7 +74,7 @@ export const HOME_KEY_PRIORITY_REPOS = 'priorityRepos';
  * while used memory is AT OR ABOVE it is REJECTED at once instead of queued — one deploy carries every change
  * merged before it, so a deploy turned away now ships with the next one, while a refused build is only lost
  * developer time (Dean, #1508: builds are never refused). Below the mark the deploy queues and is admitted like
- * everything else (2 slots, never pre-empted). A HIGH or EMERGENCY deploy (human-only) is never rejected for it.
+ * everything else (2 slots, never pre-empted). A HIGH, HOTFIX or EMERGENCY deploy is never rejected for it.
  * Terraform work is never rejected either; it always queues.
  *
  * A positive number; absent → the resume mark — `buildMemoryResumeMarkGb`, else 45/64 of this machine's RAM.
@@ -89,10 +89,11 @@ export const HOME_KEY_DEPLOY_ADMIT_MARK_GB = 'deployAdmitMarkGb';
  * #1508). A kind the list does not name waits after every kind it does; a name the daemon does not know is
  * ignored, so a newer release's kind is never an error here.
  *
- * Precedence in the waiting line, highest first (#1508): EMERGENCY work (admitted at once, never in line), HIGH
- * work, then pre-empted builds, then hotfixes, then THIS kind order, then `priorityRepos` within each kind, then
- * first-come first-served. A level is set by a human with `--priority NORMAL|HIGH|EMERGENCY` on the command or
- * with `pnpm wp-build-queue --priority <id> <LEVEL>`. Only EMERGENCY bypasses the memory marks and the slots.
+ * Precedence in the waiting line, highest first (#1508): EMERGENCY and (#1584) HOTFIX work (admitted at once,
+ * never in line), HIGH work, then pre-empted builds, then hotfixes, then THIS kind order, then `priorityRepos`
+ * within each kind, then first-come first-served. A level is set with `--priority NORMAL|HIGH|HOTFIX|EMERGENCY` on
+ * the command or with `pnpm wp-build-queue --priority <id> <LEVEL>`. Only EMERGENCY and HOTFIX bypass the memory
+ * marks; EMERGENCY also bypasses the slots, and HOTFIX pre-empts the newest running builds for its slots.
  */
 export const HOME_KEY_KIND_PRIORITY = 'kindPriority';
 

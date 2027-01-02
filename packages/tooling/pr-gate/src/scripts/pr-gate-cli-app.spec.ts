@@ -184,7 +184,7 @@ describe('PrGateCliApp — published command boundary', () => {
         const call = vi.spyOn(PrGateApp.prototype, 'build').mockResolvedValue(undefined);
         const typo = await driver.run('wp-build', ['gh', '1508', '--priority', 'URGENT']);
         expect(typo.exit.code).toBe(1);
-        expect(typo.stderr.bytes).toContain('`--priority` takes NORMAL, HIGH or EMERGENCY, not "URGENT"');
+        expect(typo.stderr.bytes).toContain('`--priority` takes NORMAL, HIGH, HOTFIX or EMERGENCY, not "URGENT"');
         const force = await driver.run('wp-build', ['gh', '1508', '--force']);
         expect(force.exit.code).not.toBeNull();
         expect(call).not.toHaveBeenCalled();

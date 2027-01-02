@@ -9,7 +9,7 @@ import { BuildDaemonClient, DaemonBuildRequest, DaemonLease } from './build-daem
 import { BuildDaemonHostApi } from './build-daemon-host-api';
 import { BuildDaemonHostClient } from './build-daemon-host-client';
 import { QueuePriority, WORK_KIND_DEPLOY, WORK_KIND_TERRAFORM, WorkPricing } from './build-daemon-protocol';
-import { ATTESTED_HUMAN } from './priority-escalation';
+import { PriorityEscalation } from './priority-escalation';
 
 /**
  * The kinds of work a consumer joins the build daemon's line with (#1504). A `build` is not one of them: builds
@@ -32,6 +32,9 @@ export class QueuedWorkRequest {
          * front of the line and a HIGH deploy is never rejected for memory. EMERGENCY is admitted at once, past every
          * memory guard — and this client NEVER prompts for it: the CONSUMER's CLI asks its human first and passes
          * EMERGENCY only after they attested (see `QueuePriority.EMERGENCY`). Its ledger rows record `attested=human`.
+         * (#1584) HOTFIX is admitted at once too, pre-empting the newest running builds when its slots are not free —
+         * and only when `checkout` is on a branch with the exact `/hotfix/` segment; from any other branch `acquire`
+         * throws before the work joins the line. Its rows record `attested=agent` (an AI harness ran it) or `human`.
          */
         readonly priority: QueuePriority,
     ) {}
@@ -68,7 +71,8 @@ export class QueuedWork {
  * runs). It throws CliExitError when no daemon can be started or reached — webpieces never runs queued work the
  * daemon has not admitted — and when the daemon REJECTS a NORMAL deploy because used memory is at or above the
  * deploy admit mark (#1508: retry later; the next deploy carries the same changes). It never reads stdin and never
- * prompts: a consumer that offers EMERGENCY asks its own human first (#1516). It writes the work's QUEUED and START
+ * prompts: a consumer that offers EMERGENCY asks its own human first (#1516). A HOTFIX from a checkout that is not on
+ * a `/hotfix/` branch throws RuleFailError `build-priority-hotfix-branch` before anything joins the line (#1584). It writes the work's QUEUED and START
  * rows (`by=deploy kind=deploy weight=2 priority=NORMAL`) and `release` its DONE row, so the ledger shows it beside
  * every build. `status()` is `pnpm wp-build-queue`'s text.
  *
@@ -79,16 +83,24 @@ export class QueuedWork {
 export class BuildDaemonQueue {
     private readonly pricing = new WorkPricing();
 
-    constructor(private readonly daemon: BuildDaemonClient, private readonly buildsLog: BuildsLog) {}
+    constructor(
+        private readonly daemon: BuildDaemonClient,
+        private readonly buildsLog: BuildsLog,
+        private readonly escalation: PriorityEscalation,
+    ) {}
 
     /** Wait in the daemon's line until admitted. Throws CliExitError when no daemon can be started or reached. */
     async acquire(request: QueuedWorkRequest, say: (text: string) => void): Promise<QueuedWork> {
         const weight = this.pricing.weightOf(request.kind);
+        this.escalation.requireHotfixBranch(request.priority, request.checkout,
+            `this ${request.kind} (QueuedWorkRequest priority ${QueuePriority.HOTFIX})`,
+            `Pass \`QueuePriority.${QueuePriority.HIGH}\` in the QueuedWorkRequest`);
+        const attested = this.escalation.attestedFor(request.priority);
         const ticket = this.buildsLog.reserve(request.kind, request.checkout, request.ticket,
-            new WorkSize(request.kind, weight, request.priority,
-                request.priority === QueuePriority.EMERGENCY ? ATTESTED_HUMAN : ''));
+            new WorkSize(request.kind, weight, request.priority, attested));
         const lease = await this.daemon.acquire(new DaemonBuildRequest(
-            ticket.id, request.checkout, ticket.repo, request.kind, false, request.ticket, request.kind, request.priority), say);
+            ticket.id, request.checkout, ticket.repo, request.kind, false, request.ticket, request.kind, request.priority,
+            attested), say);
         lease.onQueued((placement: QueuedPlacement): void => this.buildsLog.queued(ticket, request.checkout, placement));
         let waitedMs: number | null = null;
         // webpieces-disable no-unmanaged-exceptions -- chokepoint: work that never got admitted gives its place back

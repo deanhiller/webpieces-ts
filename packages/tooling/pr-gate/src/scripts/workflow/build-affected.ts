@@ -6,7 +6,7 @@ import { BranchIdentity } from '@webpieces/repo-workflow-core';
 import { injectable, bindingScopeValues } from 'inversify';
 import { BuildDaemonClient, DaemonBuildRequest, DaemonLease } from '../buildd/build-daemon-client';
 import { QueuePriority, WORK_KIND_BUILD, WorkPricing } from '../buildd/build-daemon-protocol';
-import { ATTESTED_HUMAN } from '../buildd/priority-escalation';
+import { PriorityEscalation } from '../buildd/priority-escalation';
 import { BuildGateLog } from './build-gate-log';
 import { BuildProcessName } from './build-process-name';
 import { StageOutputLog } from './stage-output-log';
@@ -41,8 +41,9 @@ export class BuildGateOptions {
     // build, QUEUE_PLACE_HOTFIX_FIRST for wp-upsert-hotfix-pr. Required, with no default, for the same reason
     // as `stage`: a hotfix that silently queued FIFO is exactly the miss a default would hide.
     queuePlace: QueuePlace;
-    // (#1508) `--priority NORMAL|HIGH|EMERGENCY` — NORMAL from every caller that has no flag. EMERGENCY arrives here
-    // only after a human typed `human` at the CLI's prompt (#1516). Required, with no default, like `queuePlace`.
+    // (#1508) `--priority NORMAL|HIGH|HOTFIX|EMERGENCY` — NORMAL from every caller that has no flag. EMERGENCY arrives
+    // here only after a human typed `human` at the CLI's prompt (#1516), HOTFIX only after the CLI checked the
+    // `/hotfix/` branch (#1584). Required, with no default, like `queuePlace`.
     priority: QueuePriority;
     // The ticket this build is for (#1491): it names the build's processes `wp-<tracker>-<number>` and is
     // recorded as `ticket=` on its ledger rows. Required, with no default — the caller's own args.
@@ -73,6 +74,7 @@ export class BuildAffected {
         private readonly branchIdentity: BranchIdentity,
         private readonly daemon: BuildDaemonClient,
         private readonly processName: BuildProcessName,
+        private readonly escalation: PriorityEscalation,
     ) {}
 
     /**
@@ -164,7 +166,8 @@ export class BuildAffected {
     }
 
     /**
-     * THE BUILD DAEMON (#1495). Every build waits here until `wp-buildd` admits it (an EMERGENCY one at once, #1508) —
+     * THE BUILD DAEMON (#1495). Every build waits here until `wp-buildd` admits it (an EMERGENCY or HOTFIX one at once,
+     * #1508, #1584) —
      * and if no daemon can be started or reached it FAILS rather than running unqueued. The build stays this
      * process's child; the daemon only decides. When the daemon pre-empts it, the build is stopped, its DONE
      * row says `reason=preempted`, and it waits again (first in line) under a fresh ticket.
@@ -174,11 +177,11 @@ export class BuildAffected {
         repoRoot: string, buildCommand: string, logPath: string, stream: boolean, opts: BuildGateOptions,
         say: (text: string) => void,
     ): Promise<BuildTermination> {
-        const size = new WorkSize(WORK_KIND_BUILD, new WorkPricing().weightOf(WORK_KIND_BUILD), opts.priority,
-            opts.priority === QueuePriority.EMERGENCY ? ATTESTED_HUMAN : '');
+        const attested = this.escalation.attestedFor(opts.priority);
+        const size = new WorkSize(WORK_KIND_BUILD, new WorkPricing().weightOf(WORK_KIND_BUILD), opts.priority, attested);
         let ticket = this.buildsLog.reserve(opts.stage, repoRoot, opts.ticket.label, size);
         const request = new DaemonBuildRequest(ticket.id, repoRoot, ticket.repo, opts.stage,
-            opts.queuePlace === QUEUE_PLACE_HOTFIX_FIRST, opts.ticket.label, WORK_KIND_BUILD, opts.priority);
+            opts.queuePlace === QUEUE_PLACE_HOTFIX_FIRST, opts.ticket.label, WORK_KIND_BUILD, opts.priority, attested);
         let lease: DaemonLease | null = null;
         let termination = new BuildTermination(1, null, REASON_NOT_STARTED);
         // webpieces-disable no-unmanaged-exceptions -- chokepoint: the slot is given back to the daemon and the DONE

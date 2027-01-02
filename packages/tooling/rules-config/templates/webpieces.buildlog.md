@@ -126,8 +126,8 @@ Every build — `wp-build`, both PR-gate stages, the dev build and the hotfix bu
 one append-only file:
 
 ```
-QUEUED        id=<uuid>  t=<iso>  ms=<epoch>  by=…  kind=…  weight=<n>  priority=<NORMAL|HIGH|EMERGENCY>  [attested=human]  repo=…  tree=…  branch=…  ticket=<tracker-number|none>  position=<n>  length=<n>  pid=…
-START         id=<uuid>  t=<iso>  ms=<epoch>  by=<build|review|finish|…>  kind=…  weight=<n>  priority=<NORMAL|HIGH|EMERGENCY>  [attested=human]  repo=…  tree=…  cwd=…  branch=…  ticket=<tracker-number|none>  pid=…  wp=<version>  waited=<ms>
+QUEUED        id=<uuid>  t=<iso>  ms=<epoch>  by=…  kind=…  weight=<n>  priority=<NORMAL|HIGH|HOTFIX|EMERGENCY>  [attested=human|agent]  repo=…  tree=…  branch=…  ticket=<tracker-number|none>  position=<n>  length=<n>  pid=…
+START         id=<uuid>  t=<iso>  ms=<epoch>  by=<build|review|finish|…>  kind=…  weight=<n>  priority=<NORMAL|HIGH|HOTFIX|EMERGENCY>  [attested=human|agent]  repo=…  tree=…  cwd=…  branch=…  ticket=<tracker-number|none>  pid=…  wp=<version>  waited=<ms>
 DONE-SUCCESS  id=<uuid>  …  took=<ms>  pid=…  total=<ms>  peakMb=<n>
 DONE-FAIL     id=<uuid>  …  took=<ms>  exit=<n>  rawExit=<n>  signal=<name>  reason=<why>  pid=…  total=<ms>  peakMb=<n>
 MEM           t=<iso>  ms=<epoch>  running=<n>  queued=<n>  max=<n>  band=<OPEN|COOLING|REFUSING|KILLING|UNKNOWN>  refuseMb=<n>  resumeMb=<n>  killMb=<n>  totalMb=…  usedMb=…  availMb=…  swapUsedMb=…  swapOutMbps=<n|unknown>  swapInMbps=<n|unknown>  compressorMb=<n|unknown>  pressure=<NORMAL|WARN|CRITICAL|UNKNOWN>  pid=…  builds=<id8:mb,…>
@@ -137,7 +137,8 @@ Tab-separated, one line each, deliberately short. `id` is what pairs the rows of
 says whether an unpaired START is a build still running or one that died without writing its DONE row.
 `QUEUED` is written only when the build daemon (below) made the build wait; `kind=`, `weight=` and `priority=`
 appear on the QUEUED and START rows of everything that went through the daemon (`priority=` is the level the
-work joined with, and an `EMERGENCY` row adds `attested=human` — a person typed `human` at the prompt); `waited=`, `total=` and
+work joined with; an `EMERGENCY` row adds `attested=human` — a person typed `human` at the prompt — and a `HOTFIX`
+row adds who asked for it: `attested=agent` when an AI harness ran the command, `attested=human` otherwise); `waited=`, `total=` and
 `peakMb=` appear on every build that went through the daemon; `took=` is always the BUILD's time alone,
 never the wait. `MEM` is written by the daemon alone, ONE row per 10-second tick while any build runs or
 waits. A `MEM` row whose probe gave no answer carries `probe=unavailable` instead of the memory fields.
@@ -236,12 +237,12 @@ A machine at 50 GB that never reached 56 GB admits freely; one that reached 56 G
   like anything else (2 slots, never pre-empted). A NORMAL deploy already WAITING is held to the same mark on
   every tick (~10 s): lower `deployAdmitMarkGb` (`1` stops every NORMAL deploy) and the waiting ones are
   rejected too, with the same text, their DONE-FAIL rows saying `reason=rejected-while-waiting`. Running work
-  and HIGH or EMERGENCY deploys are never touched. Terraform work is never rejected: it always queues.
-- **The waiting line** is: `HIGH` work, then pre-empted builds, then hotfixes (`wp-upsert-hotfix-pr`), then by
+  and HIGH, HOTFIX or EMERGENCY deploys are never touched. Terraform work is never rejected: it always queues.
+- **The waiting line** is: `HOTFIX` and `EMERGENCY` work (admitted at once), then `HIGH` work, then pre-empted builds, then hotfixes (`wp-upsert-hotfix-pr`), then by
   `kindPriority` (default builds, then terraform, then deploys), then `priorityRepos` within a kind, then
   everyone else — first-come first-served within each. Order never pre-empts anything and never bypasses the
-  memory marks — only `EMERGENCY` does (below).
-- **`--priority NORMAL|HIGH|EMERGENCY`** is the same three words for a build and a deploy —
+  memory marks — only `HOTFIX` and `EMERGENCY` do (below).
+- **`--priority NORMAL|HIGH|HOTFIX|EMERGENCY`** is the same four words for a build and a deploy —
   `pnpm wp-build <tracker> <number> --priority HIGH`, the gate commands, the public `QueuedWorkRequest`, or
   `pnpm wp-build-queue --priority <id> <LEVEL>` for work already waiting. `HIGH` goes to the front of the line
   and a HIGH deploy is never rejected for memory; it still waits for memory and slots and never pre-empts.
@@ -253,6 +254,14 @@ A machine at 50 GB that never reached 56 GB admits freely; one that reached 56 G
   answer `human`. With no terminal on stdin (a piped or agent-run command) or any other answer it is refused and
   nothing runs; the refusal names the command for the human to run in their own terminal, or `--priority HIGH`.
   The public `QueuedWorkRequest` never prompts — a consumer's CLI that offers EMERGENCY asks its own human first.
+- **`HOTFIX` is for hotfixes, and an AI agent may ask for it with no prompt** — but only from a branch carrying
+  the exact `/hotfix/` segment (the `wp-upsert-hotfix-pr` convention). From any other branch `wp-build`, the gate
+  commands and the public `QueuedWorkRequest` refuse it before anything runs, naming `--priority HIGH` instead,
+  and `pnpm wp-build-queue --priority <id> HOTFIX` is refused for an entry on any other branch. A HOTFIX is
+  admitted at once, whatever the memory band; when its slots are not free the daemon pre-empts running builds,
+  the newest first, until they are — each stopped build is requeued at the FRONT and re-runs by itself (its
+  attempt a `DONE-FAIL reason=preempted` row). A HOTFIX is never rejected or pre-empted itself, and its
+  admission raises a desktop alert naming who asked for it (agent or human) and every build it stopped.
 - **With nothing running, one build is admitted anywhere below the kill mark**, so a machine that is just
   busy with other programs still makes progress.
 - **A desktop alert** (macOS, stays until dismissed, at most once per 30 minutes, only at the KILL mark)
@@ -281,12 +290,12 @@ the efficient option — checking every few seconds only spends tokens. To see w
 cat ~/.webpieces/build-queue.status.md      # rewritten on every change by the daemon
 pnpm wp-build-queue                         # the same view, from the daemon; never starts one
 pnpm wp-build-queue --release <id>          # a LEDGER build that died without its DONE row: write it (DONE-FAIL reason=released)
-pnpm wp-build-queue --priority <id> HIGH    # re-level one WAITING entry: NORMAL | HIGH | EMERGENCY (EMERGENCY asks "are you a human?")
+pnpm wp-build-queue --priority <id> HIGH    # re-level one WAITING entry: NORMAL | HIGH | HOTFIX (/hotfix/ branches) | EMERGENCY (asks "are you a human?")
 cat ~/.webpieces/logs/buildd.log            # the daemon's own log: every admit, pre-empt, takeover and alert
 ```
 
 The view shows every running build with its wait and build time as two figures and its live memory, the
-waiting line in order with `[HOTFIX]` / `[PRIORITY]` / `[HIGH]` / `[EMERGENCY]`, the three marks, the band in plain words ("used 57.1 GB
+waiting line in order with `[HOTFIX]` / `[PRIORITY]` / `[HIGH]` / `[EMERGENCY]` (`[HOTFIX]` marks a hotfix build and HOTFIX-level work alike), the three marks, the band in plain words ("used 57.1 GB
 ≥ 56 GB refuse mark — not admitting until it cools to 45 GB", "cooling: 50.2 GB, admitting again at 45 GB")
 and current used memory, pre-emption counts,
 and the real reason the next build is not admitted. `--release` writes nothing for a build that is still
@@ -318,7 +327,7 @@ served, and prints once that a newer release is available — the build continue
 `pnpm wp-build <tracker> <number> --priority EMERGENCY` is the last resort: the command it runs is byte-for-byte
 the same, it starts at once, and it stays visible in the line, the ledger and the memory accounting. It is a
 human's decision, typed at the "are you a human?" prompt — never a way for an agent past a wait. An agent that
-needs its build sooner uses `--priority HIGH`.
+needs its build sooner uses `--priority HIGH` (or, for a hotfix on a `/hotfix/` branch, `--priority HOTFIX`).
 
 **Builds the daemon did not admit.** A repo's own `ci:local` script, or a plain `nx run <project>:ci` /
 `nx affected` / `vitest run` typed outside `wp-build`, never asked the daemon. The daemon still SEES it: a

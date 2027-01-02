@@ -17,7 +17,7 @@ export const BUILD_QUEUE_PRIORITY = 'build-queue-priority';
 /**
  * What `wp-build-queue` was asked to do. Data-only. `release` is the id after `--release`, or '' for none;
  * (#1508) `priorityGiven` whether `--priority` was passed, `priorityId` the id after it and `priorityLevel` the
- * NORMAL | HIGH | EMERGENCY after that.
+ * NORMAL | HIGH | HOTFIX | EMERGENCY after that.
  */
 export class BuildQueueOptions {
     release: string;
@@ -44,9 +44,11 @@ export class BuildQueueOptions {
  * it says so and lists the ledger's live builds instead.
  *
  * `--priority <id> <LEVEL>` (#1508) re-levels ONE waiting build or deploy by hand — NORMAL, HIGH (the front of
- * the line) or EMERGENCY (admitted on the next decision, past the memory marks and the slots). The daemon applies
- * it live and never stops anything running. HIGH is open to anyone; EMERGENCY asks "are you a human?" on the
- * terminal first and changes nothing without the exact answer `human` (#1516).
+ * the line), HOTFIX (#1584: admitted on the next decision past the memory marks, pre-empting the newest running
+ * builds when its slots are not free) or EMERGENCY (admitted on the next decision, past the memory marks and the
+ * slots). Re-levelling itself never stops anything running. HIGH is open to anyone; HOTFIX is open to anyone for an
+ * entry on a `/hotfix/` branch, which the daemon checks against that entry's own branch; EMERGENCY asks "are you a
+ * human?" on the terminal first and changes nothing without the exact answer `human` (#1516).
  *
  * `--release <id>` (#1483) is the ONE ledger-writing form: it closes a ledger build that died without its DONE row
  * (a SIGKILL, a closed terminal) by writing that row — `DONE-FAIL reason=released`, with no `exit=` (#1508). It refuses, writing nothing, for
@@ -93,13 +95,13 @@ export class BuildQueueCommand {
         if (id === '' || level === null) {
             throw new RuleFailError(BUILD_QUEUE_PRIORITY,
                 `\`--priority\` takes \`<id> <LEVEL>\` — the id (or a unique prefix) of a waiting build or deploy, then ` +
-                    `${QueuePriority.NORMAL}, ${QueuePriority.HIGH} or ${QueuePriority.EMERGENCY} — not ` +
+                    `${QueuePriority.NORMAL}, ${QueuePriority.HIGH}, ${QueuePriority.HOTFIX} or ${QueuePriority.EMERGENCY} — not ` +
                     `${JSON.stringify(`${id} ${levelText}`.trim())}. Nothing was changed.`,
                 undefined, undefined, [new Option('e.g. `pnpm wp-build-queue --priority 3f2a9c1e HIGH`', true)]);
         }
         await this.escalation.confirm(level, `pnpm wp-build-queue --priority ${id} ${level}`,
             `pnpm wp-build-queue --priority ${id} ${QueuePriority.HIGH}`);
-        const reply = await this.daemon.prioritize(id, level);
+        const reply = await this.daemon.prioritize(id, level, this.escalation.attestedFor(level));
         const list = new Option('Run `pnpm wp-build-queue` with no arguments to see the waiting line and every id.');
         if (reply === null) {
             throw new RuleFailError(BUILD_QUEUE_PRIORITY,
@@ -108,7 +110,10 @@ export class BuildQueueCommand {
         if (reply.error !== '') {
             throw new RuleFailError(BUILD_QUEUE_PRIORITY, `Nothing was reordered: ${reply.error}.`, undefined, undefined, [list]);
         }
-        write(`Set ${reply.id} to ${reply.level}. Nothing running was stopped.\n\n`);
+        write(level === QueuePriority.HOTFIX
+            ? `Set ${reply.id} to ${reply.level}. It is admitted on the next decision; when its slots are not free the ` +
+                'newest running builds are pre-empted (requeued first in line).\n\n'
+            : `Set ${reply.id} to ${reply.level}. Nothing running was stopped.\n\n`);
     }
 
     private describe(build: RunningBuild, now: number): string {
