@@ -838,7 +838,7 @@
                     "kind": "class",
                     "scope": "singleton",
                     "file": "packages/tooling/pr-gate/src/scripts/buildd/priority-escalation.ts",
-                    "level": 2
+                    "level": 5
                 },
                 {
                     "id": "ProjectPaths",
@@ -1499,6 +1499,15 @@
                     "tokenKey": "class:packages/tooling/rules-config/src/builds-log.ts#BuildsLog",
                     "paramName": "buildsLog",
                     "paramType": "BuildsLog"
+                },
+                {
+                    "from": "BuildAffected",
+                    "to": "PriorityEscalation",
+                    "injection": "type",
+                    "token": "PriorityEscalation",
+                    "tokenKey": "class:packages/tooling/pr-gate/src/scripts/buildd/priority-escalation.ts#PriorityEscalation",
+                    "paramName": "escalation",
+                    "paramType": "PriorityEscalation"
                 },
                 {
                     "from": "BuildAffected",
